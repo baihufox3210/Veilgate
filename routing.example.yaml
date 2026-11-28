@@ -10,6 +10,12 @@ providers:
     models:
       - id: qwen2.5:7b
         alias: house-model     # optional public name shown instead of the id
+        # For a model that thinks before it answers (Qwen3 ...). Nothing is sent
+        # unless a level is given; the difficulty check always asks for "off".
+        # reasoning:
+        #   level: off             # default | off | low | medium | high
+        #   style: no_think        # optional: the way to try first (chat_template,
+        #                          # extra_body, no_think, reasoning_effort); none: never send
 
   - name: gemini
     locality: cloud            # cloud: always receives redacted text only
@@ -26,6 +32,9 @@ providers:
 defaults:
   local: {provider: ollama}                          # first model when omitted
   cloud: {provider: gemini, model: gemini-2.5-flash}
+
+# Show the model's thinking, apart from its answer (default: true).
+show_thinking: true
 
 # The analysis model sees unredacted text, so it must be a local provider.
 analysis: {provider: ollama, model: qwen2.5:7b}

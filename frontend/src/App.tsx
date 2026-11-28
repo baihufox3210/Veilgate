@@ -3,6 +3,8 @@ import PromptPanel from './components/PromptPanel';
 import MonitorPanel from './components/MonitorPanel';
 import RequestFlow from './components/RequestFlow';
 import ResponsePanel from './components/ResponsePanel';
+import ConversationPromptDialog from './components/ConversationPromptDialog';
+import { applyEvent, failEntry, finishEntry, MAX_LOG_ENTRIES, newEntry, type LogEntry } from './requestLog';
 import SettingsDialog, { type SettingsPage } from './components/SettingsDialog';
 import Footer from './components/Footer';
 import ShareDialog from './components/ShareDialog';
@@ -12,12 +14,15 @@ import { apiFetch, errorMessage, type User } from './api';
 import { forgetLocalHistory, useConversations } from './conversationStore';
 import { downloadConversation } from './exportConversation';
 import { FOLD_CHUNK, requestMessages, size, turnMessages, turnsToRemember } from './memory';
-import type { ChatResult, Conversation, ConversationTurn, GatewayEvent, AnalysisSource, Phase, PiiState, Provider, ProviderSelection } from './types';
+import type { ChatResult, Conversation, ConversationTurn, GatewayEvent, AnalysisSource, Phase, PiiState, Provider, ProviderSelection, Thinking, ToolCall, ToolOption } from './types';
 
 // crypto.randomUUID only exists on secure origins (HTTPS or localhost); getRandomValues works everywhere.
 const newId = () => crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
 
-const PROVIDER_SELECTION_KEY = 'ugen-gateway-provider-selection';
+const PROVIDER_SELECTION_KEY = 'veilgate-provider-selection';
+const THINKING_KEY = 'veilgate-thinking';
+const AGENT_KEY = 'veilgate-agent';
+const TOOLS_KEY = 'veilgate-tools';
 const STREAM_FRAME_MS = 50;
 type View = 'chat' | 'monitor';
 type DeleteAction = { type: 'conversation'; conversationId: string } | { type: 'turn'; conversationId: string; turnId: string } | { type: 'all' };
@@ -34,6 +39,13 @@ function loadProviderSelection(): ProviderSelection {
   } catch { return 'auto'; }
 }
 
+function loadThinking(): Thinking {
+  try {
+    const stored = localStorage.getItem(THINKING_KEY);
+    return stored === 'off' || stored === 'low' || stored === 'medium' || stored === 'high' ? stored : 'default';
+  } catch { return 'default'; }
+}
+
 type Notice = { ok: boolean; message: string };
 type Props = { user: User | null; onSignOut: () => void; onAccountDeleted: () => void; onUserChange: (user: User) => void; notice?: Notice | null; onDismissNotice?: () => void };
 
@@ -44,6 +56,7 @@ function App({ user, onSignOut, onAccountDeleted, onUserChange, notice, onDismis
   const [provider, setProvider] = useState<Provider | null>(null);
   const [model, setModel] = useState('');
   const [streamingText, setStreamingText] = useState('');
+  const [streamingThinking, setStreamingThinking] = useState('');
   const [statsVersion, setStatsVersion] = useState(0);
   const [pii, setPii] = useState<PiiState | null>(null);
   const [analysisSource, setAnalysisSource] = useState<AnalysisSource | null>(null);
@@ -58,16 +71,54 @@ function App({ user, onSignOut, onAccountDeleted, onUserChange, notice, onDismis
   const [view, setView] = useState<View>('chat');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [providerSelection, setProviderSelection] = useState<ProviderSelection>(loadProviderSelection);
+  // The thinking switch under the message box.
+  const [thinking, setThinking] = useState<Thinking>(loadThinking);
+  // The agent chosen under the message box ('' for none), and the ones to choose from.
+  const [agent, setAgent] = useState(() => { try { return localStorage.getItem(AGENT_KEY) ?? ''; } catch { return ''; } });
+  const [agents, setAgents] = useState<{ id: string; name: string }[]>([]);
+  const [streamingTools, setStreamingTools] = useState<ToolCall[]>([]);
+  // Tools switched on for every message (the ＋ Tools menu), and the ones that can be switched on.
+  const [toolOptions, setToolOptions] = useState<ToolOption[] | null>(null);
+  const [enabledTools, setEnabledTools] = useState<string[]>(() => {
+    try { const stored: unknown = JSON.parse(localStorage.getItem(TOOLS_KEY) ?? '[]'); return Array.isArray(stored) ? stored.map(String) : []; } catch { return []; }
+  });
   const busy = !['idle', 'complete', 'failed'].includes(phase);
   const { conversations, setConversations, status: syncStatus, syncError, flush, refreshNow } = useConversations(user, busy);
   const [shareOpen, setShareOpen] = useState(false);
   const activeConversation = conversations.find(item => item.id === activeId) ?? null;
+  // The request log is kept in memory only, so a refresh clears it.
+  const [requestLog, setRequestLog] = useState<LogEntry[]>([]);
+  // Prompt chosen before a new conversation's first message.
+  const [draftPrompt, setDraftPrompt] = useState('');
+  const [promptOpen, setPromptOpen] = useState(false);
+  const conversationPrompt = activeConversation ? activeConversation.prompt ?? '' : draftPrompt;
   const turns = activeConversation?.turns ?? [];
   const [settingsPage, setSettingsPage] = useState<SettingsPage | null>(null);
   const [modelsVersion, setModelsVersion] = useState(0);
   const [memoryBusy, setMemoryBusy] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
 
+  useEffect(() => { try { localStorage.setItem(TOOLS_KEY, JSON.stringify(enabledTools)); } catch { /* resets next visit */ } }, [enabledTools]);
+  useEffect(() => { try { localStorage.setItem(AGENT_KEY, agent); } catch { /* resets next visit */ } }, [agent]);
+  // Agents are read again whenever settings close, since that is where they are made.
+  const settingsOpen = settingsPage !== null;
+  useEffect(() => {
+    if (settingsOpen) return;
+    apiFetch('/v1/veilgate/tools').then(async response => {
+      if (!response.ok) return;
+      const body = await response.json() as { enabled?: boolean; builtin?: { name: string; description: string }[]; tools?: { name: string; description: string }[]; mcp?: { name: string; description: string; tools: unknown[] }[]; agents?: { id: string; name: string }[] };
+      setAgents((body.agents ?? []).map(({ id, name }) => ({ id, name })));
+      const options: ToolOption[] = body.enabled === false ? [] : [
+        ...(body.builtin ?? []).map(tool => ({ name: tool.name, description: tool.description, group: 'builtin' as const })),
+        ...(body.tools ?? []).map(tool => ({ name: tool.name, description: tool.description, group: 'tool' as const })),
+        ...(body.mcp ?? []).map(server => ({ name: server.name, description: `${server.tools.length} tool${server.tools.length === 1 ? '' : 's'}${server.description ? ` · ${server.description}` : ''}`, group: 'mcp' as const })),
+      ];
+      setToolOptions(options);
+      // A tool that was deleted is switched off.
+      setEnabledTools(current => current.some(name => !options.some(option => option.name === name)) ? current.filter(name => options.some(option => option.name === name)) : current);
+    }).catch(() => undefined);
+  }, [settingsOpen, user?.id]);
+  useEffect(() => { try { localStorage.setItem(THINKING_KEY, thinking); } catch { /* resets next visit */ } }, [thinking]);
   useEffect(() => { try { localStorage.setItem(PROVIDER_SELECTION_KEY, providerSelection); } catch { /* selection simply resets next visit */ } }, [providerSelection]);
   // A copy of someone's share link to continue, added once history has
   // loaded so opening the same link again reuses the earlier copy.
@@ -95,7 +146,7 @@ function App({ user, onSignOut, onAccountDeleted, onUserChange, notice, onDismis
     const loadModels = async () => {
       let data: { local_model: string; cloud_model: string } | undefined;
       try {
-        const response = await apiFetch('/v1/ugen/config');
+        const response = await apiFetch('/v1/veilgate/config');
         if (response.ok && response.headers.get('content-type')?.includes('application/json')) {
           const candidate = await response.json() as { local_model?: unknown; cloud_model?: unknown; configured?: unknown };
           if (typeof candidate.local_model === 'string' && typeof candidate.cloud_model === 'string') {
@@ -180,7 +231,7 @@ function App({ user, onSignOut, onAccountDeleted, onUserChange, notice, onDismis
       ...conversation, turns: conversation.turns.map(turn => turn.id === turnId ? { ...turn, feedback: rating } : turn),
     }));
     try {
-      await apiFetch('/v1/ugen/feedback', {
+      await apiFetch('/v1/veilgate/feedback', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ request_id: requestId, rating }),
       });
@@ -206,7 +257,8 @@ function App({ user, onSignOut, onAccountDeleted, onUserChange, notice, onDismis
     const existing = activeConversation;
     const conversationId = existing?.id ?? newId();
     const turnId = newId();
-    const base: Conversation = existing ?? { id: conversationId, title: userText.slice(0, 36), updatedAt: Date.now(), turns: [] };
+    const base: Conversation = existing ?? { id: conversationId, title: userText.slice(0, 36), updatedAt: Date.now(), turns: [], ...(draftPrompt ? { prompt: draftPrompt } : {}) };
+    if (!existing) setDraftPrompt('');
     const keptTurns = replaceFrom === undefined ? base.turns : base.turns.slice(0, replaceFrom);
     // Editing a turn that is already in memory makes that memory stale.
     let conversation: Conversation = { ...base, turns: keptTurns, memory: base.memory && base.memory.coveredTurns <= keptTurns.length ? base.memory : undefined };
@@ -214,10 +266,16 @@ function App({ user, onSignOut, onAccountDeleted, onUserChange, notice, onDismis
     const save = (next: Conversation) => setConversations(current => [{ ...next, updatedAt: Date.now() }, ...current.filter(item => item.id !== conversationId)]);
 
     save({ ...conversation, turns: [...keptTurns, turn] });
-    setActiveId(conversationId); setPrompt(''); setStreamingText(''); setPhase('sending'); setProvider(null); setModel(''); setPii(null); setAnalysisSource(null); setFallbackFrom(null); setInjectionSignals([]); setError('');
+    setActiveId(conversationId); setPrompt(''); setStreamingText(''); setStreamingThinking(''); setPhase('sending'); setProvider(null); setModel(''); setPii(null); setAnalysisSource(null); setFallbackFrom(null); setInjectionSignals([]); setError('');
     const controller = new AbortController();
     abortRef.current = controller;
+    const logId = newId();
+    const logUpdate = (change: (entry: LogEntry) => LogEntry) => setRequestLog(current => current.map(entry => entry.id === logId ? change(entry) : entry));
+    setRequestLog(current => [newEntry(logId, userText, providerSelection), ...current].slice(0, MAX_LOG_ENTRIES));
     let streamed = '';
+    let thought = '';
+    const tools: ToolCall[] = [];
+    setStreamingTools([]);
     // Show streamed text at most every STREAM_FRAME_MS: re-rendering the page
     // for every token made long answers stutter.
     let streamTimer = 0;
@@ -234,7 +292,7 @@ function App({ user, onSignOut, onAccountDeleted, onUserChange, notice, onDismis
         for (let start = from; start < to;) {
           let end = start + 1;
           for (let chars = size(conversation.turns[start]); end < to && chars + size(conversation.turns[end]) <= FOLD_CHUNK; end += 1) chars += size(conversation.turns[end]);
-          const response = await apiFetch('/v1/ugen/memory', {
+          const response = await apiFetch('/v1/veilgate/memory', {
             method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: controller.signal,
             body: JSON.stringify({ previous: conversation.memory?.text ?? '', messages: turnMessages(conversation.turns.slice(start, end)) }),
           });
@@ -247,21 +305,26 @@ function App({ user, onSignOut, onAccountDeleted, onUserChange, notice, onDismis
         setMemoryBusy(false);
       }
       const messages = requestMessages(conversation, [...keptTurns, turn]);
-      const response = await apiFetch('/v1/ugen/chat/stream', {
+      const response = await apiFetch('/v1/veilgate/chat/stream', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: controller.signal,
-        body: JSON.stringify({ messages, provider_selection: providerSelection, temperature: 0.2 }),
+        body: JSON.stringify({ messages, provider_selection: providerSelection, temperature: 0.2, conversation_prompt: conversation.prompt ?? '', ...(thinking !== 'default' ? { thinking } : {}), ...(agent && agents.some(item => item.id === agent) ? { agent } : {}), ...(enabledTools.length ? { tools: enabledTools } : {}) }),
       });
       if (!response.ok) throw new Error(response.status === 401 ? 'Your session has ended. Sign in again.' : await errorMessage(response));
       if (!response.body) throw new Error('The server did not return a progress stream.');
       const reader = response.body.getReader(); const decoder = new TextDecoder(); let buffer = '';
       const received: { result: ChatResult | null } = { result: null }; let streamError = '';
       const onEvent = (event: GatewayEvent) => {
+        logUpdate(entry => applyEvent(entry, event));
         if (event.type === 'analysis_started') setPhase('analyzing');
         if (event.type === 'analysis_completed') { setPhase('analyzed'); setAnalysisSource(isSource(event.source) ? event.source : null); setPii({ found: Boolean(event.contains_personal_data), types: Array.isArray(event.personal_data_types) ? event.personal_data_types.map(String) : [] }); }
         if (event.type === 'routed') { streamProvider = event.provider === 'cloud' ? 'cloud' : 'local'; setProvider(streamProvider); setPhase('routing'); setPii(current => current && { ...current, redacted: Number(event.redacted_values ?? 0) }); }
         if (event.type === 'guard' && event.kind === 'injection') setInjectionSignals(Array.isArray(event.signals) ? event.signals.map(String) : []);
         if (event.type === 'fallback') { setFallbackFrom(event.from === 'cloud' ? 'cloud' : 'local'); streamProvider = event.to === 'cloud' ? 'cloud' : 'local'; setProvider(streamProvider); }
         if (event.type === 'generation_started') { streamProvider = event.provider === 'cloud' ? 'cloud' : 'local'; streamModel = String(event.model ?? ''); setProvider(streamProvider); setModel(streamModel); setPhase('generating'); }
+        if (event.type === 'reset') { streamed = ''; setStreamingText(''); thought = ''; setStreamingThinking(''); }
+        if (event.type === 'thinking_delta') { thought += String(event.content ?? ''); setStreamingThinking(thought); }
+        if (event.type === 'tool_call') { tools.push({ id: String(event.id ?? ''), name: String(event.name ?? ''), arguments: String(event.arguments ?? '') }); setStreamingTools([...tools]); }
+        if (event.type === 'tool_result') { const call = tools.find(item => item.id === event.id); if (call) { call.ok = Boolean(event.ok); call.content = String(event.content ?? ''); setStreamingTools([...tools]); } }
         if (event.type === 'delta') { streamed += String(event.content ?? ''); if (!streamTimer) streamTimer = window.setTimeout(showStreamed, STREAM_FRAME_MS); }
         if (event.type === 'result') received.result = event.data as ChatResult;
         if (event.type === 'error') streamError = String(event.detail ?? 'The model request failed.');
@@ -276,12 +339,16 @@ function App({ user, onSignOut, onAccountDeleted, onUserChange, notice, onDismis
       if (streamError) throw new Error(streamError);
       const finalResult = received.result;
       if (!finalResult) throw new Error('The gateway closed the connection without a model response.');
-      updateTurn(conversationId, turnId, finalResult); setStreamingText(''); setStatsVersion(version => version + 1);
+      logUpdate(entry => finishEntry(entry, finalResult));
+      // The masked values stay in the log only; the saved conversation keeps just the counts.
+      const { redactions: _masked, ...savedRouting } = finalResult.routing;
+      updateTurn(conversationId, turnId, { ...finalResult, routing: savedRouting, ...(tools.length ? { tools } : {}) }); setStreamingText(''); setStreamingThinking(''); setStreamingTools([]); setStatsVersion(version => version + 1);
       setProvider(finalResult.provider === 'cloud' ? 'cloud' : 'local'); setModel(finalResult.model);
       setPii(piiFromResult(finalResult)); setAnalysisSource(finalResult.routing.analysis_source ?? null); setFallbackFrom(finalResult.routing.fallback_from ?? null); setPhase('complete');
     } catch (cause) {
-      setMemoryBusy(false); setStreamingText(''); setStatsVersion(version => version + 1);
+      setMemoryBusy(false); setStreamingText(''); setStreamingThinking(''); setStreamingTools([]); setStatsVersion(version => version + 1);
       const message = cause instanceof Error ? cause.message : 'Could not reach the gateway.';
+      logUpdate(entry => failEntry(entry, controller.signal.aborted ? 'stopped by the user' : message, controller.signal.aborted));
       if (streamed) {
         // Keep what was generated before Stop or the error.
         updateTurn(conversationId, turnId, {
@@ -320,7 +387,7 @@ function App({ user, onSignOut, onAccountDeleted, onUserChange, notice, onDismis
   return <div className={`app-layout view-${view} ${drawerOpen ? 'drawer-open' : ''}`}>
     <header className="mobile-bar">
       <button className="icon-button menu-button" onClick={() => setDrawerOpen(true)} aria-label="Open conversation history" aria-expanded={drawerOpen}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg></button>
-      <span className="mobile-title">ugen<span className="brand-dot">.</span><small>AI GATEWAY</small></span>
+      <span className="mobile-title">veilgate<span className="brand-dot">.</span><small>AI GATEWAY</small></span>
       <button className="icon-button new-chat-mini" onClick={newConversation} disabled={busy} aria-label="New conversation" title="New conversation">+</button>
     </header>
     <Sidebar conversations={conversations} syncStatus={syncStatus} syncError={syncError} activeId={activeId} busy={busy} onNew={newConversation} onSelect={selectConversation}
@@ -330,8 +397,15 @@ function App({ user, onSignOut, onAccountDeleted, onUserChange, notice, onDismis
       <button role="tab" aria-selected={view === 'chat'} className={view === 'chat' ? 'selected' : ''} onClick={() => setView('chat')}><i aria-hidden="true">#</i>Chat{turns.length > 0 && <small>{turns.length}</small>}</button>
       <button role="tab" aria-selected={view === 'monitor'} className={view === 'monitor' ? 'selected' : ''} onClick={() => setView('monitor')}><i aria-hidden="true">⇄</i>Routing monitor<span className={`tab-status ${flowStatus}`}/></button>
     </nav>
-    <main className="workspace-area"><section className="workspace-title" aria-label="Workspace title"><span className="eyebrow">SECURE MODEL ROUTING</span><h1>Every request, <span>on the right route.</span></h1><p>Analyzed on this machine first, then handled by the right model.</p></section><section className="workspace-content"><RequestFlow phase={phase} provider={provider} providerSelection={providerSelection} model={model} localModel={configuredModels.local} cloudModel={configuredModels.cloud} modelsStatus={modelsStatus} pii={pii} analysisSource={analysisSource} fallbackFrom={fallbackFrom} injectionSignals={injectionSignals}/><MonitorPanel conversations={conversations} phase={phase} refreshKey={statsVersion}/></section><Footer/></main>
-    <section className="chat-column"><ResponsePanel shared={activeConversation?.shared} onShare={user ? () => setShareOpen(true) : undefined} setup={modelsReady ? null : user && !user.is_admin ? 'member' : 'admin'} onOpenModels={() => setSettingsPage('models')} onExport={format => activeConversation && downloadConversation(activeConversation, format)} user={user} turns={turns} memory={activeConversation?.memory} busy={busy} memoryBusy={memoryBusy} streamingText={streamingText} onRegenerate={regenerate} onEdit={editTurn} onFeedback={sendFeedback} onDeleteTurn={turnId => activeId && setDeleteAction({ type: 'turn', conversationId: activeId, turnId })}/><PromptPanel prompt={prompt} busy={busy} error={error} providerSelection={providerSelection} cloudAvailable={modelsStatus !== 'loaded' || Boolean(configuredModels.cloud)} onProviderSelectionChange={setProviderSelection} onPromptChange={setPrompt} onSubmit={sendPrompt} onStop={stopGeneration} onClear={() => setPrompt('')}/></section>
+    <main className="workspace-area"><section className="workspace-title" aria-label="Workspace title"><span className="eyebrow">SECURE MODEL ROUTING</span><h1>Every request, <span>on the right route.</span></h1><p>Analyzed on this machine first, then handled by the right model.</p></section><section className="workspace-content"><RequestFlow phase={phase} provider={provider} providerSelection={providerSelection} model={model} localModel={configuredModels.local} cloudModel={configuredModels.cloud} modelsStatus={modelsStatus} pii={pii} analysisSource={analysisSource} fallbackFrom={fallbackFrom} injectionSignals={injectionSignals}/><MonitorPanel conversations={conversations} phase={phase} refreshKey={statsVersion} log={requestLog} onClearLog={() => setRequestLog([])}/></section><Footer/></main>
+    <section className="chat-column"><ResponsePanel shared={activeConversation?.shared} onShare={user ? () => setShareOpen(true) : undefined} setup={modelsReady ? null : user && !user.is_admin ? 'member' : 'admin'} onOpenModels={() => setSettingsPage('models')} onExport={format => activeConversation && downloadConversation(activeConversation, format)} user={user} turns={turns} memory={activeConversation?.memory} busy={busy} memoryBusy={memoryBusy} streamingText={streamingText} streamingThinking={streamingThinking} streamingTools={streamingTools} onRegenerate={regenerate} onEdit={editTurn} onFeedback={sendFeedback} onDeleteTurn={turnId => activeId && setDeleteAction({ type: 'turn', conversationId: activeId, turnId })}/><PromptPanel prompt={prompt} busy={busy} error={error} providerSelection={providerSelection} cloudAvailable={modelsStatus !== 'loaded' || Boolean(configuredModels.cloud)} onProviderSelectionChange={setProviderSelection} onPromptChange={setPrompt} onSubmit={sendPrompt} onStop={stopGeneration} onClear={() => setPrompt('')}
+      promptSet={Boolean(conversationPrompt)} onOpenPrompt={user ? () => setPromptOpen(true) : undefined}
+      thinking={thinking} onThinkingChange={setThinking} agents={agents} agent={agent} onAgentChange={setAgent} toolOptions={toolOptions ?? undefined} enabledTools={enabledTools} onEnabledToolsChange={setEnabledTools} onOpenTools={() => setSettingsPage('tools')}/></section>
+    {promptOpen && <ConversationPromptDialog prompt={conversationPrompt} onClose={() => setPromptOpen(false)} onSave={next => {
+      if (activeConversation) setConversations(current => current.map(item => item.id === activeConversation.id ? { ...item, prompt: next || undefined } : item));
+      else setDraftPrompt(next);
+      setPromptOpen(false);
+    }}/>}
     {settingsPage && <SettingsDialog user={user} page={settingsPage} onPageChange={setSettingsPage} onUserChange={onUserChange} onSignOut={() => void flush().finally(onSignOut)} onClose={() => setSettingsPage(null)} onModelsSaved={() => setModelsVersion(version => version + 1)}
       onAccountDeleted={() => { forgetLocalHistory(user); onAccountDeleted(); }}/>}
     {shareOpen && activeConversation && user && <ShareDialog conversation={activeConversation} user={user} onClose={() => setShareOpen(false)}

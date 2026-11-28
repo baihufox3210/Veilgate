@@ -7,13 +7,13 @@ import openai
 import pytest
 from fastapi.testclient import TestClient
 
-from ugen_ai_gateway.analysis.policy import RoutingPolicy
-from ugen_ai_gateway.analysis.schemas import RequestAnalysis
-from ugen_ai_gateway.api import access
-from ugen_ai_gateway.config import Settings
-from ugen_ai_gateway.dependencies import get_gateway_service
-from ugen_ai_gateway.main import create_app
-from ugen_ai_gateway.services.gateway import GatewayService
+from veilgate.analysis.policy import RoutingPolicy
+from veilgate.analysis.schemas import RequestAnalysis
+from veilgate.api import access
+from veilgate.config import Settings
+from veilgate.dependencies import get_gateway_service
+from veilgate.main import create_app
+from veilgate.services.gateway import GatewayService
 
 
 class EchoProvider:
@@ -87,7 +87,7 @@ def gateway(monkeypatch) -> Any:
         cloud_api_key="cloud-key",
         gateway_api_key="",
     )
-    monkeypatch.setattr("ugen_ai_gateway.api.access.get_settings", lambda: settings)
+    monkeypatch.setattr("veilgate.api.access.get_settings", lambda: settings)
     access.rate_limiter.clear()
     local, cloud = EchoProvider("local"), EchoProvider("cloud")
     service = GatewayService(
@@ -115,7 +115,7 @@ def gateway(monkeypatch) -> Any:
 
 def test_chat_completion_matches_openai_shape(gateway: Any) -> None:
     raw = gateway.client.chat.completions.with_raw_response.create(
-        model="ugen-auto", messages=[{"role": "user", "content": "hi"}]
+        model="veilgate-auto", messages=[{"role": "user", "content": "hi"}]
     )
     completion = raw.parse()
 
@@ -124,14 +124,14 @@ def test_chat_completion_matches_openai_shape(gateway: Any) -> None:
     assert completion.choices[0].finish_reason == "stop"
     assert completion.model == "local-resolved"
     assert completion.usage.total_tokens == 6
-    assert raw.headers["x-ugen-provider"] == "local"
-    assert completion.model_extra["ugen"]["routing"]["provider"] == "local"
+    assert raw.headers["x-veilgate-provider"] == "local"
+    assert completion.model_extra["veilgate"]["routing"]["provider"] == "local"
     assert gateway.cloud.calls == []
 
 
 def test_streaming_completion_yields_sdk_chunks_and_usage(gateway: Any) -> None:
     stream = gateway.client.chat.completions.create(
-        model="ugen-auto",
+        model="veilgate-auto",
         messages=[{"role": "user", "content": "please design a system"}],
         stream=True,
         stream_options={"include_usage": True},
@@ -151,15 +151,15 @@ def test_streaming_completion_yields_sdk_chunks_and_usage(gateway: Any) -> None:
 
 def test_model_aliases_and_configured_names_pick_the_provider(gateway: Any) -> None:
     for model, provider in [
-        ("ugen-cloud", "cloud"),
-        ("ugen-local", "local"),
+        ("veilgate-cloud", "cloud"),
+        ("veilgate-local", "local"),
         ("cloud-model", "cloud"),
         ("local-model", "local"),
     ]:
         raw = gateway.client.chat.completions.with_raw_response.create(
             model=model, messages=[{"role": "user", "content": "hi"}]
         )
-        assert raw.headers["x-ugen-provider"] == provider
+        assert raw.headers["x-veilgate-provider"] == provider
 
 
 def test_unknown_model_returns_openai_not_found(gateway: Any) -> None:
@@ -173,7 +173,7 @@ def test_unknown_model_returns_openai_not_found(gateway: Any) -> None:
 def test_tool_calling_is_rejected_clearly(gateway: Any) -> None:
     with pytest.raises(openai.BadRequestError, match="Tool calling"):
         gateway.client.chat.completions.create(
-            model="ugen-auto",
+            model="veilgate-auto",
             messages=[{"role": "user", "content": "hi"}],
             tools=[
                 {
@@ -186,7 +186,7 @@ def test_tool_calling_is_rejected_clearly(gateway: Any) -> None:
 
 def test_generation_options_are_forwarded_to_the_provider(gateway: Any) -> None:
     gateway.client.chat.completions.create(
-        model="ugen-local",
+        model="veilgate-local",
         messages=[{"role": "user", "content": "hi"}],
         max_tokens=50,
         top_p=0.5,
@@ -207,7 +207,7 @@ def test_personal_data_is_redacted_upstream_and_restored_for_the_client(
     gateway.cloud.reply = "Sent to [EMAIL_1]."
 
     completion = gateway.client.chat.completions.create(
-        model="ugen-cloud",
+        model="veilgate-cloud",
         messages=[{"role": "user", "content": "Email alex@example.com"}],
     )
 
@@ -220,11 +220,11 @@ def test_bearer_token_is_accepted_as_the_gateway_key(gateway: Any) -> None:
     authed = gateway.client.with_options(api_key="secret")
 
     assert authed.chat.completions.create(
-        model="ugen-auto", messages=[{"role": "user", "content": "hi"}]
+        model="veilgate-auto", messages=[{"role": "user", "content": "hi"}]
     ).choices
     with pytest.raises(openai.AuthenticationError):
         gateway.client.with_options(api_key="wrong").chat.completions.create(
-            model="ugen-auto", messages=[{"role": "user", "content": "hi"}]
+            model="veilgate-auto", messages=[{"role": "user", "content": "hi"}]
         )
 
 
@@ -232,9 +232,9 @@ def test_models_endpoint_lists_aliases_and_configured_models(gateway: Any) -> No
     ids = [model.id for model in gateway.client.models.list()]
 
     assert ids == [
-        "ugen-auto",
-        "ugen-local",
-        "ugen-cloud",
+        "veilgate-auto",
+        "veilgate-local",
+        "veilgate-cloud",
         "local-model",
         "cloud-model",
     ]
@@ -245,7 +245,7 @@ def test_streaming_request_errors_get_an_http_status(gateway: Any) -> None:
 
     with pytest.raises(openai.APIStatusError) as raised:
         gateway.client.chat.completions.create(
-            model="ugen-cloud",
+            model="veilgate-cloud",
             messages=[{"role": "user", "content": "hi"}],
             stream=True,
         )
@@ -253,7 +253,7 @@ def test_streaming_request_errors_get_an_http_status(gateway: Any) -> None:
 
 
 def test_dashboard_config_endpoint(gateway: Any) -> None:
-    body = gateway.http.get("/v1/ugen/config").json()
+    body = gateway.http.get("/v1/veilgate/config").json()
 
     assert body["local_model"] == "local-model"
     assert body["cloud_enabled"] is True
@@ -268,7 +268,7 @@ def test_streaming_fallback_is_reported_in_headers(gateway: Any) -> None:
     )
 
     with gateway.client.chat.completions.with_streaming_response.create(
-        model="ugen-auto",
+        model="veilgate-auto",
         messages=[{"role": "user", "content": "please design a system"}],
         stream=True,
     ) as raw:
@@ -280,8 +280,8 @@ def test_streaming_fallback_is_reported_in_headers(gateway: Any) -> None:
         headers = raw.headers
 
     assert text == "Hello there"
-    assert headers["x-ugen-provider"] == "local"
-    assert headers["x-ugen-fallback-from"] == "cloud"
+    assert headers["x-veilgate-provider"] == "local"
+    assert headers["x-veilgate-fallback-from"] == "cloud"
 
 
 def test_routing_config_models_are_listed_and_can_be_pinned(monkeypatch) -> None:
@@ -298,7 +298,7 @@ def test_routing_config_models_are_listed_and_can_be_pinned(monkeypatch) -> None
         providers={"ollama": local, "gemini": gemini},  # type: ignore[dict-item]
     )
     monkeypatch.setattr(
-        "ugen_ai_gateway.api.access.get_settings", lambda: Settings(gateway_api_key="")
+        "veilgate.api.access.get_settings", lambda: Settings(gateway_api_key="")
     )
     access.rate_limiter.clear()
     app = create_app()
@@ -312,9 +312,16 @@ def test_routing_config_models_are_listed_and_can_be_pinned(monkeypatch) -> None
         model="pro", messages=[{"role": "user", "content": "hi"}]
     )
 
-    assert ids == ["ugen-auto", "ugen-local", "ugen-cloud", "qwen", "flash", "pro"]
+    assert ids == [
+        "veilgate-auto",
+        "veilgate-local",
+        "veilgate-cloud",
+        "qwen",
+        "flash",
+        "pro",
+    ]
     assert gemini.calls[0]["model"] == "pro"
-    assert raw.headers["x-ugen-provider"] == "cloud"
+    assert raw.headers["x-veilgate-provider"] == "cloud"
 
 
 def test_non_ascii_rule_names_do_not_break_response_headers(monkeypatch) -> None:
@@ -343,20 +350,20 @@ def test_non_ascii_rule_names_do_not_break_response_headers(monkeypatch) -> None
         response = client.post(
             "/v1/chat/completions",
             json={
-                "model": "ugen-auto",
+                "model": "veilgate-auto",
                 "stream": stream,
                 "messages": [{"role": "user", "content": "hi"}],
             },
         )
         assert response.status_code == 200
-        assert unquote(response.headers["x-ugen-route-reason"]) == (
+        assert unquote(response.headers["x-veilgate-route-reason"]) == (
             "Matched rule '長文送雲端'."
         )
 
 
 def test_text_content_parts_are_accepted(gateway: Any) -> None:
     completion = gateway.client.chat.completions.create(
-        model="ugen-local",
+        model="veilgate-local",
         messages=[{"role": "user", "content": [{"type": "text", "text": "hi there"}]}],
     )
 

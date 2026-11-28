@@ -6,15 +6,15 @@ import pytest
 from pydantic import ValidationError
 
 from tests.test_gateway import FakeAnalyzer, FakeProvider
-from ugen_ai_gateway.analysis.policy import RoutingPolicy
-from ugen_ai_gateway.analysis.schemas import RequestAnalysis
-from ugen_ai_gateway.api.schemas import ChatRequest
-from ugen_ai_gateway.config import Settings
-from ugen_ai_gateway.dependencies import _service_from_routing_config
-from ugen_ai_gateway.routing.config import RoutingConfig, load_routing_config
-from ugen_ai_gateway.routing.engine import RuleEngine
-from ugen_ai_gateway.services.errors import ModelNotFound, ProviderUnavailable
-from ugen_ai_gateway.services.gateway import GatewayService
+from veilgate.analysis.policy import RoutingPolicy
+from veilgate.analysis.schemas import RequestAnalysis
+from veilgate.api.schemas import ChatRequest
+from veilgate.config import Settings
+from veilgate.dependencies import _service_from_routing_config
+from veilgate.routing.config import RoutingConfig, load_routing_config
+from veilgate.routing.engine import RuleEngine
+from veilgate.services.errors import ModelNotFound, ProviderUnavailable
+from veilgate.services.gateway import GatewayService
 
 EXAMPLE = Path(__file__).parents[1] / "routing.example.yaml"
 

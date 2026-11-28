@@ -29,7 +29,7 @@ function Root() {
   const loadStatus = useCallback(async () => {
     setStatusError(false);
     try {
-      const response = await apiFetch('/v1/ugen/auth/status', {}, '');
+      const response = await apiFetch('/v1/veilgate/auth/status', {}, '');
       if (!response.ok) throw new Error();
       setStatus(await response.json() as AuthStatus);
     } catch { setStatusError(true); }
@@ -39,7 +39,7 @@ function Root() {
 
   useEffect(() => {
     if (!sso.linkCode || !session) return;
-    apiFetch('/v1/ugen/auth/oidc/link/complete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: sso.linkCode }) }, session.token)
+    apiFetch('/v1/veilgate/auth/oidc/link/complete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: sso.linkCode }) }, session.token)
       .then(async response => {
         if (!response.ok) { setNotice({ ok: false, message: await errorMessage(response) }); return; }
         updateSession({ ...session, user: await response.json() as User });
@@ -51,7 +51,7 @@ function Root() {
 
   useEffect(() => {
     if (!ssoToken) return;
-    apiFetch('/v1/ugen/auth/me', {}, ssoToken)
+    apiFetch('/v1/veilgate/auth/me', {}, ssoToken)
       .then(async response => response.ok ? updateSession({ token: ssoToken, user: await response.json() as User }) : setSsoError('Single sign-on did not finish; try again.'))
       .catch(() => setSsoError('Cannot reach the gateway.'));
   }, [ssoToken, updateSession]);
@@ -60,7 +60,7 @@ function Root() {
   useEffect(() => {
     if (!session) return;
     let active = true;
-    apiFetch('/v1/ugen/auth/me', {}, session.token)
+    apiFetch('/v1/veilgate/auth/me', {}, session.token)
       .then(async response => {
         if (!active) return;
         if (response.ok) {
@@ -82,7 +82,7 @@ function Root() {
   async function signOut() {
     const token = session?.token;
     updateSession(null);
-    if (token) await apiFetch('/v1/ugen/auth/logout', { method: 'POST' }, token).catch(() => undefined);
+    if (token) await apiFetch('/v1/veilgate/auth/logout', { method: 'POST' }, token).catch(() => undefined);
     void loadStatus();
   }
 

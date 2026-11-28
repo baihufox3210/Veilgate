@@ -4,12 +4,12 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
-from ugen_ai_gateway.analysis.policy import RoutingPolicy
-from ugen_ai_gateway.analysis.schemas import RequestAnalysis
-from ugen_ai_gateway.config import Settings
-from ugen_ai_gateway.dependencies import get_gateway_service
-from ugen_ai_gateway.main import create_app
-from ugen_ai_gateway.services.gateway import GatewayService
+from veilgate.analysis.policy import RoutingPolicy
+from veilgate.analysis.schemas import RequestAnalysis
+from veilgate.config import Settings
+from veilgate.dependencies import get_gateway_service
+from veilgate.main import create_app
+from veilgate.services.gateway import GatewayService
 
 
 class StreamingProvider:
@@ -59,7 +59,7 @@ def test_stream_route_emits_deltas_and_result(monkeypatch) -> None:
     client = client_for(StreamingProvider(["a", "b"]))
 
     response = client.post(
-        "/v1/ugen/chat/stream",
+        "/v1/veilgate/chat/stream",
         json={"messages": [{"role": "user", "content": "hi"}]},
     )
 
@@ -72,7 +72,7 @@ def test_stream_route_reports_errors_after_partial_output(monkeypatch) -> None:
     client = client_for(StreamingProvider(["a"], error=RuntimeError("boom")))
 
     response = client.post(
-        "/v1/ugen/chat/stream",
+        "/v1/veilgate/chat/stream",
         json={"messages": [{"role": "user", "content": "hi"}]},
     )
 
@@ -89,7 +89,7 @@ def test_stream_errors_do_not_expose_upstream_details() -> None:
     )
 
     response = client.post(
-        "/v1/ugen/chat/stream",
+        "/v1/veilgate/chat/stream",
         json={"messages": [{"role": "user", "content": "hi"}]},
     )
 

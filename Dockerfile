@@ -27,9 +27,9 @@ RUN uv sync --frozen --no-dev $([ "$PII_NER" = presidio ] && echo --extra ner) \
     && if [ "$PII_NER" = presidio ]; then uv pip install --python .venv/bin/python $SPACY_MODELS; fi
 COPY --from=dashboard /frontend/dist ./frontend/dist
 
-RUN useradd --system --uid 1000 --home-dir /app ugen \
-    && mkdir -p /app/data && chown ugen /app/data
-USER ugen
+RUN useradd --system --uid 1000 --home-dir /app veilgate \
+    && mkdir -p /app/data && chown veilgate /app/data
+USER veilgate
 
 ENV PATH=/app/.venv/bin:$PATH \
     PII_NER=${PII_NER} \
@@ -37,10 +37,10 @@ ENV PATH=/app/.venv/bin:$PATH \
     PII_NER_SPACY_MODEL=zh_core_web_sm,en_core_web_sm \
     HOST=0.0.0.0 \
     PORT=7632 \
-    USAGE_DB_PATH=/app/data/ugen.db \
+    USAGE_DB_PATH=/app/data/veilgate.db \
     STATIC_DIR=/app/frontend/dist
 VOLUME /app/data
 EXPOSE 7632
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
     CMD python -c "import os, urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.environ[\"PORT\"]}/health', timeout=4)"
-CMD ["sh", "-c", "exec uvicorn ugen_ai_gateway.main:app --host \"$HOST\" --port \"$PORT\""]
+CMD ["sh", "-c", "exec uvicorn veilgate.main:app --host \"$HOST\" --port \"$PORT\""]

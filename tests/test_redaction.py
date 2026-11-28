@@ -1,4 +1,4 @@
-from ugen_ai_gateway.analysis.redaction import RedactionVault, StreamRestorer
+from veilgate.analysis.redaction import RedactionVault, StreamRestorer
 
 
 def test_vault_round_trips_detected_and_additional_values() -> None:

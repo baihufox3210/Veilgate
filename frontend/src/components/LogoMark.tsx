@@ -1,6 +1,6 @@
 import { useId } from 'react';
 
-/** The UGen mark: two lanes, local and cloud, meeting in one core (the gateway). */
+/** The Veilgate mark: two lanes, local and cloud, meeting in one core (the gateway). */
 function LogoMark() {
   const clip = useId();
   return <svg viewBox="0 0 48 48" aria-hidden="true" className="logo-mark">

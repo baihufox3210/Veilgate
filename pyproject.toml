@@ -1,5 +1,5 @@
 [project]
-name = "ugen-ai-gateway"
+name = "veilgate"
 version = "0.1.0"
 description = "Privacy-first LLM gateway: redacts personal data before prompts leave, routes between local and cloud models, and tracks usage and cost."
 readme = "README.md"
@@ -15,6 +15,7 @@ dependencies = [
     "pyyaml>=6.0",
     "uvicorn[standard]>=0.54.0",
     "cryptography>=50.0.2",
+    "mcp>=2.3.0",
 ]
 
 [project.optional-dependencies]
@@ -24,7 +25,7 @@ ner = [
 ]
 
 [project.scripts]
-ugen-ai-gateway = "ugen_ai_gateway:main"
+veilgate = "veilgate:main"
 
 [build-system]
 requires = ["uv_build>=0.12.3,<0.13.0"]

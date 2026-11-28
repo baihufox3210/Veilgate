@@ -4,14 +4,14 @@ import pytest
 
 from tests.test_accounts import bearer
 from tests.test_models_config import CLOUD, LOCAL, ModelsEnv, body
-from ugen_ai_gateway import dependencies
-from ugen_ai_gateway.analysis.custom_rules import (
+from veilgate import dependencies
+from veilgate.analysis.custom_rules import (
     CustomRule,
     PrivacySettings,
     rules_finder,
 )
-from ugen_ai_gateway.analysis.pii import find_personal_data, set_custom_finder
-from ugen_ai_gateway.api import privacy_routes
+from veilgate.analysis.pii import find_personal_data, set_custom_finder
+from veilgate.api import privacy_routes
 
 
 def rule(**fields: Any) -> dict[str, Any]:
@@ -53,7 +53,7 @@ class PrivacyEnv(ModelsEnv):
 
     def save(self, **privacy: Any) -> Any:
         response = self.client.put(
-            "/v1/ugen/privacy", json=privacy, headers=bearer(self.admin)
+            "/v1/veilgate/privacy", json=privacy, headers=bearer(self.admin)
         )
         # Saving rebuilds the gateway; keep the recording providers.
         service = dependencies.get_gateway_service()
@@ -133,7 +133,7 @@ def test_keep_local_rules_stay_on_the_local_model(
 def test_try_it_previews_without_saving(monkeypatch) -> None:
     env = PrivacyEnv(monkeypatch)
     preview = env.client.post(
-        "/v1/ugen/privacy/test",
+        "/v1/veilgate/privacy/test",
         json={
             "text": "Falcon ships to a@b.co",
             "settings": {"rules": [rule(keep_local=True)]},
@@ -165,7 +165,7 @@ def test_try_it_never_changes_what_other_requests_detect(monkeypatch) -> None:
 
     monkeypatch.setattr(privacy_routes, "rules_finder", spying_rules_finder)
     preview = env.client.post(
-        "/v1/ugen/privacy/test",
+        "/v1/veilgate/privacy/test",
         json={
             "text": "Osprey ships",
             "settings": {"rules": [rule(name="Bird", pattern="Osprey")]},
@@ -183,6 +183,9 @@ def test_try_it_never_changes_what_other_requests_detect(monkeypatch) -> None:
 def test_only_administrators_manage_privacy(monkeypatch) -> None:
     env = PrivacyEnv(monkeypatch)
     member = env.token("bob")
-    assert env.client.get("/v1/ugen/privacy", headers=bearer(member)).status_code == 403
-    view = env.client.get("/v1/ugen/privacy", headers=bearer(env.admin)).json()
+    assert (
+        env.client.get("/v1/veilgate/privacy", headers=bearer(member)).status_code
+        == 403
+    )
+    view = env.client.get("/v1/veilgate/privacy", headers=bearer(env.admin)).json()
     assert view == {"rules": []}

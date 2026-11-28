@@ -1,13 +1,13 @@
-# UGen AI Gateway
+# Veilgate AI Gateway
 
-[![CI](https://github.com/baihufox3210/ugen-ai-gateway/actions/workflows/ci.yml/badge.svg)](https://github.com/baihufox3210/ugen-ai-gateway/actions/workflows/ci.yml)
+[![CI](https://github.com/baihufox3210/veilgate/actions/workflows/ci.yml/badge.svg)](https://github.com/baihufox3210/veilgate/actions/workflows/ci.yml)
 [![Python 3.13+](https://img.shields.io/badge/python-3.13%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.143%2B-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![Docker](https://img.shields.io/badge/Docker-compose-2496ED?logo=docker&logoColor=white)](#deployment)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-UGen AI Gateway sits between your apps and your language models. Every request
-is analyzed on your own machine first: personal data is detected and replaced
+Veilgate AI Gateway sits between your apps and your language models. Every
+request is analyzed on your own machine first: personal data is detected and replaced
 with placeholders, and the request is routed to a local model or a cloud model
 depending on its complexity and your privacy rules. Replies come back with the
 original values restored, so users see a complete answer while the cloud model
@@ -21,6 +21,9 @@ never saw the data.
   automatic fallback when a provider is down.
 - **OpenAI-compatible API**: point any OpenAI SDK or tool at `/v1`, including
   local `/v1/embeddings`.
+- **Agents, tools and MCP**: models can call built-in tools, HTTP tools and
+  MCP servers that every account designs for itself, with personal data
+  masked in both directions and calls limited to public addresses.
 - **Dashboard**: streaming chat with long-term conversation memory, stop,
   edit and regenerate, search and export; usage and cost savings; dark mode.
 - **Teams**: accounts with roles and monthly budgets, single sign-on (OpenID
@@ -36,8 +39,8 @@ plugin, and an OpenAI-compatible model server for the local model, such as
 ```sh
 ollama pull qwen2.5:7b
 
-git clone https://github.com/baihufox3210/ugen-ai-gateway.git
-cd ugen-ai-gateway
+git clone https://github.com/baihufox3210/veilgate.git
+cd veilgate
 docker compose up -d --build
 ```
 
@@ -70,7 +73,7 @@ needs Docker Compose 2.24 or later.
 
 Instead of building on the server, you can run the image that GitHub Actions
 publishes for `linux/amd64` and `linux/arm64`: set
-`UGEN_IMAGE=ghcr.io/baihufox3210/ugen-ai-gateway:latest` in `.env`, then run
+`VEILGATE_IMAGE=ghcr.io/baihufox3210/veilgate:latest` in `.env`, then run
 `docker compose pull && docker compose up -d`. Tags are `latest` (the main
 branch), `sha-<commit>`, and `1.2.3` / `1.2` for `v1.2.3` releases. A new
 GitHub package is private until you make it public in its package settings
@@ -113,16 +116,16 @@ gateway over HTTPS whenever it is reachable beyond your own network.
 
 ```sh
 git pull && docker compose up -d --build   # update; data is kept
-docker compose pull && docker compose up -d   # update, with UGEN_IMAGE set
+docker compose pull && docker compose up -d   # update, with VEILGATE_IMAGE set
 docker compose logs -f gateway             # follow the logs
 ```
 
-Without `UGEN_IMAGE` the image is built from the source here, so
+Without `VEILGATE_IMAGE` the image is built from the source here, so
 `docker compose pull` alone changes nothing. After an update, reload the
 dashboard with Ctrl+Shift+R.
 
 Accounts, API keys, settings, saved conversations, usage metadata and the
-audit log live in one SQLite file in the `ugen-data` volume, which survives
+audit log live in one SQLite file in the `veilgate-data` volume, which survives
 rebuilds (`docker compose down -v` deletes it). Conversations, provider API
 keys and the single sign-on client secret in it are encrypted with
 `secret.key`, which is created next to the database on first use (or derived
@@ -132,25 +135,25 @@ keys must be entered again. To take a consistent backup while the gateway
 runs:
 
 ```sh
-docker compose exec gateway python -c "import sqlite3; sqlite3.connect('/app/data/ugen.db').backup(sqlite3.connect('/app/data/backup.db'))"
-docker compose cp gateway:/app/data/backup.db ./ugen-backup.db
-docker compose cp gateway:/app/data/secret.key ./ugen-secret.key
+docker compose exec gateway python -c "import sqlite3; sqlite3.connect('/app/data/veilgate.db').backup(sqlite3.connect('/app/data/backup.db'))"
+docker compose cp gateway:/app/data/backup.db ./veilgate-backup.db
+docker compose cp gateway:/app/data/secret.key ./veilgate-secret.key
 ```
 
 To restore a backup, copy it in and load it the same way, then restart:
 
 ```sh
-docker compose cp ./ugen-backup.db gateway:/app/data/restore.db
-docker compose exec gateway python -c "import sqlite3; sqlite3.connect('/app/data/restore.db').backup(sqlite3.connect('/app/data/ugen.db'))"
+docker compose cp ./veilgate-backup.db gateway:/app/data/restore.db
+docker compose exec gateway python -c "import sqlite3; sqlite3.connect('/app/data/restore.db').backup(sqlite3.connect('/app/data/veilgate.db'))"
 docker compose restart gateway
 ```
 
 A forgotten administrator password is reset from the server:
 
 ```sh
-docker compose exec gateway python -m ugen_ai_gateway.cli list-users
-docker compose exec gateway python -m ugen_ai_gateway.cli reset-password <username>
-docker compose exec gateway python -m ugen_ai_gateway.cli make-admin <username>
+docker compose exec gateway python -m veilgate.cli list-users
+docker compose exec gateway python -m veilgate.cli reset-password <username>
+docker compose exec gateway python -m veilgate.cli make-admin <username>
 ```
 
 `reset-password` prints a random password (or takes `--password`) and signs
@@ -206,13 +209,15 @@ advanced settings; it documents every one. The main ones:
 | `SESSION_TTL_DAYS` | How long a dashboard sign-in lasts | `30` |
 | `CONVERSATION_STORAGE_MB` | Saved conversations per account, compressed | `200` |
 | `GATEWAY_HOST`, `GATEWAY_PORT` | Docker only: listen address and port | `0.0.0.0`, `7632` |
-| `UGEN_IMAGE` | Docker only: image to run, e.g. `ghcr.io/baihufox3210/ugen-ai-gateway:latest` | built locally |
-| `USAGE_DB_PATH` | SQLite database; empty turns off accounts and usage tracking | `data/ugen.db` (Docker: `/app/data/ugen.db`) |
+| `VEILGATE_IMAGE` | Docker only: image to run, e.g. `ghcr.io/baihufox3210/veilgate:latest` | built locally |
+| `USAGE_DB_PATH` | SQLite database; empty turns off accounts and usage tracking | `data/veilgate.db` (Docker: `/app/data/veilgate.db`) |
 | `GATEWAY_API_KEY`, `ADMIN_API_KEY` | Optional fixed keys with full access (for scripts); `APP_ENV=production` requires `GATEWAY_API_KEY` | blank |
 | `INJECTION_ACTION`, `OUTPUT_PII_ACTION` | Guards ([Guards](#guards)) | `flag`, `off` |
 | `FALLBACK_TO_LOCAL`, `FALLBACK_TO_CLOUD` | Fallback when a provider is down ([Resilience](#resilience)) | `true`, `false` |
 | `RATE_LIMIT_REQUESTS`, `RATE_LIMIT_WINDOW_SECONDS` | Requests per client IP per window | `60`, `60` |
 | `REQUEST_TIMEOUT`, `MAX_RETRIES` | Provider timeout (seconds) and retries | `300`, `2` |
+| `TOOLS_ENABLED`, `TOOL_ALLOWED_HOSTS` | Tools for models ([Agents, tools and MCP](#agents-tools-and-mcp)); hosts allowed on a private network, comma separated or `*.suffix` | `true`, blank |
+| `TOOL_TIMEOUT_SECONDS`, `TOOL_MAX_RESULT_CHARS`, `TOOL_ITEMS_PER_USER` | Per tool call, longest result handed to the model, items per account | `20`, `12000`, `30` |
 
 After changing `.env`, apply it with `docker compose up -d`.
 
@@ -232,7 +237,7 @@ from openai import OpenAI
 
 client = OpenAI(base_url="http://localhost:7632/v1", api_key="your-gateway-key")
 reply = client.chat.completions.create(
-    model="ugen-auto",
+    model="veilgate-auto",
     messages=[{"role": "user", "content": "Explain what an API gateway does."}],
 )
 print(reply.choices[0].message.content)
@@ -245,8 +250,9 @@ response. `stream: true` returns Server-Sent Events chunks ending with
 `data: [DONE]`; `stream_options: {"include_usage": true}` adds a final usage
 chunk. `temperature`, `max_tokens`, `max_completion_tokens`, `top_p`, `stop`,
 `presence_penalty`, `frequency_penalty`, and `seed` are forwarded to the
-selected model. Tool calling (`tools`) and `n > 1` are reserved for a later
-version and return HTTP `400`. Image parts in messages are passed through
+selected model. Your own `tools` (client-side function calling) and `n > 1`
+are not supported and return HTTP `400`; tools the gateway runs for you are
+used through an agent: model `agent:name` ([Agents, tools and MCP](#agents-tools-and-mcp)). Image parts in messages are passed through
 without being inspected for personal data, so keep them on the local model
 when that matters.
 
@@ -254,31 +260,31 @@ The `model` field picks the routing mode:
 
 | `model` | Behavior |
 | --- | --- |
-| `ugen-auto` (default) | Analyze the request and route automatically |
-| `ugen-local` | Always use the local model |
-| `ugen-cloud` | Always use the cloud model |
-| the local or cloud model name (or its alias) | Same as `ugen-local` / `ugen-cloud` |
+| `veilgate-auto` (default) | Analyze the request and route automatically |
+| `veilgate-local` | Always use the local model |
+| `veilgate-cloud` | Always use the cloud model |
+| the local or cloud model name (or its alias) | Same as `veilgate-local` / `veilgate-cloud` |
 
 Any other model name returns HTTP `404` with code `model_not_found`. Every
 request is still analyzed and redacted locally, whichever mode is chosen.
 
-The routing decision is reported in response headers (`X-UGen-Provider`,
-`X-UGen-Model`, `X-UGen-Route-Reason`, `X-UGen-Redacted-Values`) and in an extra
-`ugen` object on the response (or on the final stream chunk) with the full
+The routing decision is reported in response headers (`X-Veilgate-Provider`,
+`X-Veilgate-Model`, `X-Veilgate-Route-Reason`, `X-Veilgate-Redacted-Values`) and in an extra
+`veilgate` object on the response (or on the final stream chunk) with the full
 `routing` analysis and `performance` timings. Errors use the OpenAI error shape:
 `{"error": {"message": "...", "type": "...", "code": ...}}`.
 
 #### `GET /v1/models`
 
-Lists `ugen-auto`, `ugen-local`, `ugen-cloud` (when cloud routing is enabled),
-`ugen-embed` (when an embedding model is set), and the configured model names.
+Lists `veilgate-auto`, `veilgate-local`, `veilgate-cloud` (when cloud routing is enabled),
+`veilgate-embed` (when an embedding model is set), and the configured model names.
 
 #### `POST /v1/embeddings`
 
 Standard embeddings request (`input` as a string or list, optional
 `encoding_format` and `dimensions`), answered by the local embedding model set
 on the Models page. Embeddings never go to the cloud, so the text is not
-redacted. `model` may be `ugen-embed` or the embedding model's name; without
+redacted. `model` may be `veilgate-embed` or the embedding model's name; without
 an embedding model the endpoint returns HTTP `404`.
 
 ### Accounts
@@ -297,33 +303,33 @@ and open or close **Sign-up**. Account changes are recorded in the audit log.
 Everyone can change their password, profile picture and theme on the
 **Account** page.
 
-- `GET /v1/ugen/auth/status` tells the sign-in screen whether accounts are
+- `GET /v1/veilgate/auth/status` tells the sign-in screen whether accounts are
   enabled, whether any exist and whether sign-up is open.
-- `POST /v1/ugen/auth/register` and `POST /v1/ugen/auth/login` take
+- `POST /v1/veilgate/auth/register` and `POST /v1/veilgate/auth/login` take
   `{"username": "...", "password": "..."}` and return
   `{"token": "ugs_…", "expires_at": ..., "user": {...}}`. Usernames are 3–32
   letters, digits, dots, dashes or underscores (case-insensitive); passwords
   are at least 8 characters. Sign-in and sign-up are limited to 10 attempts
   per minute per IP.
-- `GET /v1/ugen/auth/me` returns the signed-in user and
-  `POST /v1/ugen/auth/logout` ends the session.
-- `PUT /v1/ugen/auth/me/avatar` with `{"image": "data:image/webp;base64,..."}`
+- `GET /v1/veilgate/auth/me` returns the signed-in user and
+  `POST /v1/veilgate/auth/logout` ends the session.
+- `PUT /v1/veilgate/auth/me/avatar` with `{"image": "data:image/webp;base64,..."}`
   sets the profile picture (PNG, JPEG or WebP, at most 200 KB; the dashboard
   crops and resizes it to 160×160 first) and `{"image": null}` removes it.
-- `GET`/`PUT /v1/ugen/auth/me/instructions` with `{"text": "..."}` (at most
+- `GET`/`PUT /v1/veilgate/auth/me/instructions` with `{"text": "..."}` (at most
   4,000 characters; empty removes them) reads or sets the account's custom
   instructions. See [System prompts](#system-prompts).
-- `PUT /v1/ugen/auth/me/password` with `{"current_password": "...",
+- `PUT /v1/veilgate/auth/me/password` with `{"current_password": "...",
   "new_password": "..."}` changes the password and signs out other browsers.
-- `DELETE /v1/ugen/auth/me` with `{"password": "..."}` (or `{"username":
+- `DELETE /v1/veilgate/auth/me` with `{"password": "..."}` (or `{"username":
   "..."}` for an account that only uses single sign-on) deletes the account,
   its sessions, and its request metadata and feedback. Audit entries stay
   (they never name the user, and removing them would break the hash chain).
   If the last administrator leaves, the oldest remaining account is promoted.
 
-- `GET /v1/ugen/users`, `PATCH /v1/ugen/users/{id}` (`is_admin`, `disabled`,
-  `monthly_budget_usd`), `POST /v1/ugen/users/{id}/reset-password`,
-  `DELETE /v1/ugen/users/{id}`, and `GET`/`PUT /v1/ugen/settings`
+- `GET /v1/veilgate/users`, `PATCH /v1/veilgate/users/{id}` (`is_admin`, `disabled`,
+  `monthly_budget_usd`), `POST /v1/veilgate/users/{id}/reset-password`,
+  `DELETE /v1/veilgate/users/{id}`, and `GET`/`PUT /v1/veilgate/settings`
   (`allow_registration`) back the Users page.
 
 Passwords are stored as salted scrypt hashes and session tokens as SHA-256
@@ -345,7 +351,7 @@ then:
    testing only the test users you add).
 2. **Create credentials → OAuth client ID**, application type **Web
    application**, and add the page's **Callback URL** (for example
-   `https://gateway.example.com/api/v1/ugen/auth/oidc/callback`) under
+   `https://gateway.example.com/api/v1/veilgate/auth/oidc/callback`) under
    **Authorized redirect URIs**. Google requires `https://` except for
    `localhost`.
 3. Paste the **Client ID** and **Client secret**, optionally limit sign-in to
@@ -400,14 +406,14 @@ Manage keys from the dashboard settings as an administrator, or with
 those, the key endpoints work only until the first key or account exists:
 
 ```sh
-curl -X POST localhost:7632/v1/ugen/keys -H 'X-API-Key: <admin key>' \
+curl -X POST localhost:7632/v1/veilgate/keys -H 'X-API-Key: <admin key>' \
   -H 'Content-Type: application/json' \
   -d '{"name": "marketing", "allow_cloud": true, "monthly_budget_usd": 20, "rate_limit_per_minute": 60}'
 ```
 
 The response includes the secret `key` (`ugk_…`) once; only its SHA-256 hash is
-stored. `GET /v1/ugen/keys` lists keys with this month's request count and
-cost, `DELETE /v1/ugen/keys/{id}` revokes one, and `GET /v1/ugen/whoami`
+stored. `GET /v1/veilgate/keys` lists keys with this month's request count and
+cost, `DELETE /v1/veilgate/keys/{id}` revokes one, and `GET /v1/veilgate/whoami`
 reports what the presented key allows. A key with `allow_cloud: false`, or
 whose monthly cloud spend has reached `monthly_budget_usd`, is answered by the
 local model instead (`routing.rule` is `key.local_only` or `key.budget`).
@@ -431,9 +437,9 @@ These power the bundled dashboard and expose more detail than the OpenAI API.
 
 - `GET /health` returns `{"status":"ok"}` when the process is running.
 - `GET /ready` checks that the configured model endpoints can be reached.
-- `GET /v1/ugen/config` returns the configured model names and privacy
+- `GET /v1/veilgate/config` returns the configured model names and privacy
   settings (no secrets).
-- `POST /v1/ugen/chat` takes `messages`, `temperature`, and
+- `POST /v1/veilgate/chat` takes `messages`, `temperature`, and
   `provider_selection` (`auto`, `local`, or `cloud`) and returns:
 
 ```json
@@ -459,29 +465,29 @@ These power the bundled dashboard and expose more detail than the OpenAI API.
 }
 ```
 
-- `POST /v1/ugen/chat/stream` takes the same body and emits newline-delimited
+- `POST /v1/veilgate/chat/stream` takes the same body and emits newline-delimited
   JSON events: `analysis_started`, `analysis_completed`, `routed`,
   `generation_started`, one `delta` event per generated text chunk
   (`{"type":"delta","content":"..."}`), and finally `result` with the body
   above. A failure emits an `error` event instead of `result`, even after some
   deltas were sent.
 
-- `GET /v1/ugen/providers` reports each provider's circuit-breaker state.
-- `GET /v1/ugen/stats?days=7&tz_offset_minutes=480` returns totals for the
+- `GET /v1/veilgate/providers` reports each provider's circuit-breaker state.
+- `GET /v1/veilgate/stats?days=7&tz_offset_minutes=480` returns totals for the
   period: completed and failed requests, local/cloud split, tokens, generation
   speed, cost, savings, personal-data and fallback counts, per-rule counts,
   feedback, and daily counts bucketed in the given UTC offset.
-- `GET /v1/ugen/requests?limit=50&before=<created_at>` lists recent request
+- `GET /v1/veilgate/requests?limit=50&before=<created_at>` lists recent request
   metadata, newest first.
-- `POST /v1/ugen/feedback` with `{"request_id": "...", "rating": 1}` (or `-1`)
+- `POST /v1/veilgate/feedback` with `{"request_id": "...", "rating": 1}` (or `-1`)
   records feedback on an answer; `request_id` is the `id` of the chat response.
-- `POST /v1/ugen/memory` with `{"previous": "...", "messages": [...]}` folds
+- `POST /v1/veilgate/memory` with `{"previous": "...", "messages": [...]}` folds
   older messages into a conversation memory with the local model and returns
   `{"memory": "..."}` (see [Conversation memory](#conversation-memory)).
-- `GET`/`PUT /v1/ugen/models`, `POST /v1/ugen/models/test` and
-  `POST /v1/ugen/models/list` back the Models page; `GET`/`PUT
-  /v1/ugen/privacy` and `POST /v1/ugen/privacy/test` the Privacy page; and
-  `GET`/`PUT /v1/ugen/sso` and `POST /v1/ugen/sso/test` single sign-on.
+- `GET`/`PUT /v1/veilgate/models`, `POST /v1/veilgate/models/test` and
+  `POST /v1/veilgate/models/list` back the Models page; `GET`/`PUT
+  /v1/veilgate/privacy` and `POST /v1/veilgate/privacy/test` the Privacy page; and
+  `GET`/`PUT /v1/veilgate/sso` and `POST /v1/veilgate/sso/test` single sign-on.
 
 ### Using the dashboard
 
@@ -518,9 +524,9 @@ With accounts, each person's conversations are stored on the gateway:
 - **Limits**: 5 MB of text per conversation and `CONVERSATION_STORAGE_MB`
   (default 200, measured compressed) per account. Deleting an account deletes
   its conversations.
-- `GET /v1/ugen/conversations?since=<server_time>` returns conversations
+- `GET /v1/veilgate/conversations?since=<server_time>` returns conversations
   changed since an earlier response, plus every id; `POST
-  /v1/ugen/conversations/sync` with `{"save": [...], "delete": [...]}` saves
+  /v1/veilgate/conversations/sync` with `{"save": [...], "delete": [...]}` saves
   and deletes. Both need a dashboard session.
 
 Without accounts (no database), conversations stay in the browser.
@@ -548,10 +554,10 @@ The **Share** button above a conversation offers two things:
   deleting it deletes it for everyone. *Clear all* never touches shared chats.
 
 Snapshots and shared chats are encrypted like saved conversations. API:
-`POST /v1/ugen/shares` (`conversation`, `visibility`), `GET /v1/ugen/shares`,
-`GET`/`DELETE /v1/ugen/shares/{id}`; `POST /v1/ugen/shared-chats`
-(`conversation`, `members`), `PATCH /v1/ugen/shared-chats/{id}` (`add`,
-`remove`), `DELETE /v1/ugen/shared-chats/{id}`.
+`POST /v1/veilgate/shares` (`conversation`, `visibility`), `GET /v1/veilgate/shares`,
+`GET`/`DELETE /v1/veilgate/shares/{id}`; `POST /v1/veilgate/shared-chats`
+(`conversation`, `members`), `PATCH /v1/veilgate/shared-chats/{id}` (`add`,
+`remove`), `DELETE /v1/veilgate/shared-chats/{id}`.
 
 ### Conversation memory
 
@@ -572,23 +578,155 @@ conversation; a marker shows how many earlier messages the memory covers.
 
 ### System prompts
 
-Two optional prompts go ahead of every conversation, as one system message:
+Up to three prompts go ahead of every conversation, as one system message, in
+this order:
 
 1. The **system prompt** an administrator sets at the top of the Models page
-   (`GET`/`PUT /v1/ugen/system-prompt` with `{"text": "..."}`, at most 8,000
-   characters). It applies to every request, from the dashboard and the
-   OpenAI-compatible API alike, for house rules such as language, tone or
-   topics to decline. The audit log records each change with its length only.
+   (`GET`/`PUT /v1/veilgate/system-prompt` with `{"text": "..."}`, at most 8,000
+   characters). It is the top layer: it applies to every request, from the
+   dashboard and the OpenAI-compatible API alike, and says that the prompts
+   after it add to it but never override it. Until one is saved, a default
+   introduces the assistant as **Kiri**; saving an empty one sends none. The
+   audit log records each change with its length only.
 2. Each account's **custom instructions**, set on the Account page: who they
-   are or how they like answers. They apply to that account's requests while
-   it is signed in, never to API keys (an app writes its own prompts). They
-   are stored encrypted like saved conversations.
+   are or how they like answers.
+3. The conversation's own **prompt**, set with the Prompt button next to the
+   message box, for example "You are a senior engineer".
+
+Layers 2 and 3 apply only to a signed-in account's requests from the dashboard,
+never to API keys (an app writes its own prompts). Instructions are stored
+encrypted like saved conversations.
 
 Then come the conversation memory and the client's own system messages. All
 of it is analyzed and redacted like any other text, so keep personal data out
-of the system prompt: a phone number there would be replaced by a placeholder
-on its way to a cloud model, and could keep requests local under privacy
-rules.
+of the prompts: a phone number there would be replaced by a placeholder on its
+way to a cloud model, and could keep requests local under privacy rules. The
+administrators' system prompt is the one exception for names: it is checked for
+numbers, keys and custom terms, but not for names, because name recognition
+takes ordinary words in a long prompt ("Personality", "Gateway") for people. For
+the same reason, a name made only of words that appear in the system prompt is
+never masked in the rest of the conversation, such as "Gateway" in an earlier
+answer that repeats it.
+
+### Agents, tools and MCP
+
+A model can do more than answer: it can call **tools**, look at what they
+return, and carry on, for as many steps as it needs. Everyone with an account
+makes their own (Settings → Tools); administrators can also share with
+everybody. Everything is also available through the API.
+
+* **Built-in tools**: `current_time`, `calculator` and `fetch_url` (reads a
+  web page).
+* **HTTP tools**: you give a name, a description the model reads to decide
+  when to call it, the parameters, and a web address. On the page, parameters
+  are a simple list (name, type, description, required); a JSON schema can be
+  edited by hand instead. *Start from an example* fills in public services
+  that need no key (weather, Wikipedia, country facts), and **Test this tool
+  before saving** calls the real service with arguments you type. `{name}`
+  in the address is filled with that argument; the other arguments go in the
+  query (GET, DELETE) or as a JSON body. Header values (tokens) are stored
+  encrypted and never shown again.
+* **MCP servers**: register the address of a server that speaks MCP over HTTP
+  (streamable). Its tools are read once and offered as `server__tool`; use
+  *Refresh tools* after the server changes. Servers that start as a local
+  program (stdio) are not supported, since that would let an account run
+  commands on the gateway machine.
+* **Trying tools**: every tool in Settings → Tools has a *Try* button with a
+  field for each parameter, so built-in tools and each tool of an MCP server
+  can be run right on the page.
+* **Switching tools on in a chat**: the **＋ Tools** menu under the message box
+  lists the built-in tools, your tools and your MCP servers; tick the ones the
+  model may use in your messages (no agent needed, remembered in the browser).
+  Its last line, *Settings*, opens the page where tools, MCP servers and
+  agents are made.
+* **Agents**: a saved role: instructions, the tools it may use (a whole MCP
+  server, or single tools), optionally a model, and a limit of steps. Pick one
+  under the message box, or call it by name from any OpenAI-compatible client
+  as model `agent:name` (listed by `/v1/models`).
+
+```bash
+# An HTTP tool, then an agent that uses it, then a chat with the agent
+curl -X POST localhost:7632/v1/veilgate/tools -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{
+    "name": "order_status", "description": "Status of an order",
+    "url": "https://api.example.com/orders/{order_id}", "method": "GET",
+    "parameters": {"type": "object", "properties": {"order_id": {"type": "string"}}, "required": ["order_id"]},
+    "headers": {"Authorization": "Bearer abc123"}}'
+curl -X POST localhost:7632/v1/veilgate/agents -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{
+    "name": "support", "system_prompt": "You help with orders.", "tools": ["order_status", "calculator"]}'
+curl localhost:7632/v1/chat/completions -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{
+    "model": "agent:support", "messages": [{"role": "user", "content": "Where is order 1042?"}]}'
+```
+
+| Endpoint | |
+| --- | --- |
+| `GET /v1/veilgate/tools` | Everything you can use or edit: built-in tools, HTTP tools, MCP servers, agents |
+| `POST /v1/veilgate/tools`, `PUT`/`DELETE /v1/veilgate/tools/{id}` | HTTP tools |
+| `POST /v1/veilgate/mcp-servers`, `PUT`/`DELETE …/{id}`, `POST …/{id}/refresh` | MCP servers (their tools are read when saved) |
+| `POST /v1/veilgate/agents`, `PUT`/`DELETE …/{id}` | Agents |
+| `POST /v1/veilgate/tools/run` | Try one tool: `{"name": "...", "arguments": {...}}` |
+
+`POST /v1/veilgate/chat` and `/chat/stream` also take `agent` (an id or name) and
+`tools` (names to add for this request). The stream reports `tool_call` and
+`tool_result` events; the answer after tool calls arrives in one piece. Making
+tools needs an account (or an admin key): an API key can use shared ones and
+agents shared by administrators.
+
+**Try MCP in five minutes**
+
+`examples/mcp_demo_server.py` is a small MCP server (`word_count`,
+`reverse_text`, `convert_temperature`) to try this with:
+
+1. Start it: `uv run python examples/mcp_demo_server.py` (listens on
+   `http://127.0.0.1:8765/mcp`; `--port` changes it).
+2. It runs on a private address, so allow it: add `TOOL_ALLOWED_HOSTS=127.0.0.1`
+   to `.env` and restart the gateway. (With Docker the gateway cannot see the
+   host's `127.0.0.1`: start the server with `--host 0.0.0.0` and use
+   `host.docker.internal` in the address and in `TOOL_ALLOWED_HOSTS`.)
+3. Settings → Tools → *Add an MCP server*: name `demo`, address
+   `http://127.0.0.1:8765/mcp`. The three tools appear, named
+   `demo__word_count` and so on. *Run* them from the list to check the link.
+4. *New agent*: name `helper`, tick `demo`, save.
+5. Under the message box choose Agent `helper` and ask *"How many words are in
+   'the quick brown fox', and what is 100 °C in Fahrenheit?"*. The answer
+   shows a folded **Used 2 tools** with each call and what it returned.
+
+The same from the command line:
+
+```bash
+curl -X POST localhost:7632/v1/veilgate/mcp-servers -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"name": "demo", "url": "http://127.0.0.1:8765/mcp"}'
+# add "headers": {"Authorization": "Bearer ..."} for a server that needs a token
+curl -X POST localhost:7632/v1/veilgate/agents -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{"name": "helper", "tools": ["demo"]}'
+curl localhost:7632/v1/chat/completions -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{
+    "model": "agent:helper",
+    "messages": [{"role": "user", "content": "Convert 100 degrees Celsius to Fahrenheit"}]}'
+```
+
+To write your own, `mcp.server.MCPServer` turns a Python function with type
+hints and a docstring into a tool (see the example); any MCP server that
+supports streamable HTTP works, such as the ones published by tool vendors.
+
+**Privacy and safety**
+
+* The model only sees placeholders for personal data, so tools receive
+  placeholders too, and **what a tool returns is redacted before the model
+  reads it**. The dashboard shows you the real values.
+* A tool can only reach public web addresses. Private, loopback and link-local
+  ranges (where cloud metadata services live) are refused, checked again at
+  the moment of connecting and on every redirect. Administrators allow an
+  internal host with `TOOL_ALLOWED_HOSTS`.
+* Every call is written to the audit log (`tool.call`: which tool, whether it
+  worked, how long; never the arguments or the result).
+* Each account has a limit of items (`TOOL_ITEMS_PER_USER`); `TOOLS_ENABLED=false`
+  turns the feature off.
+* A model that cannot use tools returns an error from its server; choose
+  another model for the agent.
 
 ### Guards
 
@@ -611,7 +749,7 @@ own. It is off by default (`OUTPUT_PII_ACTION=off`): personal data is hidden
 from models, not from the person reading the answer, and placeholders are
 restored in replies. `redact` replaces such data with a `[LABEL]` marker and
 `flag` only records it. Values from the request are left
-alone. Names and places are not checked in answers (answers mention them
+alone. Names and addresses are not checked in answers (answers mention them
 all the time, and the model cannot leak one it was never given); only
 structured data such as numbers, keys and cards is. When streaming, text is released only at points no value can span (the
 last 24 characters are held until the next safe break), so a value is never
@@ -625,10 +763,10 @@ metadata as usage tracking (never message text or values), chained so that
 each entry's SHA-256 covers the previous entry's hash. Changing, deleting, or
 reordering an entry breaks verification from that point on.
 
-- `GET /v1/ugen/audit?since=<unix time>&limit=1000&format=json|csv` exports it:
+- `GET /v1/veilgate/audit?since=<unix time>&limit=1000&format=json|csv` exports it:
   entries from `since` onwards, or without `since` the newest `limit` entries,
   oldest first either way.
-- `GET /v1/ugen/audit/verify` recomputes the chain and returns
+- `GET /v1/veilgate/audit/verify` recomputes the chain and returns
   `{"ok": true, "entries": N, "first_invalid_seq": null}`.
 
 Both need an administrator account, or `ADMIN_API_KEY` (or `GATEWAY_API_KEY`
@@ -637,17 +775,42 @@ when no admin key is set), like key management.
 ### Usage tracking
 
 Each request's metadata is stored in SQLite at `USAGE_DB_PATH` (default
-`data/ugen.db`; empty disables tracking): routing decision, provider and model,
+`data/veilgate.db`; empty disables tracking): routing decision, provider and model,
 matched rule, task type, complexity, analysis source, which personal-data
 types were found and how many values were redacted, fallback, token counts,
 timings, and cost. Usage records never contain message text or personal-data
 values; the only message text on the server is in [saved
 conversations](#saved-conversations), encrypted.
 
-Cost uses the per-million-token prices in the routing configuration. Savings
-compare it with the same tokens on the default cloud model, so answers kept on
-the local model count as saved. The dashboard shows these totals, and its
-👍/👎 buttons send feedback.
+Cost uses per-million-token prices. Savings compare it with the same tokens on
+the default cloud model, so answers kept on the local model count as saved. The
+dashboard shows these totals, and its 👍/👎 buttons send feedback.
+
+**Where prices come from**, in this order:
+
+1. A price typed for the model in its own settings (or `routing.yaml`).
+2. **Your prices**: entries you add or correct under Settings → Models → *Model
+   prices*.
+3. The **built-in list** (`services/model_prices.json`): Claude, GPT, Gemini and
+   DeepSeek, plus a few well-known models from other vendors (Grok, Mistral,
+   Llama, Qwen, Kimi). Anthropic's prices come from its pricing page; the rest
+   from third-party trackers and should be checked against each vendor's page
+   (the list says which is which, and when it was updated).
+
+Model names are matched loosely, so a model behind a proxy or cloud platform
+still finds its price: `anthropic/claude-haiku-5-5`, `claude-haiku-5-5-20260101`,
+`claude-haiku-5.5` and `us.anthropic.claude-haiku-5-5-v1:0` all mean
+`claude-haiku-5-5`. Version numbers and size words (`mini`, `nano`, `pro`,
+`flash`, `lite`) must agree exactly, so `gpt-5-mini` never gets `gpt-5`'s price;
+only small spelling slips are matched by similarity, and those are flagged.
+
+A model found nowhere is **never guessed**: its cost counts as zero and so does
+its saving, and the dashboard lists it next to the savings figure (with the
+requests affected), together with any model priced only by a similar name and a
+comparison model that has no price. The *Model prices* section can check a name
+(`GET /v1/veilgate/pricing/match?name=…`), edit your prices (`GET`/`PUT
+/v1/veilgate/pricing`) and download everything as JSON. Local models are free unless
+you give them a price.
 
 Provider usage values depend on what the upstream model API reports; missing
 usage is `null`. `analysis_ms` measures the local analysis request,
@@ -674,13 +837,13 @@ complex). Everything else is left to the local model, whose prompt defines the
 levels by what a 7-9B model answers well, with examples. When the rules are
 sure, the model's opinion does not override them. A short follow-up
 ("第二點再詳細一點", "continue") is judged together with the request before it.
-`src/ugen_ai_gateway/analysis/complexity_cases.json` holds 600 labeled
+`src/veilgate/analysis/complexity_cases.json` holds 600 labeled
 Chinese and English requests from two separately written batches, many
 deliberately tricky; the tests require that the rules are never wrong about
 local versus cloud on the ones they settle (about a third). To measure the
 whole judgement with your own analysis model, run
-`python -m ugen_ai_gateway.cli check-routing` (with Docker:
-`docker compose exec gateway python -m ugen_ai_gateway.cli check-routing`); it
+`python -m veilgate.cli check-routing` (with Docker:
+`docker compose exec gateway python -m veilgate.cli check-routing`); it
 prints the share judged right and lists the misses. It calls the analysis
 model for about two thirds of the requests, so it takes a few minutes.
 
@@ -713,6 +876,66 @@ which suits a capable local model. Simple tasks stay local. If cloud routing is 
 returned `routing` object reports the estimated complexity, task type, detected
 personal-data types, selected provider, and the reason for that decision.
 
+### Models that think
+
+Reasoning models (Qwen3, DeepSeek-R1, gpt-oss, GPT-5 ...) think before they
+answer. There is one setting, in each model's settings on the Models page and in
+the **Thinking** switch under the message box: **Default**, **Off**, **Low**,
+**Medium** or **High**. Default sends nothing and leaves it to the model.
+Qwen-style models only switch thinking on or off, so Low, Medium and High all
+mean on.
+
+**How the level reaches the model.** Servers and proxies differ, so the gateway
+tries the ways that suit the model in turn and remembers the one that works,
+per model, until it restarts:
+
+| Way | What is sent | For |
+| --- | --- | --- |
+| `chat_template` | `chat_template_kwargs: {"enable_thinking": false}` | Qwen3 on vLLM, SGLang, TensorRT-LLM |
+| `extra_body` | the same, wrapped in `extra_body` | LiteLLM in front of the model (bare, it fails with "unexpected keyword argument 'chat_template_kwargs'") |
+| `no_think` | ` /no_think` or ` /think` added to the last user message | Qwen3's text switch, through any proxy |
+| `reasoning_effort` | `none` / `low` / `medium` / `high` | cloud models: OpenAI, GPT-5, LiteLLM backends |
+
+If the server refuses every one, requests go without it and the log says so. A
+routing file can name the way to try first (`reasoning: {level: off, style: no_think}`)
+or turn it off (`style: none`). An API client can also send `reasoning_effort`
+(`none`, `minimal`, `low`, `medium`, `high`, `xhigh`) per request; it is turned
+into a level the same way.
+
+**Showing the thinking.** The answer never contains the thinking. The
+dashboard shows it apart, folded, small and grey ("Thought process"; "Thinking…"
+while it streams). It is recognised in `<think> ... </think>` (also `<thinking>`,
+`<reasoning>`, Magistral's `[THINK] ... [/THINK]`), as only a closing `</think>`
+(Qwen3.5, Qwen3 Thinking-2507: what was shown is taken back and moved into the
+thinking), and in the `reasoning_content` field a reasoning parser fills
+(`trtllm-serve --reasoning_parser qwen3`, `vllm serve --reasoning-parser qwen3`).
+The API returns it as `reasoning_content` on the message (and on streamed
+deltas), apart from `content`. `show_thinking: false` in the routing file drops
+it. A model that writes its thinking as plain text with no tag cannot be told
+apart from its answer; turn its thinking off instead.
+
+**The difficulty check never thinks.** It needs a small JSON object back, so the
+check (and the conversation memory) always ask for thinking off, and the reply is
+limited to `ANALYSIS_MAX_TOKENS` (default 1024). If the reply is still not usable
+the log shows how it began.
+
+**Finding out why the difficulty check fails.** Run the check on a short
+conversation with the gateway's own saved settings and see every call to the
+analysis model with exactly what it answered:
+
+```
+docker compose exec gateway python -m veilgate.cli diagnose-analysis \
+  "hello" "what can you do" --always-ask
+```
+
+Each message is analyzed as it would be in a real conversation, with the
+administrators' system prompt first. For each call it prints the options sent,
+the text sent, how long it took, the `finish_reason`, the token count and the
+reply as received, then the result or the error. A reply cut off with
+`finish_reason=length` or one that starts with thinking text is the usual
+cause; `--no-system-prompt` leaves the system prompt out, and `--always-ask`
+calls the model even when the rules could decide on their own.
+
 ### Routing rules and multiple models
 
 For more than one local and one cloud model, point `ROUTING_CONFIG` at a YAML
@@ -722,15 +945,15 @@ file. [`routing.example.yaml`](routing.example.yaml) documents every field:
   its API key (`api_key_env` reads it from the environment), and its models
   with per-million-token prices for cost reporting. A provider whose key is
   missing is skipped with a warning, and rules pointing at it are ignored.
-- `defaults`: the local and (optional) cloud model used for `ugen-local`,
-  `ugen-cloud`, fallbacks, and requests no rule matches.
+- `defaults`: the local and (optional) cloud model used for `veilgate-local`,
+  `veilgate-cloud`, fallbacks, and requests no rule matches.
 - `analysis`: the model that analyzes requests. It sees unredacted text, so it
   must be a local provider; the file is rejected otherwise.
 - `rules`: checked in order, first match wins. A rule can match on
   `complexity`, `task_type`, `contains_personal_data`, `personal_data_types`
   (any of), `min_chars`, and `max_chars`, and routes to a provider and model.
 - `privacy.never_cloud`: personal-data types that always keep the request on
-  the local default model, overriding rules and explicit `ugen-cloud` requests.
+  the local default model, overriding rules and explicit `veilgate-cloud` requests.
 
 Every configured model appears in `GET /v1/models`; requesting one by name pins
 that model, still subject to `never_cloud`. `routing.provider_name` and
@@ -745,7 +968,7 @@ and one cloud provider, with moderate and complex requests going to the cloud.
 The **Alias** fields on the Models page (or `alias:` on a model in the routing
 YAML) give a model a public name. The alias replaces the real model
 name everywhere clients look: the dashboard, `GET /v1/models`, the `model`
-field and `X-UGen-Model` header of responses, stream events and usage records.
+field and `X-Veilgate-Model` header of responses, stream events and usage records.
 Requests may use either the alias or the real name as `model`; the provider is
 always called with the real name. When names overlap, the first matching
 model in the configuration wins.
@@ -764,15 +987,15 @@ back to the other provider before any text has been sent:
 | `FALLBACK_TO_LOCAL` | Cloud unavailable: answer with the local model, using the same redacted messages | `true` |
 | `FALLBACK_TO_CLOUD` | Local unavailable: answer with the cloud model, only when the local model analyzed the request and found no personal data | `false` |
 
-Requests that chose a provider explicitly (`ugen-local`, `ugen-cloud`, or
+Requests that chose a provider explicitly (`veilgate-local`, `veilgate-cloud`, or
 `provider_selection`) never fall back. A fallback is reported as a `fallback`
-stream event, in `routing.fallback_from`, and in the `X-UGen-Fallback-From`
+stream event, in `routing.fallback_from`, and in the `X-Veilgate-Fallback-From`
 header.
 
 Each provider has a circuit breaker: after `CIRCUIT_FAILURE_THRESHOLD`
 consecutive outages (default `3`) the provider is skipped for
 `CIRCUIT_COOLDOWN_SECONDS` (default `30`), then a single request probes it
-again. `GET /v1/ugen/providers` reports each breaker's state (`closed`, `open`,
+again. `GET /v1/veilgate/providers` reports each breaker's state (`closed`, `open`,
 or `half_open`).
 
 ## Personal-data handling
@@ -789,6 +1012,7 @@ format has one):
 | `taiwan_ubn` | 統一編號 (checksum validated) |
 | `passport`, `nhi_card` | Passport and 健保卡 numbers |
 | `credit_card` | Card numbers (Luhn validated) |
+| `address` | Street addresses down to the door number, such as 台北市信義區松仁路 100 號 or 221 Baker Street. A country, city or district alone is not personal data and is left alone |
 | `api_key`, `jwt`, `private_key`, `password` | `sk-…`, `AKIA…`, `ghp_…`, JWTs, PEM private keys, `password=…` |
 
 Short numeric identifiers (統一編號, passport, 健保卡) only count when a keyword
@@ -798,16 +1022,18 @@ only the value is replaced and the keyword stays readable. The analysis model
 can also report additional exact personal-data values, which are redacted from
 text message content. Matching works inside Chinese text without spaces.
 
-Names and places are also detected with
+People's names are also detected with
 [Presidio](https://microsoft.github.io/presidio/) named-entity recognition
-(spaCy models), so "王小明", "台北市" or "John Smith in Seattle" are redacted
-even when the analysis model misses them. The Docker image includes it for
+(spaCy models), so "王小明" or "John Smith" are redacted even when the
+analysis model misses them. Place names on their own ("台灣", "Seattle") are
+not redacted: they identify no one, and hiding them makes questions such as
+「台灣的首都是哪裡？」 unanswerable. The Docker image includes it for
 Chinese and English and turns it on (`PII_NER=presidio`,
 `PII_NER_LANGUAGE=zh,en`, `PII_NER_SPACY_MODEL=zh_core_web_sm,en_core_web_sm`):
 each language's model only runs on text in its script. Set `PII_NER=none` in
 `.env` to turn it off, or build with `--build-arg PII_NER=none` for an image
-about 300 MB smaller without it. The small models catch common names and
-places but not every one; the analysis model remains the main detector.
+about 300 MB smaller without it. The small models catch common names
+but not every one; the analysis model remains the main detector.
 Outside Docker:
 
 ```sh
@@ -830,8 +1056,34 @@ request. When the reply comes back, placeholders are replaced with the original
 values (also in streamed deltas, even when a placeholder is split across
 chunks), so the user sees a complete answer while the model never saw the data.
 The response's `routing.redacted_values` reports how many values were replaced.
-Redaction and restoring are always on, for the local model as well as the
-cloud; there is nothing to switch on.
+Redaction and restoring are on by default, for the local model as well as the
+cloud, and for every kind of data.
+
+**Choosing what is redacted.** Each account can leave kinds of data as written
+under **Settings → Account → Personal data to redact** (all are checked by
+default; `GET`/`PUT /v1/veilgate/privacy/redaction` with `{"off": ["email"]}`).
+Administrators set the same list for each API key on the **API keys** page
+(`PUT /v1/veilgate/keys/{id}/redaction`; the list also appears as `redact_off` in
+`GET /v1/veilgate/keys`). A key's list applies to the requests made with it, an
+account's list to its own chats. The type `other` stands for values only the
+analysis model pointed out. Custom terms from the Privacy page are always
+redacted, and data types an administrator marks "keep local" still keep the
+request on the local model whatever the choice.
+
+`routing.redactions` lists what was replaced (`placeholder`, `type`, and for the
+dashboard also the original `value`). API responses leave the values out.
+
+### Request log
+
+The dashboard's **Request log** (on the monitor page) is a terminal-style
+record of every request sent from this browser tab: the difficulty and task
+found by the local check, whether personal data was found, which model answered
+and **why** (the routing rule and reason, including why a request stayed
+local), fallbacks and guard findings, timings and tokens, and exactly which
+values were masked and what type each was. It is kept in the page's memory
+only: it is not saved on the server or in the browser, and refreshing the page
+clears it. Saved conversations keep only the number of masked values, never the
+values.
 
 ### Privacy page
 
@@ -855,8 +1107,8 @@ pattern. Detection of those values depends on the analysis model; if the model
 reports personal data it cannot point to exactly (a type without the values),
 the request is kept on the local model (`routing.rule` is
 `privacy.unredactable`) and is only refused when no local model is available.
-With name and place detection on (`PII_NER=presidio`, the Docker default),
-names and places are looked for in every message before anything is sent,
+With name detection on (`PII_NER=presidio`, the Docker default), names
+are looked for in every message before anything is sent,
 so such a claim no longer keeps a request local: small analysis models raise
 it out of caution even for plain technical requests, and it names nothing
 that could be redacted. Values the model does point to are still redacted.
@@ -890,10 +1142,10 @@ not a guarantee that every sensitive value will be recognized.
 ## Troubleshooting
 
 **Is the new version running?** `git log -1 --oneline` shows the source the
-image was built from. With `UGEN_IMAGE`, the image's commit is:
+image was built from. With `VEILGATE_IMAGE`, the image's commit is:
 
 ```sh
-docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$UGEN_IMAGE"
+docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$VEILGATE_IMAGE"
 ```
 
 **Why did a request stay local?** The footer under each answer says why:
@@ -902,17 +1154,18 @@ docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.revis
 | --- | --- | --- |
 | `Complexity: simple` | Judged simple (see [How difficulty is judged](#routing-behavior)) | Expected; or choose **Cloud** below the message box for this one |
 | `Complexity: moderate` with **Complex only** set | Only complex requests go to the cloud | Models page → *What goes to the cloud* |
-| `Cannot redact safely: kept local` | The analysis model reported personal data it could not point to | Turn on name and place detection (`PII_NER=presidio`); then this no longer blocks the cloud |
+| `Cannot redact safely: kept local` | The analysis model reported personal data it could not point to | Turn on name detection (`PII_NER=presidio`); then this no longer blocks the cloud (an address it cannot quote still keeps the request local) |
+| `Model provider request failed (HTTP 400)` | The model rejected the request; the upstream message is in `docker compose logs gateway`. A model that accepts only its default temperature (some Claude models behind LiteLLM) is retried without it automatically | Read the log line starting `Model provider request failed:` |
 | `Privacy policy: kept local` | A privacy rule marked the data as never leaving | Privacy page |
 | `Budget used up` / `Key restriction` | A budget or an API key's limit | Users or API keys page |
 | `Possible injection: kept local` | The injection guard (`INJECTION_ACTION=local`) | Rephrase, or set the guard to `flag` |
 | No such note, `Local` | No cloud model, cloud turned off, or **Local** chosen | Models page; choose **Auto** below the message box |
 
 **How well does routing judge requests?** Run
-`docker compose exec gateway python -m ugen_ai_gateway.cli check-routing`:
+`docker compose exec gateway python -m veilgate.cli check-routing`:
 it judges 600 labeled requests with your models and lists the misses.
 
-**Answers contain `[LOCATION]` or `[PERSON_NAME]`.** An older `.env` may still
+**Answers contain `[PERSON_NAME]` or `[ADDRESS]`.** An older `.env` may still
 set `OUTPUT_PII_ACTION=redact`; remove it (the default `off` masks data only
 on its way to a model, never in answers).
 
@@ -923,12 +1176,12 @@ Node.js 22.
 
 ```sh
 uv sync
-uv run ugen-ai-gateway                     # API on http://localhost:7632
+uv run veilgate                     # API on http://localhost:7632
 cd frontend && npm install && npm run dev  # dashboard on http://localhost:5173
 ```
 
 The development dashboard reloads as its code changes and proxies `/api` to
-the API on port `7632` (set `UGEN_BACKEND_PORT` for another port). When
+the API on port `7632` (set `VEILGATE_BACKEND_PORT` for another port). When
 `frontend/dist` exists (after `npm run build`), the API server also serves the
 dashboard at `/`, as the Docker image does.
 

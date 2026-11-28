@@ -3,7 +3,7 @@ import json
 from types import SimpleNamespace
 from typing import Any
 
-from ugen_ai_gateway.analysis.analyzer import RequestAnalyzer
+from veilgate.analysis.analyzer import RequestAnalyzer
 
 
 class FakeProvider:

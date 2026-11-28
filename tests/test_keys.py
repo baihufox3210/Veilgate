@@ -5,11 +5,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tests.test_gateway import FakeAnalyzer, analysis, make_service
-from ugen_ai_gateway.api import access
-from ugen_ai_gateway.config import Settings
-from ugen_ai_gateway.dependencies import get_gateway_service, get_usage_store
-from ugen_ai_gateway.main import create_app
-from ugen_ai_gateway.services.usage import UsageRecord, UsageStore
+from veilgate.api import access
+from veilgate.config import Settings
+from veilgate.dependencies import get_gateway_service, get_usage_store
+from veilgate.main import create_app
+from veilgate.services.usage import UsageRecord, UsageStore
 
 CHAT = {"messages": [{"role": "user", "content": "please design a system"}]}
 
@@ -17,9 +17,7 @@ CHAT = {"messages": [{"role": "user", "content": "please design a system"}]}
 class Env:
     def __init__(self, monkeypatch: Any, **settings: Any) -> None:
         self.settings = Settings(**settings)
-        monkeypatch.setattr(
-            "ugen_ai_gateway.api.access.get_settings", lambda: self.settings
-        )
+        monkeypatch.setattr("veilgate.api.access.get_settings", lambda: self.settings)
         access.rate_limiter.clear()
         self.store = UsageStore(":memory:")
         self.service, self.local, self.cloud, _ = make_service(
@@ -34,14 +32,16 @@ class Env:
     def create_key(self, admin: str | None = None, **body: Any) -> dict[str, Any]:
         headers = {"X-API-Key": admin} if admin else {}
         response = self.client.post(
-            "/v1/ugen/keys", json={"name": "team", **body}, headers=headers
+            "/v1/veilgate/keys", json={"name": "team", **body}, headers=headers
         )
         assert response.status_code == 201, response.text
         return response.json()
 
     def chat(self, key: str | None = None, **body: Any) -> Any:
         headers = {"Authorization": f"Bearer {key}"} if key else {}
-        return self.client.post("/v1/ugen/chat", json={**CHAT, **body}, headers=headers)
+        return self.client.post(
+            "/v1/veilgate/chat", json={**CHAT, **body}, headers=headers
+        )
 
 
 def test_first_key_locks_the_open_gateway(monkeypatch) -> None:
@@ -54,10 +54,10 @@ def test_first_key_locks_the_open_gateway(monkeypatch) -> None:
     assert env.chat().status_code == 401
     assert env.chat(created["key"]).status_code == 200
     # Without an admin key, tenants cannot manage keys once one exists.
-    assert env.client.get("/v1/ugen/keys").status_code == 403
+    assert env.client.get("/v1/veilgate/keys").status_code == 403
     assert (
         env.client.get(
-            "/v1/ugen/keys", headers={"X-API-Key": created["key"]}
+            "/v1/veilgate/keys", headers={"X-API-Key": created["key"]}
         ).status_code
         == 403
     )
@@ -65,14 +65,14 @@ def test_first_key_locks_the_open_gateway(monkeypatch) -> None:
 
 def test_admin_key_manages_keys_and_revocation_takes_effect(monkeypatch) -> None:
     env = Env(monkeypatch, admin_api_key="admin")
-    assert env.client.post("/v1/ugen/keys", json={"name": "x"}).status_code == 401
+    assert env.client.post("/v1/veilgate/keys", json={"name": "x"}).status_code == 401
 
     created = env.create_key("admin")
-    listed = env.client.get("/v1/ugen/keys", headers={"X-API-Key": "admin"}).json()[
+    listed = env.client.get("/v1/veilgate/keys", headers={"X-API-Key": "admin"}).json()[
         "data"
     ]
     revoked = env.client.delete(
-        f"/v1/ugen/keys/{created['id']}", headers={"X-API-Key": "admin"}
+        f"/v1/veilgate/keys/{created['id']}", headers={"X-API-Key": "admin"}
     )
 
     assert [key["id"] for key in listed] == [created["id"]]
@@ -82,7 +82,7 @@ def test_admin_key_manages_keys_and_revocation_takes_effect(monkeypatch) -> None
     assert env.chat(created["key"]).status_code == 401
     assert (
         env.client.delete(
-            f"/v1/ugen/keys/{created['id']}", headers={"X-API-Key": "admin"}
+            f"/v1/veilgate/keys/{created['id']}", headers={"X-API-Key": "admin"}
         ).status_code
         == 404
     )
@@ -143,7 +143,7 @@ def test_spent_budget_keeps_the_key_local(monkeypatch) -> None:
 
     assert body["provider"] == "local"
     assert body["routing"]["rule"] == "key.budget"
-    whoami = env.client.get("/v1/ugen/whoami", headers={"X-API-Key": key}).json()
+    whoami = env.client.get("/v1/veilgate/whoami", headers={"X-API-Key": key}).json()
     assert whoami["month_cost_usd"] == pytest.approx(1.5)
     assert whoami["monthly_budget_usd"] == 1.0
 
@@ -158,10 +158,10 @@ def test_tenants_only_see_and_rate_their_own_requests(monkeypatch) -> None:
     def get(path: str, key: str) -> Any:
         return env.client.get(path, headers={"X-API-Key": key}).json()
 
-    assert [row["id"] for row in get("/v1/ugen/requests", first)["data"]] == [own]
-    assert get("/v1/ugen/stats", first)["completed"] == 1
+    assert [row["id"] for row in get("/v1/veilgate/requests", first)["data"]] == [own]
+    assert get("/v1/veilgate/stats", first)["completed"] == 1
     feedback = env.client.post(
-        "/v1/ugen/feedback",
+        "/v1/veilgate/feedback",
         json={"request_id": others, "rating": 1},
         headers={"X-API-Key": first},
     )
@@ -174,7 +174,7 @@ def test_keys_list_reports_monthly_usage(monkeypatch) -> None:
     env.chat(created["key"])
     env.chat(created["key"])
 
-    listed = env.client.get("/v1/ugen/keys", headers={"X-API-Key": "admin"}).json()
+    listed = env.client.get("/v1/veilgate/keys", headers={"X-API-Key": "admin"}).json()
 
     assert listed["data"][0]["month_requests"] == 2
 
@@ -186,7 +186,7 @@ def test_admin_key_can_chat_and_sees_all_usage(monkeypatch) -> None:
 
     assert env.chat().status_code == 401
     assert env.chat("admin").status_code == 200
-    stats = env.client.get("/v1/ugen/stats", headers={"X-API-Key": "admin"}).json()
+    stats = env.client.get("/v1/veilgate/stats", headers={"X-API-Key": "admin"}).json()
     assert stats["completed"] == 2
 
 

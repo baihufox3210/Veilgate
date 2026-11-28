@@ -13,14 +13,14 @@ from tests.test_gateway import (
     reply,
     text_chunk,
 )
-from ugen_ai_gateway.analysis.guard import OutputGuard, check_injection
-from ugen_ai_gateway.api import access
-from ugen_ai_gateway.api.schemas import ChatRequest
-from ugen_ai_gateway.config import Settings
-from ugen_ai_gateway.dependencies import get_gateway_service, get_usage_store
-from ugen_ai_gateway.main import create_app
-from ugen_ai_gateway.services.errors import PolicyViolation
-from ugen_ai_gateway.services.usage import UsageStore
+from veilgate.analysis.guard import OutputGuard, check_injection
+from veilgate.api import access
+from veilgate.api.schemas import ChatRequest
+from veilgate.config import Settings
+from veilgate.dependencies import get_gateway_service, get_usage_store
+from veilgate.main import create_app
+from veilgate.services.errors import PolicyViolation
+from veilgate.services.usage import UsageStore
 
 
 @pytest.mark.parametrize(
@@ -121,6 +121,14 @@ def test_output_guard_redacts_values_the_user_never_gave() -> None:
 
     assert output == "Mail alex@example.com or call [TAIWAN_MOBILE]."
     assert guard.findings == ["taiwan_mobile"]
+
+
+def test_output_guard_leaves_addresses_in_answers() -> None:
+    guard = OutputGuard(set(), redact=True)
+
+    answer = "台北 101 在台北市信義區信義路五段 7 號。"
+    assert guard.check(answer) == answer
+    assert guard.findings == []
 
 
 def test_output_guard_flag_mode_leaves_text_unchanged() -> None:
@@ -275,7 +283,7 @@ def test_tampering_breaks_verification(tamper: str) -> None:
 @pytest.fixture
 def admin_api(monkeypatch) -> Any:
     settings = Settings(gateway_api_key="", admin_api_key="admin-secret")
-    monkeypatch.setattr("ugen_ai_gateway.api.access.get_settings", lambda: settings)
+    monkeypatch.setattr("veilgate.api.access.get_settings", lambda: settings)
     access.rate_limiter.clear()
     usage = UsageStore(":memory:")
     run_requests(usage, 2)
@@ -286,17 +294,17 @@ def admin_api(monkeypatch) -> Any:
 
 
 def test_audit_endpoints_need_the_admin_key(admin_api: TestClient) -> None:
-    assert admin_api.get("/v1/ugen/audit").status_code == 401
+    assert admin_api.get("/v1/veilgate/audit").status_code == 401
     assert (
-        admin_api.get("/v1/ugen/audit", headers={"X-API-Key": "wrong"}).status_code
+        admin_api.get("/v1/veilgate/audit", headers={"X-API-Key": "wrong"}).status_code
         == 401
     )
 
     headers = {"Authorization": "Bearer admin-secret"}
-    entries = admin_api.get("/v1/ugen/audit", headers=headers).json()["data"]
-    verify = admin_api.get("/v1/ugen/audit/verify", headers=headers).json()
+    entries = admin_api.get("/v1/veilgate/audit", headers=headers).json()["data"]
+    verify = admin_api.get("/v1/veilgate/audit/verify", headers=headers).json()
     exported = admin_api.get(
-        "/v1/ugen/audit", params={"format": "csv"}, headers=headers
+        "/v1/veilgate/audit", params={"format": "csv"}, headers=headers
     )
 
     assert len(entries) == 2
@@ -310,7 +318,7 @@ def test_audit_endpoints_need_the_admin_key(admin_api: TestClient) -> None:
 
 def test_blocked_requests_return_http_400_on_the_openai_api(monkeypatch) -> None:
     monkeypatch.setattr(
-        "ugen_ai_gateway.api.access.get_settings", lambda: Settings(gateway_api_key="")
+        "veilgate.api.access.get_settings", lambda: Settings(gateway_api_key="")
     )
     access.rate_limiter.clear()
     service, _, _, _ = make_service(injection_action="block")
@@ -320,7 +328,7 @@ def test_blocked_requests_return_http_400_on_the_openai_api(monkeypatch) -> None
     response = TestClient(app).post(
         "/v1/chat/completions",
         json={
-            "model": "ugen-auto",
+            "model": "veilgate-auto",
             "messages": [{"role": "user", "content": INJECTION}],
         },
     )

@@ -6,13 +6,13 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tests.test_openai_api import EchoProvider, SimpleAnalyzer
-from ugen_ai_gateway.analysis.policy import RoutingPolicy
-from ugen_ai_gateway.api import access
-from ugen_ai_gateway.config import Settings
-from ugen_ai_gateway.dependencies import get_gateway_service, get_usage_store
-from ugen_ai_gateway.main import create_app
-from ugen_ai_gateway.services.gateway import GatewayService
-from ugen_ai_gateway.services.usage import UsageStore
+from veilgate.analysis.policy import RoutingPolicy
+from veilgate.api import access
+from veilgate.config import Settings
+from veilgate.dependencies import get_gateway_service, get_usage_store
+from veilgate.main import create_app
+from veilgate.services.gateway import GatewayService
+from veilgate.services.usage import UsageStore
 
 
 class EmbeddingProvider(EchoProvider):
@@ -48,9 +48,7 @@ def make(monkeypatch, embedding_model: str = "nomic-embed-text") -> Any:
         embedding_model=embedding_model,
     )
     for module in ("access",):
-        monkeypatch.setattr(
-            f"ugen_ai_gateway.api.{module}.get_settings", lambda: settings
-        )
+        monkeypatch.setattr(f"veilgate.api.{module}.get_settings", lambda: settings)
     access.rate_limiter.clear()
     local, cloud = EmbeddingProvider("local"), EmbeddingProvider("cloud")
     store = UsageStore(":memory:")
@@ -74,7 +72,7 @@ def make(monkeypatch, embedding_model: str = "nomic-embed-text") -> Any:
 def test_embeddings_run_on_the_local_model_only(monkeypatch) -> None:
     client, local, cloud, store = make(monkeypatch)
     result = client.embeddings.create(
-        model="ugen-embed", input=["alex@example.com", "two"]
+        model="veilgate-embed", input=["alex@example.com", "two"]
     )
 
     assert len(result.data) == 2 and result.data[0].embedding == [0.1, 0.2, 0.3]
@@ -82,7 +80,7 @@ def test_embeddings_run_on_the_local_model_only(monkeypatch) -> None:
     # Indexed text never leaves the machine, so it is sent as written.
     assert local.embedded[-1]["input"] == ["alex@example.com", "two"]
     assert cloud.embedded == []
-    assert "ugen-embed" in [model.id for model in client.models.list()]
+    assert "veilgate-embed" in [model.id for model in client.models.list()]
     import asyncio
 
     stats = asyncio.run(store.stats(days=1))
@@ -101,5 +99,5 @@ def test_unknown_or_unconfigured_embedding_model(monkeypatch) -> None:
         client.embeddings.create(model="text-embedding-3-small", input="x")
     client, _, _, _ = make(monkeypatch, embedding_model="")
     with pytest.raises(openai.APIStatusError) as raised:
-        client.embeddings.create(model="ugen-embed", input="x")
+        client.embeddings.create(model="veilgate-embed", input="x")
     assert "Models page" in str(raised.value)

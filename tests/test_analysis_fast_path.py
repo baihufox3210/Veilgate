@@ -1,9 +1,9 @@
 import pytest
 
-from ugen_ai_gateway.analysis import cache as cache_module
-from ugen_ai_gateway.analysis.cache import AnalysisCache
-from ugen_ai_gateway.analysis.rules import rule_analysis
-from ugen_ai_gateway.analysis.schemas import RequestAnalysis
+from veilgate.analysis import cache as cache_module
+from veilgate.analysis.cache import AnalysisCache
+from veilgate.analysis.rules import rule_analysis
+from veilgate.analysis.schemas import RequestAnalysis
 
 
 @pytest.mark.parametrize(

@@ -3,10 +3,12 @@ import { apiFetch, errorMessage } from '../api';
 import NumberStepper from './NumberStepper';
 
 type Locality = 'local' | 'cloud';
+type ThinkLevel = 'default' | 'off' | 'low' | 'medium' | 'high';
 type SavedConnection = {
   base_url: string; model: string; alias: string; has_api_key: boolean; api_key_hint: string;
   analysis_model?: string; embedding_model?: string;
   input_cost_per_million?: number; output_cost_per_million?: number;
+  reasoning?: { level: ThinkLevel };
 };
 type SavedExtra = SavedConnection & { id: string; name: string; locality: Locality };
 type Condition = { complexity: string[]; task_type: string[]; contains_personal_data: boolean | null; min_chars: number | null; max_chars: number | null };
@@ -17,18 +19,19 @@ type ModelsResponse = {
 };
 /** A connection being edited. ``apiKey`` undefined keeps the saved key; '' removes it. */
 type CloudFrom = 'moderate' | 'complex';
-type Draft = { baseUrl: string; model: string; alias: string; apiKey?: string; hasKey: boolean; keyHint: string; inputCost: string; outputCost: string; analysisModel: string; embeddingModel: string };
+type Draft = { baseUrl: string; model: string; alias: string; apiKey?: string; hasKey: boolean; keyHint: string; inputCost: string; outputCost: string; analysisModel: string; embeddingModel: string; thinkLevel: ThinkLevel };
 type Extra = { id: string; name: string; locality: Locality; draft: Draft };
 type Probe = { state: 'idle' | 'working' | 'ok' | 'error'; message?: string };
 
 const COMPLEXITY = ['simple', 'moderate', 'complex'];
 const TASK_TYPES = ['general', 'coding', 'reasoning', 'summarization', 'translation', 'other'];
-const blankDraft: Draft = { baseUrl: '', model: '', alias: '', hasKey: false, keyHint: '', inputCost: '', outputCost: '', analysisModel: '', embeddingModel: '' };
+const blankDraft: Draft = { baseUrl: '', model: '', alias: '', hasKey: false, keyHint: '', inputCost: '', outputCost: '', analysisModel: '', embeddingModel: '', thinkLevel: 'default' };
 const toDraft = (saved: SavedConnection): Draft => ({
   baseUrl: saved.base_url, model: saved.model, alias: saved.alias, hasKey: saved.has_api_key, keyHint: saved.api_key_hint,
   inputCost: saved.input_cost_per_million ? String(saved.input_cost_per_million) : '',
   outputCost: saved.output_cost_per_million ? String(saved.output_cost_per_million) : '',
   analysisModel: saved.analysis_model ?? '', embeddingModel: saved.embedding_model ?? '',
+  thinkLevel: saved.reasoning?.level ?? 'default',
 });
 const costStep = (current: number, direction: 1 | -1) => (direction === 1 ? current < 10 : current <= 10) ? 0.1 : 1;
 const newModelId = () => `m${Array.from(crypto.getRandomValues(new Uint8Array(4)), b => b.toString(16).padStart(2, '0')).join('')}`;
@@ -64,6 +67,11 @@ function ConnectionFields({ id, locality, isMain, draft, onChange, models, probe
       <label>Embedding model <small>Serves /v1/embeddings, always on this machine (optional)</small>
         <input value={draft.embeddingModel} onChange={event => set({ embeddingModel: event.target.value })} list={listId} placeholder="e.g. nomic-embed-text" spellCheck={false}/></label>
     </>}
+    <label>Thinking <small>For models that think before they answer (Qwen3, DeepSeek-R1, GPT-5 …). Default leaves it to the model.</small>
+      <select value={draft.thinkLevel} onChange={event => set({ thinkLevel: event.target.value as ThinkLevel })}>
+        <option value="default">Default</option><option value="off">Off</option>
+        <option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option>
+      </select></label>
     {isCloud && <div className="cost-row">
       <label>Input $ / 1M tokens<NumberStepper value={draft.inputCost} onChange={inputCost => set({ inputCost })} step={costStep} min={0} decimals={2} placeholder="0" label="Input price"/></label>
       <label>Output $ / 1M tokens<NumberStepper value={draft.outputCost} onChange={outputCost => set({ outputCost })} step={costStep} min={0} decimals={2} placeholder="0" label="Output price"/></label>
@@ -132,7 +140,7 @@ function ModelsPage({ onSaved }: { onSaved: () => void }) {
   }
 
   useEffect(() => {
-    apiFetch('/v1/ugen/models')
+    apiFetch('/v1/veilgate/models')
       .then(async response => response.ok ? apply(await response.json() as ModelsResponse) : setLoadError(await errorMessage(response)))
       .catch(() => setLoadError('Cannot reach the gateway'));
   }, []);
@@ -147,7 +155,7 @@ function ModelsPage({ onSaved }: { onSaved: () => void }) {
     const draft = draftFor(target);
     setProbe(target, { state: 'working' });
     try {
-      const response = await apiFetch(`/v1/ugen/models/${kind}`, {
+      const response = await apiFetch(`/v1/veilgate/models/${kind}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ target, base_url: draft.baseUrl, model: draft.model, ...(draft.apiKey ? { api_key: draft.apiKey } : {}) }),
       });
@@ -166,6 +174,7 @@ function ModelsPage({ onSaved }: { onSaved: () => void }) {
     return {
       base_url: draft.baseUrl.trim(), model: draft.model.trim(), alias: draft.alias.trim(),
       ...(draft.apiKey !== undefined ? { api_key: draft.apiKey } : {}),
+      reasoning: { level: draft.thinkLevel },
       ...(kind === 'local' ? { analysis_model: draft.analysisModel.trim(), embedding_model: draft.embeddingModel.trim() } : {}),
       ...(kind !== 'local' ? { input_cost_per_million: Number(draft.inputCost || 0), output_cost_per_million: Number(draft.outputCost || 0) } : {}),
     };
@@ -174,7 +183,7 @@ function ModelsPage({ onSaved }: { onSaved: () => void }) {
   async function save() {
     setSaving(true); setSaveState(null);
     try {
-      const response = await apiFetch('/v1/ugen/models', {
+      const response = await apiFetch('/v1/veilgate/models', {
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           local: connection(drafts!.local, 'local'), cloud: connection(drafts!.cloud, 'cloud'), cloud_enabled: cloudEnabled, analysis_mode: analysisMode, cloud_from: cloudFrom,

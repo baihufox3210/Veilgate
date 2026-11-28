@@ -91,7 +91,7 @@ ${themed}`;
 
 export default function darkTheme(): Plugin {
   return {
-    name: 'ugen-dark-theme',
+    name: 'veilgate-dark-theme',
     enforce: 'pre',
     transform(code, id) {
       return id.endsWith('/src/style.css') ? { code: themeCss(code), map: null } : null;
