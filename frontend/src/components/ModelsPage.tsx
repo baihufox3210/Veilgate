@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { apiFetch, errorMessage } from '../api';
 import NumberStepper from './NumberStepper';
 
@@ -15,7 +15,7 @@ type Condition = { complexity: string[]; task_type: string[]; contains_personal_
 type Rule = { name: string; when: Condition; target: string };
 type ModelsResponse = {
   source: 'database' | 'env' | 'routing_file';
-  config: { local: SavedConnection; cloud_enabled: boolean; cloud: SavedConnection; analysis_mode: 'hybrid' | 'llm'; cloud_from?: CloudFrom; extra: SavedExtra[]; rules: Rule[] };
+  config: { local: SavedConnection; cloud_enabled: boolean; cloud: SavedConnection; analysis_mode: 'hybrid' | 'llm'; cloud_from?: CloudFrom; extra: SavedExtra[]; rules: Rule[]; order?: string[] };
 };
 /** A connection being edited. ``apiKey`` undefined keeps the saved key; '' removes it. */
 type CloudFrom = 'moderate' | 'complex';
@@ -36,6 +36,19 @@ const toDraft = (saved: SavedConnection): Draft => ({
 const costStep = (current: number, direction: 1 | -1) => (direction === 1 ? current < 10 : current <= 10) ? 0.1 : 1;
 const newModelId = () => `m${Array.from(crypto.getRandomValues(new Uint8Array(4)), b => b.toString(16).padStart(2, '0')).join('')}`;
 const toggle = (list: string[], value: string) => list.includes(value) ? list.filter(item => item !== value) : [...list, value];
+/** Move ``from`` to where ``to`` is now; names that are not in the list leave it unchanged. */
+const reorder = (list: string[], from: string, to: string) => {
+  const source = list.indexOf(from); const target = list.indexOf(to);
+  if (source < 0 || target < 0 || source === target) return list;
+  const next = [...list]; next.splice(source, 1); next.splice(target, 0, from); return next;
+};
+
+function Fold({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
+  return <details className="settings-section fold">
+    <summary><h3>{title}</h3>{hint && <small>{hint}</small>}</summary>
+    {children}
+  </details>;
+}
 
 function ConnectionFields({ id, locality, isMain, draft, onChange, models, probe, onProbe }: {
   id: string; locality: Locality; isMain: boolean; draft: Draft; onChange: (draft: Draft) => void; models: string[]; probe: Probe; onProbe: (kind: 'test' | 'list') => void;
@@ -122,6 +135,10 @@ function ModelsPage({ onSaved }: { onSaved: () => void }) {
   const [drafts, setDrafts] = useState<{ local: Draft; cloud: Draft } | null>(null);
   const [extras, setExtras] = useState<Extra[]>([]);
   const [rules, setRules] = useState<Rule[]>([]);
+  const [order, setOrder] = useState<string[]>([]);
+  const [dragging, setDragging] = useState<string | null>(null);
+  const [dropOn, setDropOn] = useState<string | null>(null);
+  const [open, setOpen] = useState<string[]>([]);
   const [cloudEnabled, setCloudEnabled] = useState(false);
   const [analysisMode, setAnalysisMode] = useState<'hybrid' | 'llm'>('hybrid');
   const [cloudFrom, setCloudFrom] = useState<CloudFrom>('moderate');
@@ -136,6 +153,7 @@ function ModelsPage({ onSaved }: { onSaved: () => void }) {
     setDrafts({ local: toDraft(config.local), cloud: toDraft(config.cloud) });
     setExtras((config.extra ?? []).map(extra => ({ id: extra.id, name: extra.name, locality: extra.locality, draft: toDraft(extra) })));
     setRules(config.rules ?? []);
+    setOrder(config.order ?? []);
     setCloudEnabled(config.cloud_enabled); setAnalysisMode(config.analysis_mode); setCloudFrom(config.cloud_from ?? 'moderate');
   }
 
@@ -148,6 +166,8 @@ function ModelsPage({ onSaved }: { onSaved: () => void }) {
   if (loadError) return <div className="settings-section first"><div className="error-box" role="alert"><span>{loadError}</span></div></div>;
   if (!drafts || !source) return <div className="settings-section first"><p>Loading…</p></div>;
   const readOnly = source === 'routing_file';
+  const ids = ['local', 'cloud', ...extras.map(extra => extra.id)];
+  const ordered = [...order.filter(name => ids.includes(name)), ...ids.filter(name => !order.includes(name))];
   const setProbe = (target: string, probe: Probe) => setProbes(current => ({ ...current, [target]: probe }));
   const draftFor = (target: string) => target === 'local' ? drafts!.local : target === 'cloud' ? drafts!.cloud : extras.find(extra => `extra:${extra.id}` === target)?.draft ?? blankDraft;
 
@@ -189,6 +209,7 @@ function ModelsPage({ onSaved }: { onSaved: () => void }) {
           local: connection(drafts!.local, 'local'), cloud: connection(drafts!.cloud, 'cloud'), cloud_enabled: cloudEnabled, analysis_mode: analysisMode, cloud_from: cloudFrom,
           extra: extras.map(extra => ({ id: extra.id, name: extra.name.trim() || 'Model', locality: extra.locality, ...connection(extra.draft, 'extra') })),
           rules: rules.map(rule => ({ ...rule, name: rule.name.trim() || 'Rule' })),
+          order: ordered,
         }),
       });
       if (!response.ok) { setSaveState({ ok: false, message: await errorMessage(response) }); return; }
@@ -206,6 +227,51 @@ function ModelsPage({ onSaved }: { onSaved: () => void }) {
     const next = [...current]; const [rule] = next.splice(index, 1); next.splice(index + step, 0, rule); return next;
   });
 
+  const modelCard = (id: string) => {
+    const extra = extras.find(item => item.id === id);
+    const locality: Locality = id === 'cloud' ? 'cloud' : extra ? extra.locality : 'local';
+    const draft = id === 'local' ? drafts.local : id === 'cloud' ? drafts.cloud : extra?.draft ?? blankDraft;
+    const title = extra ? extra.name || 'Unnamed model' : id === 'local' ? 'Local model' : 'Cloud model';
+    const expanded = readOnly || open.includes(id);
+    const position = ordered.indexOf(id);
+    const shift = (step: -1 | 1) => setOrder(reorder(ordered, id, ordered[position + step]));
+    return <div key={id} className={`rule-card model-card${dragging === id ? ' dragging' : ''}${dropOn === id && dragging !== id ? ' drop-target' : ''}`}
+      onDragOver={event => { if (dragging) { event.preventDefault(); setDropOn(id); } }}
+      onDrop={event => { event.preventDefault(); if (dragging) setOrder(reorder(ordered, dragging, id)); setDragging(null); setDropOn(null); }}>
+      <div className="model-head">
+        <button type="button" className="drag-handle" draggable aria-label={`Reorder ${title}. Use the up and down arrow keys.`} title="Drag to reorder"
+          onDragStart={event => { event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', id); const card = event.currentTarget.closest('.model-card'); if (card) event.dataTransfer.setDragImage(card, 16, 16); setDragging(id); }}
+          onDragEnd={() => { setDragging(null); setDropOn(null); }}
+          onKeyDown={event => {
+            const step = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0;
+            if (step && position + step >= 0 && position + step < ordered.length) { event.preventDefault(); shift(step); }
+          }}>⋮⋮</button>
+        <button type="button" className="model-toggle" aria-expanded={expanded} onClick={() => setOpen(current => toggle(current, id))}>
+          <b>{title}</b>
+          <span className={`model-badge ${locality}`}>{locality === 'local' ? 'Local' : 'Cloud'}</span>
+          <small>{draft.alias || draft.model || 'Not set up'}</small>
+          <span className="chevron" aria-hidden="true">{expanded ? '▾' : '▸'}</span>
+        </button>
+        {id === 'cloud' && <label className="switch"><input type="checkbox" checked={cloudEnabled} onChange={event => setCloudEnabled(event.target.checked)}/><span aria-hidden="true"/>{cloudEnabled ? 'On' : 'Off'}</label>}
+      </div>
+      {expanded && <>
+        {id === 'local' && <p>Any OpenAI-compatible server on your own hardware, such as Ollama, LM Studio or vLLM. It answers simple requests and checks every request for personal data before anything can reach the cloud.</p>}
+        {id === 'cloud' && <p>Any OpenAI SDK-compatible API. It handles moderate and complex requests in Auto mode and only ever receives text with personal data replaced by placeholders. Turning it off keeps these settings.</p>}
+        {extra && <div className="rule-head">
+          <input value={extra.name} onChange={event => updateExtra(extra.id, { name: event.target.value })} placeholder="Name, e.g. Code model" aria-label="Model name" maxLength={60}/>
+          <div className="segmented" role="radiogroup" aria-label="Where it runs">
+            {(['local', 'cloud'] as const).map(value => <button type="button" key={value} role="radio" aria-checked={extra.locality === value} className={extra.locality === value ? 'selected' : ''} onClick={() => updateExtra(extra.id, { locality: value })}>{value === 'local' ? 'Local' : 'Cloud'}</button>)}
+          </div>
+          <button type="button" className="text-action danger" onClick={() => { setExtras(current => current.filter(item => item.id !== extra.id)); setRules(current => current.filter(rule => rule.target !== extra.id)); }}>Remove</button>
+        </div>}
+        {extra
+          ? <ConnectionFields id={`extra:${extra.id}`} locality={extra.locality} isMain={false} draft={extra.draft} onChange={next => updateExtra(extra.id, { draft: next })}
+              models={models[`extra:${extra.id}`] ?? []} probe={probes[`extra:${extra.id}`] ?? { state: 'idle' }} onProbe={kind => void probe(`extra:${extra.id}`, kind)}/>
+          : fields(id as 'local' | 'cloud')}
+      </>}
+    </div>;
+  };
+
   return <fieldset className="models-page" disabled={readOnly}>
     {source === 'env' && (drafts.local.model
       ? <p className="models-note">These values come from <code>.env</code>. Once you save here, these settings are used and the model settings in <code>.env</code> are ignored.</p>
@@ -213,60 +279,33 @@ function ModelsPage({ onSaved }: { onSaved: () => void }) {
     {readOnly && <p className="models-note">Models come from the <code>ROUTING_CONFIG</code> file, so they can only be changed there.</p>}
 
     <div className="settings-section first">
-      <h3>Local model</h3>
-      <p>Any OpenAI-compatible server on your own hardware, such as Ollama, LM Studio or vLLM. It answers simple requests and checks every request for personal data before anything can reach the cloud.</p>
-      {fields('local')}
+      <h3>Models</h3>
+      <p>Drag <span aria-hidden="true">⋮⋮</span> to reorder; click a card to open its settings. The order is for display only: routing uses the rules below. Cloud models only ever receive redacted text.</p>
+      <div className="rule-list">{ordered.map(modelCard)}</div>
+      <button type="button" className="cancel-button add-rule" onClick={() => { const id = newModelId(); setExtras(current => [...current, { id, name: '', locality: 'cloud', draft: { ...blankDraft } }]); setOrder([...ordered, id]); setOpen(current => [...current, id]); }}>+ Add a model</button>
     </div>
 
-    <div className="settings-section">
-      <div className="section-head"><h3>Cloud model</h3>
-        <label className="switch"><input type="checkbox" checked={cloudEnabled} onChange={event => setCloudEnabled(event.target.checked)}/><span aria-hidden="true"/>{cloudEnabled ? 'On' : 'Off'}</label>
-      </div>
-      <p>Any OpenAI SDK-compatible API. It handles moderate and complex requests in Auto mode and only ever receives text with personal data replaced by placeholders. Turning it off keeps these settings.</p>
-      {fields('cloud')}
-    </div>
-
-    <div className="settings-section">
-      <h3>More models</h3>
-      <p>Extra local or cloud models that routing rules can use, for example a code model or a cheaper cloud model for summaries. Cloud models only ever receive redacted text.</p>
-      <div className="rule-list">{extras.map(extra => <div className="rule-card" key={extra.id}>
-        <div className="rule-head">
-          <input value={extra.name} onChange={event => updateExtra(extra.id, { name: event.target.value })} placeholder="Name, e.g. Code model" aria-label="Model name" maxLength={60}/>
-          <div className="segmented" role="radiogroup" aria-label="Where it runs">
-            {(['local', 'cloud'] as const).map(value => <button type="button" key={value} role="radio" aria-checked={extra.locality === value} className={extra.locality === value ? 'selected' : ''} onClick={() => updateExtra(extra.id, { locality: value })}>{value === 'local' ? 'Local' : 'Cloud'}</button>)}
-          </div>
-          <button type="button" className="text-action danger" onClick={() => { setExtras(current => current.filter(item => item.id !== extra.id)); setRules(current => current.filter(rule => rule.target !== extra.id)); }}>Remove</button>
-        </div>
-        <ConnectionFields id={`extra:${extra.id}`} locality={extra.locality} isMain={false} draft={extra.draft} onChange={draft => updateExtra(extra.id, { draft })}
-          models={models[`extra:${extra.id}`] ?? []} probe={probes[`extra:${extra.id}`] ?? { state: 'idle' }} onProbe={kind => void probe(`extra:${extra.id}`, kind)}/>
-      </div>)}</div>
-      <button type="button" className="cancel-button add-rule" onClick={() => setExtras(current => [...current, { id: newModelId(), name: '', locality: 'cloud', draft: { ...blankDraft } }])}>+ Add a model</button>
-    </div>
-
-    <div className="settings-section">
-      <h3>Routing rules</h3>
+    <Fold title="Routing rules" hint={rules.length === 1 ? '1 rule' : `${rules.length} rules`}>
       <p>Checked from the top in Auto mode; the first rule whose conditions all match picks the model. Requests no rule matches go to the cloud model when they are moderate or complex, otherwise stay local. Privacy rules still win: personal data that must stay local never goes to a cloud model.</p>
       <div className="rule-list">{rules.map((rule, index) => <RuleEditor key={index} rule={rule} targets={targets} first={index === 0} last={index === rules.length - 1}
         onChange={next => setRules(current => current.map((item, i) => i === index ? next : item))} onMove={step => moveRule(index, step)} onRemove={() => setRules(current => current.filter((_, i) => i !== index))}/>)}</div>
       <button type="button" className="cancel-button add-rule" onClick={() => setRules(current => [...current, { name: '', when: { complexity: [], task_type: [], contains_personal_data: null, min_chars: null, max_chars: null }, target: 'local' }])}>+ Add a rule</button>
-    </div>
+    </Fold>
 
-    <div className="settings-section">
-      <h3>Difficulty check</h3>
+    <Fold title="Difficulty check" hint={analysisMode === 'hybrid' ? 'Fast' : 'Thorough'}>
       <div className="mode-options" role="radiogroup" aria-label="How requests are judged">
         <label className={analysisMode === 'hybrid' ? 'selected' : ''}><input type="radio" name="analysis-mode" checked={analysisMode === 'hybrid'} onChange={() => setAnalysisMode('hybrid')}/><span><b>Fast</b><small>Rules settle clear cases on their own, such as small talk, definitions, short rewrites or explicit design and debugging work. The local model judges everything else, so a word like “design” alone never decides.</small></span></label>
         <label className={analysisMode === 'llm' ? 'selected' : ''}><input type="radio" name="analysis-mode" checked={analysisMode === 'llm'} onChange={() => setAnalysisMode('llm')}/><span><b>Thorough</b><small>The local model judges every request’s difficulty and task first. Catches short hard questions and makes task-based rules reliable, at the cost of one extra local call each time.</small></span></label>
       </div>
-    </div>
+    </Fold>
 
-    <div className="settings-section">
-      <h3>What goes to the cloud</h3>
+    <Fold title="What goes to the cloud" hint={cloudFrom === 'moderate' ? 'Moderate and complex' : 'Complex only'}>
       <p>In Auto mode, requests at least this difficult go to the cloud model; easier ones stay local. Routing rules above are checked first.</p>
       <div className="mode-options" role="radiogroup" aria-label="Which requests go to the cloud">
         <label className={cloudFrom === 'moderate' ? 'selected' : ''}><input type="radio" name="cloud-from" checked={cloudFrom === 'moderate'} onChange={() => setCloudFrom('moderate')}/><span><b>Moderate and complex</b><small>Anything that needs a real explanation or several steps, such as how HTTPS works or a function with some logic. Best answers; uses the cloud more.</small></span></label>
         <label className={cloudFrom === 'complex' ? 'selected' : ''}><input type="radio" name="cloud-from" checked={cloudFrom === 'complex'} onChange={() => setCloudFrom('complex')}/><span><b>Complex only</b><small>Only design, proofs, debugging and multi-part analysis. Explanations and everyday tasks stay local. Suits a capable local model and saves cost.</small></span></label>
       </div>
-    </div>
+    </Fold>
 
     {!readOnly && <div className="models-save">
       {saveState && <span className={`probe ${saveState.ok ? 'ok' : 'error'}`} role="status">{saveState.message}</span>}
