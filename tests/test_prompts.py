@@ -223,7 +223,7 @@ def test_words_the_system_prompt_uses_are_not_taken_for_names_in_history(
         alice = env.token("alice")
         env.client.put(
             "/v1/veilgate/system-prompt",
-            json={"text": "You are Kiri of the Veilgate."},
+            json={"text": "You are Kiri of the Gateway."},
             headers=bearer(alice),
         )
         history = [
