@@ -330,6 +330,35 @@ def test_extra_models_save_keep_their_keys_and_route(monkeypatch) -> None:
     assert "extra-coder" in dependencies.get_gateway_service().engine.available
 
 
+def test_display_order_is_saved_and_repaired() -> None:
+    # Configurations saved before ordering existed list local, cloud, extras.
+    legacy = StoredModels.model_validate({"local": LOCAL, "extra": [CODER]})
+    assert legacy.order == ["local", "cloud", "coder"]
+
+    stored = StoredModels.model_validate(
+        {
+            "local": LOCAL,
+            "extra": [CODER],
+            "order": ["coder", "ghost", "coder", "local"],
+        }
+    )
+    # Unknown and repeated names are dropped, missing ones appended.
+    assert stored.order == ["coder", "local", "cloud"]
+
+
+def test_display_order_round_trips_and_does_not_change_routing(monkeypatch) -> None:
+    env = ModelsEnv(monkeypatch)
+    rules = [{"name": "code", "when": {"complexity": ["complex"]}, "target": "coder"}]
+    plain = env.put(body(extra=[CODER], rules=rules))
+    assert plain.json()["config"]["order"] == ["local", "cloud", "coder"]
+    before = dependencies.get_gateway_service().engine.available
+
+    saved = env.put(body(extra=[CODER], rules=rules, order=["coder", "cloud", "local"]))
+    assert saved.status_code == 200, saved.text
+    assert env.get().json()["config"]["order"] == ["coder", "cloud", "local"]
+    assert dependencies.get_gateway_service().engine.available == before
+
+
 def test_incomplete_extra_models_and_bad_rules_are_refused(monkeypatch) -> None:
     env = ModelsEnv(monkeypatch)
     missing_key = {k: v for k, v in CODER.items() if k != "api_key"}
