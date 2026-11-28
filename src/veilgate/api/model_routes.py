@@ -77,6 +77,7 @@ class ModelsUpdate(BaseModel):
     show_thinking: bool = True
     extra: list[ExtraUpdate] = Field(default_factory=list, max_length=20)
     rules: list[RouteRule] = Field(default_factory=list, max_length=50)
+    order: list[str] = Field(default_factory=list, max_length=50)
 
 
 class Probe(BaseModel):
@@ -163,6 +164,7 @@ async def save_models(
             show_thinking=body.show_thinking,
             extra=extra,
             rules=body.rules,
+            order=body.order,
         )
     except ValidationError as exc:
         message = exc.errors()[0]["msg"].removeprefix("Value error, ")

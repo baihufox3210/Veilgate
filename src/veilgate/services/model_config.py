@@ -100,6 +100,9 @@ class StoredModels(BaseModel):
     show_thinking: bool = True
     extra: list[ExtraModel] = Field(default_factory=list, max_length=20)
     rules: list[RouteRule] = Field(default_factory=list, max_length=50)
+    # How the dashboard lists the models: "local", "cloud" and extra ids. Display
+    # only; routing never reads it. Normalized so it always names every model once.
+    order: list[str] = Field(default_factory=list, max_length=50)
 
     @model_validator(mode="after")
     def check_references(self) -> "StoredModels":
@@ -107,6 +110,10 @@ class StoredModels(BaseModel):
         if len(ids) != len(set(ids)):
             raise ValueError("Extra model ids must be different")
         targets = {"local", "cloud", *ids}
+        known = list(dict.fromkeys(name for name in self.order if name in targets))
+        self.order = known + [
+            name for name in ("local", "cloud", *ids) if name not in known
+        ]
         for rule in self.rules:
             if rule.target not in targets:
                 raise ValueError(
@@ -294,4 +301,5 @@ def public_view(stored: StoredModels) -> dict[str, Any]:
         "show_thinking": stored.show_thinking,
         "extra": [masked(model) for model in stored.extra],
         "rules": [rule.model_dump() for rule in stored.rules],
+        "order": stored.order,
     }
