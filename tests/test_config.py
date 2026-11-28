@@ -1,4 +1,4 @@
-from ugen_ai_gateway.config import Settings
+from veilgate.config import Settings
 
 
 def test_env_file_may_hold_settings_for_other_tools(tmp_path) -> None:

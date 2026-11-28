@@ -4,8 +4,8 @@ import json
 import pytest
 
 from tests.test_gateway import FakeAnalyzer, analysis, make_service
-from ugen_ai_gateway.analysis.complexity import CASES_FILE, assess_complexity
-from ugen_ai_gateway.api.schemas import ChatRequest
+from veilgate.analysis.complexity import CASES_FILE, assess_complexity
+from veilgate.api.schemas import ChatRequest
 
 # Realistic requests (600, in two batches by different authors) labeled by whether a 7-9B local model answers them well
 # (simple) or a stronger model should (moderate, complex). Written separately

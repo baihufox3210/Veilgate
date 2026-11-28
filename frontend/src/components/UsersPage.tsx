@@ -24,7 +24,7 @@ function UsersPage({ currentUserId }: { currentUserId: string | null }) {
 
   const load = useCallback(async () => {
     try {
-      const [users, settings] = await Promise.all([apiFetch('/v1/ugen/users'), apiFetch('/v1/ugen/settings')]);
+      const [users, settings] = await Promise.all([apiFetch('/v1/veilgate/users'), apiFetch('/v1/veilgate/settings')]);
       if (!users.ok) { setError(await errorMessage(users)); return; }
       const data = (await users.json() as { data: Account[] }).data;
       setAccounts(data);
@@ -45,23 +45,23 @@ function UsersPage({ currentUserId }: { currentUserId: string | null }) {
   }
 
   const patch = async (account: Account, body: Record<string, unknown>) => {
-    if (await act(account.id, apiFetch(`/v1/ugen/users/${account.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }))) await load();
+    if (await act(account.id, apiFetch(`/v1/veilgate/users/${account.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }))) await load();
   };
 
   async function resetPassword(account: Account) {
     if (!window.confirm(`Reset ${account.username}'s password? They will be signed out everywhere.`)) return;
-    const response = await act(account.id, apiFetch(`/v1/ugen/users/${account.id}/reset-password`, { method: 'POST' }));
+    const response = await act(account.id, apiFetch(`/v1/veilgate/users/${account.id}/reset-password`, { method: 'POST' }));
     if (response) setResetFor({ username: account.username, password: (await response.json() as { password: string }).password, copied: false });
   }
 
   async function remove(account: Account) {
     if (!window.confirm(`Delete ${account.username}? Their sessions, usage records and feedback are removed. This cannot be undone.`)) return;
-    if (await act(account.id, apiFetch(`/v1/ugen/users/${account.id}`, { method: 'DELETE' }))) await load();
+    if (await act(account.id, apiFetch(`/v1/veilgate/users/${account.id}`, { method: 'DELETE' }))) await load();
   }
 
   async function toggleSignUp(allow: boolean) {
     setAllowSignUp(allow);
-    const response = await act('settings', apiFetch('/v1/ugen/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ allow_registration: allow }) }));
+    const response = await act('settings', apiFetch('/v1/veilgate/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ allow_registration: allow }) }));
     if (!response) setAllowSignUp(!allow);
   }
 

@@ -8,14 +8,14 @@ from fastapi.testclient import TestClient
 
 from tests.test_gateway import FakeAnalyzer, FakeProvider, analysis, make_service
 from tests.test_routing import config
-from ugen_ai_gateway.analysis.policy import RoutingPolicy
-from ugen_ai_gateway.api import access
-from ugen_ai_gateway.api.schemas import ChatRequest
-from ugen_ai_gateway.config import Settings
-from ugen_ai_gateway.dependencies import get_gateway_service, get_usage_store
-from ugen_ai_gateway.main import create_app
-from ugen_ai_gateway.services.gateway import GatewayService
-from ugen_ai_gateway.services.usage import UsageRecord, UsageStore, token_cost
+from veilgate.analysis.policy import RoutingPolicy
+from veilgate.api import access
+from veilgate.api.schemas import ChatRequest
+from veilgate.config import Settings
+from veilgate.dependencies import get_gateway_service, get_usage_store
+from veilgate.main import create_app
+from veilgate.services.gateway import GatewayService
+from veilgate.services.usage import UsageRecord, UsageStore, token_cost
 
 
 def store() -> UsageStore:
@@ -197,7 +197,7 @@ def test_local_answers_save_against_the_cloud_baseline() -> None:
 @pytest.fixture
 def api(monkeypatch) -> Any:
     monkeypatch.setattr(
-        "ugen_ai_gateway.api.access.get_settings", lambda: Settings(gateway_api_key="")
+        "veilgate.api.access.get_settings", lambda: Settings(gateway_api_key="")
     )
     access.rate_limiter.clear()
     usage = store()
@@ -212,19 +212,19 @@ def api(monkeypatch) -> Any:
 def test_stats_requests_and_feedback_endpoints(api: Any) -> None:
     client, _ = api
     chat = client.post(
-        "/v1/ugen/chat", json={"messages": [{"role": "user", "content": "hi"}]}
+        "/v1/veilgate/chat", json={"messages": [{"role": "user", "content": "hi"}]}
     ).json()
 
-    stats = client.get("/v1/ugen/stats", params={"days": 7}).json()
-    recent = client.get("/v1/ugen/requests", params={"limit": 5}).json()["data"]
+    stats = client.get("/v1/veilgate/stats", params={"days": 7}).json()
+    recent = client.get("/v1/veilgate/requests", params={"limit": 5}).json()["data"]
     vote = client.post(
-        "/v1/ugen/feedback", json={"request_id": chat["id"], "rating": 1}
+        "/v1/veilgate/feedback", json={"request_id": chat["id"], "rating": 1}
     )
     unknown = client.post(
-        "/v1/ugen/feedback", json={"request_id": "nope", "rating": -1}
+        "/v1/veilgate/feedback", json={"request_id": "nope", "rating": -1}
     )
     invalid = client.post(
-        "/v1/ugen/feedback", json={"request_id": chat["id"], "rating": 5}
+        "/v1/veilgate/feedback", json={"request_id": chat["id"], "rating": 5}
     )
 
     assert stats["completed"] == 1
@@ -232,14 +232,14 @@ def test_stats_requests_and_feedback_endpoints(api: Any) -> None:
     assert vote.status_code == 204
     assert unknown.status_code == 404
     assert invalid.status_code == 422
-    assert client.get("/v1/ugen/requests").json()["data"][0]["rating"] == 1
+    assert client.get("/v1/veilgate/requests").json()["data"][0]["rating"] == 1
 
 
 def test_usage_endpoints_report_when_tracking_is_disabled(api: Any) -> None:
     client, app = api
     app.dependency_overrides[get_usage_store] = lambda: None
 
-    assert client.get("/v1/ugen/stats").status_code == 404
+    assert client.get("/v1/veilgate/stats").status_code == 404
 
 
 def test_openai_ids_match_the_recorded_request(api: Any) -> None:
@@ -247,15 +247,15 @@ def test_openai_ids_match_the_recorded_request(api: Any) -> None:
 
     body = client.post(
         "/v1/chat/completions",
-        json={"model": "ugen-auto", "messages": [{"role": "user", "content": "hi"}]},
+        json={"model": "veilgate-auto", "messages": [{"role": "user", "content": "hi"}]},
     ).json()
-    recorded = client.get("/v1/ugen/requests").json()["data"][0]["id"]
+    recorded = client.get("/v1/veilgate/requests").json()["data"][0]["id"]
 
-    assert body["id"] == f"chatcmpl-ugen-{recorded}"
+    assert body["id"] == f"chatcmpl-veilgate-{recorded}"
 
 
 def test_store_file_is_created(tmp_path) -> None:
-    path = tmp_path / "nested" / "ugen.db"
+    path = tmp_path / "nested" / "veilgate.db"
     UsageStore(path).close()
 
     tables = (
@@ -305,7 +305,7 @@ def test_completed_requests_stay_completed_after_the_stream_is_closed() -> None:
 def test_audit_chain_survives_several_processes(tmp_path) -> None:
     import multiprocessing
 
-    path = str(tmp_path / "ugen.db")
+    path = str(tmp_path / "veilgate.db")
     UsageStore(path).close()
     context = multiprocessing.get_context("spawn")
     processes = [

@@ -5,12 +5,12 @@ import pytest
 
 from tests.test_gateway import FakeAnalyzer, FakeProvider
 from tests.test_routing import config
-from ugen_ai_gateway.analysis.policy import RoutingPolicy
-from ugen_ai_gateway.api.schemas import ChatRequest
-from ugen_ai_gateway.config import Settings
-from ugen_ai_gateway.services.gateway import GatewayService
-from ugen_ai_gateway.services.pricing import PriceBook, catalog, normalize
-from ugen_ai_gateway.services.usage import UsageStore
+from veilgate.analysis.policy import RoutingPolicy
+from veilgate.api.schemas import ChatRequest
+from veilgate.config import Settings
+from veilgate.services.gateway import GatewayService
+from veilgate.services.pricing import PriceBook, catalog, normalize
+from veilgate.services.usage import UsageStore
 
 
 @pytest.mark.parametrize(
@@ -211,22 +211,22 @@ def test_a_fuzzy_match_is_flagged_in_the_stats() -> None:
 def api(monkeypatch) -> Any:
     from fastapi.testclient import TestClient
 
-    from ugen_ai_gateway.api import access
-    from ugen_ai_gateway.dependencies import get_gateway_service, get_usage_store
-    from ugen_ai_gateway.main import create_app
+    from veilgate.api import access
+    from veilgate.dependencies import get_gateway_service, get_usage_store
+    from veilgate.main import create_app
 
     monkeypatch.setattr(
-        "ugen_ai_gateway.api.access.get_settings", lambda: Settings(gateway_api_key="")
+        "veilgate.api.access.get_settings", lambda: Settings(gateway_api_key="")
     )
     usage = UsageStore(":memory:")
     app = create_app()
     app.dependency_overrides[get_usage_store] = lambda: usage
     app.dependency_overrides[get_gateway_service] = lambda: None
     monkeypatch.setattr(
-        "ugen_ai_gateway.api.pricing_routes.get_gateway_service", lambda: None
+        "veilgate.api.pricing_routes.get_gateway_service", lambda: None
     )
     monkeypatch.setattr(
-        "ugen_ai_gateway.api.pricing_routes.models_changed", lambda: None
+        "veilgate.api.pricing_routes.models_changed", lambda: None
     )
     del access
     return TestClient(app), usage
@@ -235,11 +235,11 @@ def api(monkeypatch) -> Any:
 def test_the_price_list_can_be_read_corrected_and_checked(api) -> None:
     client, usage = api
 
-    shown = client.get("/v1/ugen/pricing").json()
+    shown = client.get("/v1/veilgate/pricing").json()
     assert shown["custom"] == [] and len(shown["catalog"]) >= 40 and shown["unit"]
 
     saved = client.put(
-        "/v1/ugen/pricing",
+        "/v1/veilgate/pricing",
         json={
             "custom": [
                 {"id": "acme/my-model", "input": 1.5, "output": 3, "note": "contract"}
@@ -249,21 +249,21 @@ def test_the_price_list_can_be_read_corrected_and_checked(api) -> None:
     assert saved.json()["custom"] == [
         {"id": "acme/my-model", "input": 1.5, "output": 3.0, "note": "contract"}
     ]
-    assert client.get("/v1/ugen/pricing").json()["custom"][0]["id"] == "acme/my-model"
+    assert client.get("/v1/veilgate/pricing").json()["custom"][0]["id"] == "acme/my-model"
 
     found = client.get(
-        "/v1/ugen/pricing/match", params={"name": "my-model-20260101"}
+        "/v1/veilgate/pricing/match", params={"name": "my-model-20260101"}
     ).json()
     assert (found["source"], found["matched"], found["input"]) == (
         "custom",
         "acme/my-model",
         1.5,
     )
-    missing = client.get("/v1/ugen/pricing/match", params={"name": "nope-9"}).json()
+    missing = client.get("/v1/veilgate/pricing/match", params={"name": "nope-9"}).json()
     assert missing["source"] == "unknown"
 
     clash = client.put(
-        "/v1/ugen/pricing",
+        "/v1/veilgate/pricing",
         json={
             "custom": [
                 {"id": "a-b", "input": 1, "output": 1},
@@ -274,7 +274,7 @@ def test_the_price_list_can_be_read_corrected_and_checked(api) -> None:
     assert clash.status_code == 422
     assert (
         client.put(
-            "/v1/ugen/pricing", json={"custom": [{"id": "x", "input": -1, "output": 1}]}
+            "/v1/veilgate/pricing", json={"custom": [{"id": "x", "input": -1, "output": 1}]}
         ).status_code
         == 422
     )

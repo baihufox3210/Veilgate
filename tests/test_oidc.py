@@ -8,11 +8,11 @@ import httpx
 import pytest
 
 from tests.test_accounts import PASSWORD, AccountEnv, bearer
-from ugen_ai_gateway.services.oidc import OidcClient, username_from
+from veilgate.services.oidc import OidcClient, username_from
 
 ISSUER = "https://id.example.com"
 BROWSER = "browser-value-1234567890"
-CALLBACK = "https://testserver/v1/ugen/auth/oidc/callback"
+CALLBACK = "https://testserver/v1/veilgate/auth/oidc/callback"
 
 
 def _jwt(claims: dict[str, Any]) -> str:
@@ -49,7 +49,7 @@ class FakeProvider:
                 return httpx.Response(400, json={"error": "invalid_grant"})
             claims = {
                 "iss": self.token_issuer,
-                "aud": "ugen",
+                "aud": "veilgate",
                 "nonce": self.nonce,
                 "exp": time.time() + 300,
                 **self.person,
@@ -65,27 +65,27 @@ class SsoEnv(AccountEnv):
         self.provider = FakeProvider()
         client = OidcClient(httpx.MockTransport(self.provider.handle))
         monkeypatch.setattr(
-            "ugen_ai_gateway.api.auth_routes.get_oidc_client", lambda: client
+            "veilgate.api.auth_routes.get_oidc_client", lambda: client
         )
         monkeypatch.setattr(
-            "ugen_ai_gateway.api.user_routes.get_oidc_client", lambda: client
+            "veilgate.api.user_routes.get_oidc_client", lambda: client
         )
 
     def configure(self, admin: str, **settings: Any) -> Any:
         body = {
             "enabled": True,
             "issuer": ISSUER,
-            "client_id": "ugen",
+            "client_id": "veilgate",
             "client_secret": "shh",
         }
         return self.client.put(
-            "/v1/ugen/sso", json=body | settings, headers=bearer(admin)
+            "/v1/veilgate/sso", json=body | settings, headers=bearer(admin)
         )
 
     def sign_in(self, code: str = "good-code") -> str:
         """Run the browser side of a sign-in; return the dashboard fragment."""
         start = self.client.get(
-            "/v1/ugen/auth/oidc/start",
+            "/v1/veilgate/auth/oidc/start",
             params={"browser": BROWSER},
             follow_redirects=False,
         )
@@ -96,7 +96,7 @@ class SsoEnv(AccountEnv):
         query = parse_qs(target.query)
         self.provider.nonce = query["nonce"][0]
         done = self.client.get(
-            "/v1/ugen/auth/oidc/callback",
+            "/v1/veilgate/auth/oidc/callback",
             params={"code": code, "state": query["state"][0]},
             follow_redirects=False,
         )
@@ -113,7 +113,7 @@ class SsoEnv(AccountEnv):
 def test_sso_creates_an_account_and_signs_it_in(monkeypatch) -> None:
     env = SsoEnv(monkeypatch)
     admin = env.token("alice")
-    assert env.client.get("/v1/ugen/auth/status").json()["sso"] is None
+    assert env.client.get("/v1/veilgate/auth/status").json()["sso"] is None
 
     saved = env.configure(admin, button_label="Sign in with Corp")
     assert saved.status_code == 200, saved.text
@@ -121,13 +121,13 @@ def test_sso_creates_an_account_and_signs_it_in(monkeypatch) -> None:
     assert saved.json()["client_secret_set"] is True
     assert saved.json()["callback_url"] == CALLBACK
     assert "shh" not in json.dumps(env.store.load_setting("oidc"))
-    assert env.client.get("/v1/ugen/auth/status").json()["sso"] == {
+    assert env.client.get("/v1/veilgate/auth/status").json()["sso"] == {
         "label": "Sign in with Corp",
         "provider": "oidc",
     }
 
     start = env.client.get(
-        "/v1/ugen/auth/oidc/start", params={"browser": BROWSER}, follow_redirects=False
+        "/v1/veilgate/auth/oidc/start", params={"browser": BROWSER}, follow_redirects=False
     )
     query = parse_qs(urlparse(start.headers["location"]).query)
     assert query["redirect_uri"] == [CALLBACK]
@@ -139,7 +139,7 @@ def test_sso_creates_an_account_and_signs_it_in(monkeypatch) -> None:
     token = fragment.removeprefix("sso=")
     assert env.provider.token_form["client_secret"] == ["shh"]
     assert env.provider.token_form["code_verifier"]
-    me = env.client.get("/v1/ugen/auth/me", headers=bearer(token)).json()
+    me = env.client.get("/v1/veilgate/auth/me", headers=bearer(token)).json()
     assert me["username"] == "dana"
     assert me["sso"] is True and me["has_password"] is False
     assert me["is_admin"] is False
@@ -148,7 +148,7 @@ def test_sso_creates_an_account_and_signs_it_in(monkeypatch) -> None:
     # Signing in again reuses the account.
     again = env.sign_in().removeprefix("sso=")
     assert (
-        env.client.get("/v1/ugen/auth/me", headers=bearer(again)).json()["id"]
+        env.client.get("/v1/veilgate/auth/me", headers=bearer(again)).json()["id"]
         == me["id"]
     )
     # No password matches an SSO account.
@@ -161,7 +161,7 @@ def test_sso_username_collisions_get_a_suffix(monkeypatch) -> None:
     env.configure(admin)
     token = env.sign_in().removeprefix("sso=")
     assert (
-        env.client.get("/v1/ugen/auth/me", headers=bearer(token)).json()["username"]
+        env.client.get("/v1/veilgate/auth/me", headers=bearer(token)).json()["username"]
         == "dana-2"
     )
 
@@ -188,7 +188,7 @@ def test_sso_rejections(monkeypatch) -> None:
 
     # A state that was never issued (or already used) is refused.
     stale = env.client.get(
-        "/v1/ugen/auth/oidc/callback",
+        "/v1/veilgate/auth/oidc/callback",
         params={"code": "good-code", "state": "made-up"},
         follow_redirects=False,
     )
@@ -204,10 +204,10 @@ def test_disabled_sso_account_cannot_sign_in(monkeypatch) -> None:
     admin = env.token("alice")
     env.configure(admin)
     token = env.sign_in().removeprefix("sso=")
-    user_id = env.client.get("/v1/ugen/auth/me", headers=bearer(token)).json()["id"]
+    user_id = env.client.get("/v1/veilgate/auth/me", headers=bearer(token)).json()["id"]
     assert (
         env.client.patch(
-            f"/v1/ugen/users/{user_id}", json={"disabled": True}, headers=bearer(admin)
+            f"/v1/veilgate/users/{user_id}", json={"disabled": True}, headers=bearer(admin)
         ).status_code
         == 200
     )
@@ -218,10 +218,10 @@ def test_sso_settings_validation_and_secret_handling(monkeypatch) -> None:
     env = SsoEnv(monkeypatch)
     admin = env.token("alice")
     member = env.token("bob")
-    assert env.client.get("/v1/ugen/sso", headers=bearer(member)).status_code == 403
+    assert env.client.get("/v1/veilgate/sso", headers=bearer(member)).status_code == 403
     assert (
         env.client.put(
-            "/v1/ugen/sso", json={"enabled": True}, headers=bearer(admin)
+            "/v1/veilgate/sso", json={"enabled": True}, headers=bearer(admin)
         ).status_code
         == 422
     )
@@ -229,23 +229,23 @@ def test_sso_settings_validation_and_secret_handling(monkeypatch) -> None:
 
     env.configure(admin)
     # Saving without a secret keeps the stored one.
-    env.client.put("/v1/ugen/sso", json={"button_label": "Corp"}, headers=bearer(admin))
-    view = env.client.get("/v1/ugen/sso", headers=bearer(admin)).json()
+    env.client.put("/v1/veilgate/sso", json={"button_label": "Corp"}, headers=bearer(admin))
+    view = env.client.get("/v1/veilgate/sso", headers=bearer(admin)).json()
     assert view["client_secret_set"] is True and view["button_label"] == "Corp"
     env.client.put(
-        "/v1/ugen/sso", json={"clear_client_secret": True}, headers=bearer(admin)
+        "/v1/veilgate/sso", json={"clear_client_secret": True}, headers=bearer(admin)
     )
     assert (
-        env.client.get("/v1/ugen/sso", headers=bearer(admin)).json()[
+        env.client.get("/v1/veilgate/sso", headers=bearer(admin)).json()[
             "client_secret_set"
         ]
         is False
     )
 
-    test = env.client.post("/v1/ugen/sso/test", json={}, headers=bearer(admin)).json()
+    test = env.client.post("/v1/veilgate/sso/test", json={}, headers=bearer(admin)).json()
     assert test["ok"] is True
     bad = env.client.post(
-        "/v1/ugen/sso/test",
+        "/v1/veilgate/sso/test",
         json={"issuer": "https://elsewhere.example"},
         headers=bearer(admin),
     ).json()
@@ -255,18 +255,18 @@ def test_sso_settings_validation_and_secret_handling(monkeypatch) -> None:
 def test_callback_url_keeps_the_api_prefix(monkeypatch) -> None:
     env = SsoEnv(monkeypatch)
     admin = env.token("alice")
-    view = env.client.get("/api/v1/ugen/sso", headers=bearer(admin)).json()
-    assert view["callback_url"] == "https://testserver/api/v1/ugen/auth/oidc/callback"
+    view = env.client.get("/api/v1/veilgate/sso", headers=bearer(admin)).json()
+    assert view["callback_url"] == "https://testserver/api/v1/veilgate/auth/oidc/callback"
     env.configure(admin)
     start = env.client.get(
-        "/api/v1/ugen/auth/oidc/start",
+        "/api/v1/veilgate/auth/oidc/start",
         params={"browser": BROWSER},
         follow_redirects=False,
     )
     query = parse_qs(urlparse(start.headers["location"]).query)
     env.provider.nonce = query["nonce"][0]
     done = env.client.get(
-        "/api/v1/ugen/auth/oidc/callback",
+        "/api/v1/veilgate/auth/oidc/callback",
         params={"code": "good-code", "state": query["state"][0]},
         follow_redirects=False,
     )
@@ -281,7 +281,7 @@ def test_sso_account_password_and_deletion(monkeypatch) -> None:
     token = env.sign_in().removeprefix("sso=")
     # An SSO account can set a first password without a current one.
     set_password = env.client.put(
-        "/v1/ugen/auth/me/password",
+        "/v1/veilgate/auth/me/password",
         json={"new_password": PASSWORD},
         headers=bearer(token),
     )
@@ -292,7 +292,7 @@ def test_sso_account_password_and_deletion(monkeypatch) -> None:
     assert (
         env.client.request(
             "DELETE",
-            "/v1/ugen/auth/me",
+            "/v1/veilgate/auth/me",
             json={"password": "nope"},
             headers=bearer(token),
         ).status_code
@@ -305,7 +305,7 @@ def test_sso_account_password_and_deletion(monkeypatch) -> None:
     assert (
         env.client.request(
             "DELETE",
-            "/v1/ugen/auth/me",
+            "/v1/veilgate/auth/me",
             json={"username": "nope"},
             headers=bearer(erin),
         ).status_code
@@ -314,7 +314,7 @@ def test_sso_account_password_and_deletion(monkeypatch) -> None:
     assert (
         env.client.request(
             "DELETE",
-            "/v1/ugen/auth/me",
+            "/v1/veilgate/auth/me",
             json={"username": "ERIN"},
             headers=bearer(erin),
         ).status_code
@@ -324,13 +324,13 @@ def test_sso_account_password_and_deletion(monkeypatch) -> None:
 
 def test_first_account_can_come_from_sso(monkeypatch) -> None:
     env = SsoEnv(monkeypatch)
-    from ugen_ai_gateway.dependencies import get_secret_box
-    from ugen_ai_gateway.services.oidc import OidcSettings
+    from veilgate.dependencies import get_secret_box
+    from veilgate.services.oidc import OidcSettings
 
-    settings = OidcSettings(enabled=True, issuer=ISSUER, client_id="ugen")
+    settings = OidcSettings(enabled=True, issuer=ISSUER, client_id="veilgate")
     env.store._save_setting("oidc", settings.sealed(get_secret_box()))
     token = env.sign_in().removeprefix("sso=")
-    assert env.client.get("/v1/ugen/auth/me", headers=bearer(token)).json()["is_admin"]
+    assert env.client.get("/v1/veilgate/auth/me", headers=bearer(token)).json()["is_admin"]
 
 
 @pytest.mark.parametrize(
@@ -357,12 +357,12 @@ def test_google_preset(monkeypatch) -> None:
         admin, issuer="https://accounts.google.com", button_label="Sign in with Google"
     )
     assert saved.json()["provider"] == "google"
-    assert env.client.get("/v1/ugen/auth/status").json()["sso"] == {
+    assert env.client.get("/v1/veilgate/auth/status").json()["sso"] == {
         "label": "Sign in with Google",
         "provider": "google",
     }
     token = env.sign_in().removeprefix("sso=")
-    assert env.client.get("/v1/ugen/auth/me", headers=bearer(token)).json()["sso"]
+    assert env.client.get("/v1/veilgate/auth/me", headers=bearer(token)).json()["sso"]
 
     # Other providers must match exactly.
     env.provider.issuer = env.provider.token_issuer = ISSUER
@@ -377,15 +377,15 @@ def test_callback_url_uses_https_behind_a_proxy(monkeypatch) -> None:
 
     def callback(**headers: str) -> str:
         return env.client.get(
-            "/api/v1/ugen/sso", headers=bearer(admin) | headers
+            "/api/v1/veilgate/sso", headers=bearer(admin) | headers
         ).json()["callback_url"]
 
-    path = "/api/v1/ugen/auth/oidc/callback"
+    path = "/api/v1/veilgate/auth/oidc/callback"
     # A tunnel such as cloudflared sends plain HTTP with the public host.
-    assert callback(host="ugen.example.com") == f"https://ugen.example.com{path}"
+    assert callback(host="veilgate.example.com") == f"https://veilgate.example.com{path}"
     assert (
-        callback(host="ugen.example.com", **{"x-forwarded-proto": "https"})
-        == f"https://ugen.example.com{path}"
+        callback(host="veilgate.example.com", **{"x-forwarded-proto": "https"})
+        == f"https://veilgate.example.com{path}"
     )
     # Local and private addresses keep http.
     assert callback(host="localhost:7632") == f"http://localhost:7632{path}"
@@ -401,30 +401,30 @@ def test_sign_on_must_start_from_the_dashboard(monkeypatch) -> None:
     admin = env.token("alice")
     env.configure(admin)
     # Without the browser value (for example a link made by someone else).
-    start = env.client.get("/v1/ugen/auth/oidc/start", follow_redirects=False)
+    start = env.client.get("/v1/veilgate/auth/oidc/start", follow_redirects=False)
     assert "sso_error=" in start.headers["location"]
 
 
 def _link(env: "SsoEnv", token: str) -> Any:
     """Run a link from the Account page; return the completion response."""
-    ticket = env.client.post("/v1/ugen/auth/oidc/link", headers=bearer(token))
+    ticket = env.client.post("/v1/veilgate/auth/oidc/link", headers=bearer(token))
     assert ticket.status_code == 200, ticket.text
     start = env.client.get(
-        "/v1/ugen/auth/oidc/start",
+        "/v1/veilgate/auth/oidc/start",
         params={"browser": BROWSER, "link": ticket.json()["ticket"]},
         follow_redirects=False,
     )
     query = parse_qs(urlparse(start.headers["location"]).query)
     env.provider.nonce = query["nonce"][0]
     done = env.client.get(
-        "/v1/ugen/auth/oidc/callback",
+        "/v1/veilgate/auth/oidc/callback",
         params={"code": "good-code", "state": query["state"][0]},
         follow_redirects=False,
     )
     result = parse_qs(urlparse(done.headers["location"]).fragment)
     assert result["browser"] == [BROWSER] and "sso" not in result
     return env.client.post(
-        "/v1/ugen/auth/oidc/link/complete",
+        "/v1/veilgate/auth/oidc/link/complete",
         json={"code": result["sso_link"][0]},
         headers=bearer(token),
     )
@@ -440,11 +440,11 @@ def test_link_sso_to_an_existing_account(monkeypatch) -> None:
 
     # Signing in with the provider now opens the existing account.
     token = env.sign_in().removeprefix("sso=")
-    me = env.client.get("/v1/ugen/auth/me", headers=bearer(token)).json()
+    me = env.client.get("/v1/veilgate/auth/me", headers=bearer(token)).json()
     assert me["username"] == "alice" and me["is_admin"] is True
 
     # Unlinking works because the account has a password.
-    unlinked = env.client.delete("/v1/ugen/auth/me/sso", headers=bearer(admin))
+    unlinked = env.client.delete("/v1/veilgate/auth/me/sso", headers=bearer(admin))
     assert unlinked.status_code == 200 and unlinked.json()["sso"] is False
     assert "No account" in unquote(env.sign_in())
 
@@ -463,27 +463,27 @@ def test_link_result_only_works_for_the_account_that_started_it(monkeypatch) -> 
     admin = env.token("alice")
     bob = env.token("bob")
     env.configure(admin)
-    ticket = env.client.post("/v1/ugen/auth/oidc/link", headers=bearer(bob))
+    ticket = env.client.post("/v1/veilgate/auth/oidc/link", headers=bearer(bob))
     start = env.client.get(
-        "/v1/ugen/auth/oidc/start",
+        "/v1/veilgate/auth/oidc/start",
         params={"browser": BROWSER, "link": ticket.json()["ticket"]},
         follow_redirects=False,
     )
     query = parse_qs(urlparse(start.headers["location"]).query)
     env.provider.nonce = query["nonce"][0]
     done = env.client.get(
-        "/v1/ugen/auth/oidc/callback",
+        "/v1/veilgate/auth/oidc/callback",
         params={"code": "good-code", "state": query["state"][0]},
         follow_redirects=False,
     )
     code = parse_qs(urlparse(done.headers["location"]).fragment)["sso_link"][0]
     # Alice cannot redeem Bob's link, and tickets are single use.
     stolen = env.client.post(
-        "/v1/ugen/auth/oidc/link/complete", json={"code": code}, headers=bearer(admin)
+        "/v1/veilgate/auth/oidc/link/complete", json={"code": code}, headers=bearer(admin)
     )
     assert stolen.status_code == 400
     reused = env.client.get(
-        "/v1/ugen/auth/oidc/start",
+        "/v1/veilgate/auth/oidc/start",
         params={"browser": BROWSER, "link": ticket.json()["ticket"]},
         follow_redirects=False,
     )
@@ -495,5 +495,5 @@ def test_password_less_accounts_cannot_unlink(monkeypatch) -> None:
     admin = env.token("alice")
     env.configure(admin)
     token = env.sign_in().removeprefix("sso=")
-    refused = env.client.delete("/v1/ugen/auth/me/sso", headers=bearer(token))
+    refused = env.client.delete("/v1/veilgate/auth/me/sso", headers=bearer(token))
     assert refused.status_code == 409

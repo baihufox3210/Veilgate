@@ -97,8 +97,8 @@ function TryTool({ name, parameters, testBody, testId }: { name: string; paramet
     try {
       const given = argumentsFromFields();
       const response = testBody
-        ? await apiFetch('/v1/ugen/tools/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...testBody(), id: testId ?? null, arguments: given }) })
-        : await apiFetch('/v1/ugen/tools/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, arguments: given }) });
+        ? await apiFetch('/v1/veilgate/tools/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...testBody(), id: testId ?? null, arguments: given }) })
+        : await apiFetch('/v1/veilgate/tools/run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, arguments: given }) });
       if (!response.ok) { setResult({ ok: false, text: await errorMessage(response) }); return; }
       const body = await response.json() as { ok: boolean; result: string; ms: number };
       setResult({ ok: body.ok, text: `${body.result || '(empty)'}\n— ${body.ms} ms` });
@@ -127,7 +127,7 @@ function ToolsPage({ canShare }: { canShare: boolean }) {
 
   const load = useCallback(async () => {
     try {
-      const response = await apiFetch('/v1/ugen/tools');
+      const response = await apiFetch('/v1/veilgate/tools');
       if (!response.ok) { setError(await errorMessage(response)); return; }
       setCatalog(await response.json() as Catalog); setError('');
     } catch { setError('Cannot reach the gateway'); }
@@ -150,7 +150,7 @@ function ToolsPage({ canShare }: { canShare: boolean }) {
     if (!draft) return;
     setSaving(true); setSaveError('');
     try {
-      const response = await apiFetch(`/v1/ugen/${PATHS[draft.kind]}${draft.id ? `/${draft.id}` : ''}`, {
+      const response = await apiFetch(`/v1/veilgate/${PATHS[draft.kind]}${draft.id ? `/${draft.id}` : ''}`, {
         method: draft.id ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body(draft)),
       });
       if (!response.ok) { setSaveError(await errorMessage(response)); return; }
@@ -160,12 +160,12 @@ function ToolsPage({ canShare }: { canShare: boolean }) {
 
   async function remove(item: Item) {
     if (!window.confirm(`Delete ${item.name}?`)) return;
-    const response = await apiFetch(`/v1/ugen/${PATHS[item.kind]}/${item.id}`, { method: 'DELETE' });
+    const response = await apiFetch(`/v1/veilgate/${PATHS[item.kind]}/${item.id}`, { method: 'DELETE' });
     if (!response.ok) setError(await errorMessage(response)); else await load();
   }
 
   async function refresh(server: McpServer) {
-    const response = await apiFetch(`/v1/ugen/mcp-servers/${server.id}/refresh`, { method: 'POST' });
+    const response = await apiFetch(`/v1/veilgate/mcp-servers/${server.id}/refresh`, { method: 'POST' });
     if (!response.ok) setError(await errorMessage(response)); else await load();
   }
 

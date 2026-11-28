@@ -20,15 +20,15 @@ def test_share_links_show_a_snapshot(monkeypatch) -> None:
     alice = env.token("alice")
     bob = env.token("bob")
     created = env.client.post(
-        "/v1/ugen/shares", json={"conversation": answered("c1")}, headers=bearer(alice)
+        "/v1/veilgate/shares", json={"conversation": answered("c1")}, headers=bearer(alice)
     )
     assert created.status_code == 200, created.text
     share_id = created.json()["id"]
     assert created.json()["visibility"] == "accounts"
 
     # Accounts-only: signed-in people can open it, others cannot.
-    assert env.client.get(f"/v1/ugen/shares/{share_id}").status_code == 401
-    view = env.client.get(f"/v1/ugen/shares/{share_id}", headers=bearer(bob)).json()
+    assert env.client.get(f"/v1/veilgate/shares/{share_id}").status_code == 401
+    view = env.client.get(f"/v1/veilgate/shares/{share_id}", headers=bearer(bob)).json()
     assert view["owner"] == "alice" and view["is_owner"] is False
     assert view["turns"] == [
         {
@@ -46,35 +46,35 @@ def test_share_links_show_a_snapshot(monkeypatch) -> None:
 
     # Refreshing keeps the link and can make it public.
     again = env.client.post(
-        "/v1/ugen/shares",
+        "/v1/veilgate/shares",
         json={"conversation": answered("c1", answer="updated"), "visibility": "public"},
         headers=bearer(alice),
     )
     assert again.json()["id"] == share_id
-    public = env.client.get(f"/v1/ugen/shares/{share_id}").json()
+    public = env.client.get(f"/v1/veilgate/shares/{share_id}").json()
     assert public["turns"][0]["answer"] == "updated"
 
-    mine = env.client.get("/v1/ugen/shares", headers=bearer(alice)).json()["data"]
+    mine = env.client.get("/v1/veilgate/shares", headers=bearer(alice)).json()["data"]
     assert [share["conversation_id"] for share in mine] == ["c1"]
     # Only the owner can remove it.
     assert (
         env.client.delete(
-            f"/v1/ugen/shares/{share_id}", headers=bearer(bob)
+            f"/v1/veilgate/shares/{share_id}", headers=bearer(bob)
         ).status_code
         == 404
     )
     assert (
         env.client.delete(
-            f"/v1/ugen/shares/{share_id}", headers=bearer(alice)
+            f"/v1/veilgate/shares/{share_id}", headers=bearer(alice)
         ).status_code
         == 204
     )
-    assert env.client.get(f"/v1/ugen/shares/{share_id}").status_code == 404
+    assert env.client.get(f"/v1/veilgate/shares/{share_id}").status_code == 404
 
 
 def _shared_chat(env: AccountEnv, owner: str, members: list[str]) -> str:
     created = env.client.post(
-        "/v1/ugen/shared-chats",
+        "/v1/veilgate/shared-chats",
         json={"conversation": answered("c1"), "members": members},
         headers=bearer(owner),
     )
@@ -132,21 +132,21 @@ def test_shared_chat_members_and_leaving(monkeypatch) -> None:
 
     assert (
         env.client.patch(
-            f"/v1/ugen/shared-chats/{chat_id}",
+            f"/v1/veilgate/shared-chats/{chat_id}",
             json={"add": ["carol"]},
             headers=bearer(bob),
         ).status_code
         == 403
     )
     added = env.client.patch(
-        f"/v1/ugen/shared-chats/{chat_id}",
+        f"/v1/veilgate/shared-chats/{chat_id}",
         json={"add": ["carol"]},
         headers=bearer(alice),
     )
     assert added.status_code == 200
     assert chat_id in listing(env, carol)["ids"]
     unknown = env.client.patch(
-        f"/v1/ugen/shared-chats/{chat_id}",
+        f"/v1/veilgate/shared-chats/{chat_id}",
         json={"add": ["nobody"]},
         headers=bearer(alice),
     )
@@ -159,6 +159,6 @@ def test_shared_chat_members_and_leaving(monkeypatch) -> None:
 
     # The owner deleting it removes it for everyone.
     assert env.client.delete(
-        f"/v1/ugen/shared-chats/{chat_id}", headers=bearer(alice)
+        f"/v1/veilgate/shared-chats/{chat_id}", headers=bearer(alice)
     ).json() == {"status": "deleted"}
     assert chat_id not in listing(env, carol)["ids"]

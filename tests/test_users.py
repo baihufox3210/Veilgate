@@ -1,7 +1,7 @@
 from typing import Any
 
 from tests.test_accounts import PASSWORD, AccountEnv, bearer
-from ugen_ai_gateway import cli
+from veilgate import cli
 
 
 class UsersEnv(AccountEnv):
@@ -10,21 +10,21 @@ class UsersEnv(AccountEnv):
         self.admin = self.token("alice")
         self.member = self.token("bob")
         self.bob_id = self.client.get(
-            "/v1/ugen/auth/me", headers=bearer(self.member)
+            "/v1/veilgate/auth/me", headers=bearer(self.member)
         ).json()["id"]
         self.alice_id = self.client.get(
-            "/v1/ugen/auth/me", headers=bearer(self.admin)
+            "/v1/veilgate/auth/me", headers=bearer(self.admin)
         ).json()["id"]
 
     def patch(
         self, user_id: str, body: dict[str, Any], token: str | None = None
     ) -> Any:
         return self.client.patch(
-            f"/v1/ugen/users/{user_id}", json=body, headers=bearer(token or self.admin)
+            f"/v1/veilgate/users/{user_id}", json=body, headers=bearer(token or self.admin)
         )
 
     def audit_events(self) -> list[str]:
-        entries = self.client.get("/v1/ugen/audit", headers=bearer(self.admin)).json()[
+        entries = self.client.get("/v1/veilgate/audit", headers=bearer(self.admin)).json()[
             "data"
         ]
         return [entry["event"] for entry in entries]
@@ -34,22 +34,22 @@ def test_change_password_signs_out_other_sessions(monkeypatch) -> None:
     env = UsersEnv(monkeypatch)
     other = env.login("bob").json()["token"]
     wrong = env.client.put(
-        "/v1/ugen/auth/me/password",
+        "/v1/veilgate/auth/me/password",
         json={"current_password": "nope", "new_password": "new password 1"},
         headers=bearer(env.member),
     )
     assert wrong.status_code == 403
     changed = env.client.put(
-        "/v1/ugen/auth/me/password",
+        "/v1/veilgate/auth/me/password",
         json={"current_password": PASSWORD, "new_password": "new password 1"},
         headers=bearer(env.member),
     )
     assert changed.status_code == 204
     assert (
-        env.client.get("/v1/ugen/auth/me", headers=bearer(env.member)).status_code
+        env.client.get("/v1/veilgate/auth/me", headers=bearer(env.member)).status_code
         == 200
     )
-    assert env.client.get("/v1/ugen/auth/me", headers=bearer(other)).status_code == 401
+    assert env.client.get("/v1/veilgate/auth/me", headers=bearer(other)).status_code == 401
     assert env.login("bob").status_code == 401
     assert env.login("bob", "new password 1").status_code == 200
 
@@ -58,9 +58,9 @@ def test_admins_list_users_with_usage_and_members_cannot(monkeypatch) -> None:
     env = UsersEnv(monkeypatch)
     assert env.chat(env.member).status_code == 200
     assert (
-        env.client.get("/v1/ugen/users", headers=bearer(env.member)).status_code == 403
+        env.client.get("/v1/veilgate/users", headers=bearer(env.member)).status_code == 403
     )
-    users = env.client.get("/v1/ugen/users", headers=bearer(env.admin)).json()["data"]
+    users = env.client.get("/v1/veilgate/users", headers=bearer(env.admin)).json()["data"]
     bob = next(user for user in users if user["username"] == "bob")
     assert bob["month_requests"] == 1 and bob["is_admin"] is False
     assert "password_hash" not in str(users)
@@ -89,7 +89,7 @@ def test_the_last_administrator_cannot_be_removed(monkeypatch) -> None:
 def test_reset_password_returns_a_one_time_password(monkeypatch) -> None:
     env = UsersEnv(monkeypatch)
     reset = env.client.post(
-        f"/v1/ugen/users/{env.bob_id}/reset-password", headers=bearer(env.admin)
+        f"/v1/veilgate/users/{env.bob_id}/reset-password", headers=bearer(env.admin)
     )
     password = reset.json()["password"]
     assert len(password) >= 12
@@ -101,14 +101,14 @@ def test_admin_deletes_another_account(monkeypatch) -> None:
     env = UsersEnv(monkeypatch)
     assert (
         env.client.delete(
-            f"/v1/ugen/users/{env.bob_id}", headers=bearer(env.admin)
+            f"/v1/veilgate/users/{env.bob_id}", headers=bearer(env.admin)
         ).status_code
         == 204
     )
     assert env.login("bob").status_code == 401
     assert (
         env.client.delete(
-            f"/v1/ugen/users/{env.alice_id}", headers=bearer(env.admin)
+            f"/v1/veilgate/users/{env.alice_id}", headers=bearer(env.admin)
         ).status_code
         == 400
     )
@@ -127,16 +127,16 @@ def test_a_users_cloud_budget_keeps_them_local_once_spent(monkeypatch) -> None:
 def test_registration_toggle_is_saved_from_the_dashboard(monkeypatch) -> None:
     env = UsersEnv(monkeypatch)
     saved = env.client.put(
-        "/v1/ugen/settings",
+        "/v1/veilgate/settings",
         json={"allow_registration": False},
         headers=bearer(env.admin),
     )
     assert saved.status_code == 200
-    assert env.client.get("/v1/ugen/auth/status").json()["registration_open"] is False
+    assert env.client.get("/v1/veilgate/auth/status").json()["registration_open"] is False
     assert env.register("carol").status_code == 403
     assert (
         env.client.put(
-            "/v1/ugen/settings",
+            "/v1/veilgate/settings",
             json={"allow_registration": True},
             headers=bearer(env.member),
         ).status_code
@@ -147,9 +147,9 @@ def test_registration_toggle_is_saved_from_the_dashboard(monkeypatch) -> None:
 def test_admin_actions_are_audited(monkeypatch) -> None:
     env = UsersEnv(monkeypatch)
     env.patch(env.bob_id, {"monthly_budget_usd": 5})
-    env.client.post("/v1/ugen/keys", json={"name": "team"}, headers=bearer(env.admin))
+    env.client.post("/v1/veilgate/keys", json={"name": "team"}, headers=bearer(env.admin))
     env.client.put(
-        "/v1/ugen/settings",
+        "/v1/veilgate/settings",
         json={"allow_registration": False},
         headers=bearer(env.admin),
     )
@@ -161,7 +161,7 @@ def test_admin_actions_are_audited(monkeypatch) -> None:
         "settings_updated",
     ):
         assert event in events
-    verified = env.client.get("/v1/ugen/audit/verify", headers=bearer(env.admin)).json()
+    verified = env.client.get("/v1/veilgate/audit/verify", headers=bearer(env.admin)).json()
     assert verified["ok"] is True
 
 
@@ -170,8 +170,8 @@ def test_command_line_resets_a_forgotten_password(
 ) -> None:
     import asyncio
 
-    from ugen_ai_gateway.config import Settings
-    from ugen_ai_gateway.services.usage import UsageStore
+    from veilgate.config import Settings
+    from veilgate.services.usage import UsageStore
 
     path = tmp_path / "cli.db"
     store = UsageStore(path)

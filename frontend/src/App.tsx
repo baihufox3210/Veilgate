@@ -19,10 +19,10 @@ import type { ChatResult, Conversation, ConversationTurn, GatewayEvent, Analysis
 // crypto.randomUUID only exists on secure origins (HTTPS or localhost); getRandomValues works everywhere.
 const newId = () => crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
 
-const PROVIDER_SELECTION_KEY = 'ugen-gateway-provider-selection';
-const THINKING_KEY = 'ugen-gateway-thinking';
-const AGENT_KEY = 'ugen-gateway-agent';
-const TOOLS_KEY = 'ugen-gateway-tools';
+const PROVIDER_SELECTION_KEY = 'veilgate-provider-selection';
+const THINKING_KEY = 'veilgate-thinking';
+const AGENT_KEY = 'veilgate-agent';
+const TOOLS_KEY = 'veilgate-tools';
 const STREAM_FRAME_MS = 50;
 type View = 'chat' | 'monitor';
 type DeleteAction = { type: 'conversation'; conversationId: string } | { type: 'turn'; conversationId: string; turnId: string } | { type: 'all' };
@@ -104,7 +104,7 @@ function App({ user, onSignOut, onAccountDeleted, onUserChange, notice, onDismis
   const settingsOpen = settingsPage !== null;
   useEffect(() => {
     if (settingsOpen) return;
-    apiFetch('/v1/ugen/tools').then(async response => {
+    apiFetch('/v1/veilgate/tools').then(async response => {
       if (!response.ok) return;
       const body = await response.json() as { enabled?: boolean; builtin?: { name: string; description: string }[]; tools?: { name: string; description: string }[]; mcp?: { name: string; description: string; tools: unknown[] }[]; agents?: { id: string; name: string }[] };
       setAgents((body.agents ?? []).map(({ id, name }) => ({ id, name })));
@@ -146,7 +146,7 @@ function App({ user, onSignOut, onAccountDeleted, onUserChange, notice, onDismis
     const loadModels = async () => {
       let data: { local_model: string; cloud_model: string } | undefined;
       try {
-        const response = await apiFetch('/v1/ugen/config');
+        const response = await apiFetch('/v1/veilgate/config');
         if (response.ok && response.headers.get('content-type')?.includes('application/json')) {
           const candidate = await response.json() as { local_model?: unknown; cloud_model?: unknown; configured?: unknown };
           if (typeof candidate.local_model === 'string' && typeof candidate.cloud_model === 'string') {
@@ -231,7 +231,7 @@ function App({ user, onSignOut, onAccountDeleted, onUserChange, notice, onDismis
       ...conversation, turns: conversation.turns.map(turn => turn.id === turnId ? { ...turn, feedback: rating } : turn),
     }));
     try {
-      await apiFetch('/v1/ugen/feedback', {
+      await apiFetch('/v1/veilgate/feedback', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ request_id: requestId, rating }),
       });
@@ -292,7 +292,7 @@ function App({ user, onSignOut, onAccountDeleted, onUserChange, notice, onDismis
         for (let start = from; start < to;) {
           let end = start + 1;
           for (let chars = size(conversation.turns[start]); end < to && chars + size(conversation.turns[end]) <= FOLD_CHUNK; end += 1) chars += size(conversation.turns[end]);
-          const response = await apiFetch('/v1/ugen/memory', {
+          const response = await apiFetch('/v1/veilgate/memory', {
             method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: controller.signal,
             body: JSON.stringify({ previous: conversation.memory?.text ?? '', messages: turnMessages(conversation.turns.slice(start, end)) }),
           });
@@ -305,7 +305,7 @@ function App({ user, onSignOut, onAccountDeleted, onUserChange, notice, onDismis
         setMemoryBusy(false);
       }
       const messages = requestMessages(conversation, [...keptTurns, turn]);
-      const response = await apiFetch('/v1/ugen/chat/stream', {
+      const response = await apiFetch('/v1/veilgate/chat/stream', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: controller.signal,
         body: JSON.stringify({ messages, provider_selection: providerSelection, temperature: 0.2, conversation_prompt: conversation.prompt ?? '', ...(thinking !== 'default' ? { thinking } : {}), ...(agent && agents.some(item => item.id === agent) ? { agent } : {}), ...(enabledTools.length ? { tools: enabledTools } : {}) }),
       });
@@ -387,7 +387,7 @@ function App({ user, onSignOut, onAccountDeleted, onUserChange, notice, onDismis
   return <div className={`app-layout view-${view} ${drawerOpen ? 'drawer-open' : ''}`}>
     <header className="mobile-bar">
       <button className="icon-button menu-button" onClick={() => setDrawerOpen(true)} aria-label="Open conversation history" aria-expanded={drawerOpen}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg></button>
-      <span className="mobile-title">ugen<span className="brand-dot">.</span><small>AI GATEWAY</small></span>
+      <span className="mobile-title">veilgate<span className="brand-dot">.</span><small>AI GATEWAY</small></span>
       <button className="icon-button new-chat-mini" onClick={newConversation} disabled={busy} aria-label="New conversation" title="New conversation">+</button>
     </header>
     <Sidebar conversations={conversations} syncStatus={syncStatus} syncError={syncError} activeId={activeId} busy={busy} onNew={newConversation} onSelect={selectConversation}

@@ -7,14 +7,14 @@ import openai
 import pytest
 
 from tests.test_gateway import FakeProvider
-from ugen_ai_gateway.analysis.analyzer import RequestAnalyzer
-from ugen_ai_gateway.analysis.thinking import (
+from veilgate.analysis.analyzer import RequestAnalyzer
+from veilgate.analysis.thinking import (
     ThinkingFilter,
     split_thinking,
     strip_thinking,
 )
-from ugen_ai_gateway.providers.openai_compatible import OpenAICompatibleProvider
-from ugen_ai_gateway.providers.reasoning import Reasoning, Thinking, ways
+from veilgate.providers.openai_compatible import OpenAICompatibleProvider
+from veilgate.providers.reasoning import Reasoning, Thinking, ways
 
 ANALYSIS = (
     '{"complexity": "simple", "task_type": "general", "contains_personal_data": false,'
@@ -313,7 +313,7 @@ def _service(chunks: list[str] | None = None, *, reply: str = "hello", **config:
 
 
 def _chat(service: Any, *, stream: bool, **fields: Any):
-    from ugen_ai_gateway.api.schemas import ChatRequest
+    from veilgate.api.schemas import ChatRequest
 
     request = ChatRequest(messages=[{"role": "user", "content": "hi"}], **fields)
 
@@ -424,7 +424,7 @@ def test_nothing_about_thinking_is_sent_by_default() -> None:
 
 def test_the_administrators_system_prompt_is_not_sent_to_the_analysis_model() -> None:
     from tests.test_gateway import FakeAnalyzer, make_service
-    from ugen_ai_gateway.api.schemas import ChatRequest
+    from veilgate.api.schemas import ChatRequest
 
     analyzer = FakeAnalyzer()
     service, _, _, _ = make_service(analyzer=analyzer, analysis_mode="llm")
@@ -450,7 +450,7 @@ def test_the_diagnosis_command_shows_each_call_and_the_raw_answer(
     monkeypatch, capsys
 ) -> None:
     from tests.test_gateway import make_service
-    from ugen_ai_gateway import cli, dependencies
+    from veilgate import cli, dependencies
 
     service, _, _, _ = make_service(analysis_mode="llm")
     provider = FakeProvider()

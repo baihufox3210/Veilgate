@@ -2,7 +2,7 @@ import secrets
 from typing import Any
 
 from tests.test_accounts import AccountEnv, bearer
-from ugen_ai_gateway.config import Settings
+from veilgate.config import Settings
 
 
 def conversation(cid: str, text: str = "hello", **extra: Any) -> dict[str, Any]:
@@ -17,13 +17,13 @@ def conversation(cid: str, text: str = "hello", **extra: Any) -> dict[str, Any]:
 
 def sync(env: AccountEnv, token: str, **body: Any) -> Any:
     return env.client.post(
-        "/v1/ugen/conversations/sync", json=body, headers=bearer(token)
+        "/v1/veilgate/conversations/sync", json=body, headers=bearer(token)
     )
 
 
 def listing(env: AccountEnv, token: str, **params: Any) -> dict[str, Any]:
     response = env.client.get(
-        "/v1/ugen/conversations", params=params, headers=bearer(token)
+        "/v1/veilgate/conversations", params=params, headers=bearer(token)
     )
     assert response.status_code == 200, response.text
     return response.json()
@@ -74,11 +74,11 @@ def test_conversations_are_private_and_encrypted(monkeypatch) -> None:
 def test_conversation_sync_needs_a_session(monkeypatch) -> None:
     env = AccountEnv(monkeypatch)
     env.token("alice")
-    assert env.client.get("/v1/ugen/conversations").status_code == 401
+    assert env.client.get("/v1/veilgate/conversations").status_code == 401
     # Only dashboard sessions have accounts; other credentials are refused.
     assert (
         env.client.get(
-            "/v1/ugen/conversations", headers=bearer("ugk_not_a_session")
+            "/v1/veilgate/conversations", headers=bearer("ugk_not_a_session")
         ).status_code
         == 401
     )
@@ -93,7 +93,7 @@ def test_conversation_validation_and_limits(monkeypatch) -> None:
     assert sync(env, token, save=[big]).status_code == 413
 
     monkeypatch.setattr(
-        "ugen_ai_gateway.api.conversation_routes.get_settings",
+        "veilgate.api.conversation_routes.get_settings",
         lambda: Settings(conversation_storage_mb=0.001),
     )
     # Random text barely compresses.
@@ -111,7 +111,7 @@ def test_deleting_an_account_deletes_its_conversations(monkeypatch) -> None:
     sync(env, token, save=[conversation("c1")])
     response = env.client.request(
         "DELETE",
-        "/v1/ugen/auth/me",
+        "/v1/veilgate/auth/me",
         json={"password": "correct horse"},
         headers=bearer(token),
     )

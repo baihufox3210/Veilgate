@@ -6,7 +6,7 @@ import darkTheme from "./darkTheme";
  * browser the dashboard supports reads woff2, so leave the fallbacks out of
  * the CSS and the build. */
 const woff2Only: Plugin = {
-  name: "ugen-woff2-only",
+  name: "veilgate-woff2-only",
   enforce: "pre",
   transform(code, id) {
     if (!/\/@fontsource\/.+\.css$/.test(id)) return null;
@@ -15,7 +15,7 @@ const woff2Only: Plugin = {
 };
 
 declare const process: { env: Record<string, string | undefined> };
-const backendPort = process.env.UGEN_BACKEND_PORT ?? "7632";
+const backendPort = process.env.VEILGATE_BACKEND_PORT ?? "7632";
 
 export default defineConfig({
   plugins: [react(), darkTheme(), woff2Only],

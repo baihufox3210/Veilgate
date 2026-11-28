@@ -29,7 +29,7 @@ function AuthScreen({ status, onSignedIn, initialError = '' }: { status: AuthSta
     }
     setWorking(true); setError('');
     try {
-      const response = await apiFetch(`/v1/ugen/auth/${registering ? 'register' : 'login'}`, {
+      const response = await apiFetch(`/v1/veilgate/auth/${registering ? 'register' : 'login'}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username: username.trim(), password }),
       }, '');
@@ -43,7 +43,7 @@ function AuthScreen({ status, onSignedIn, initialError = '' }: { status: AuthSta
 
   return <main className="auth-page">
     <section className="auth-card" aria-labelledby="auth-title">
-      <div className="auth-brand"><span className="brand-mark"><LogoMark/></span><span>ugen<span className="brand-dot">.</span><small>AI GATEWAY</small></span></div>
+      <div className="auth-brand"><span className="brand-mark"><LogoMark/></span><span>veilgate<span className="brand-dot">.</span><small>AI GATEWAY</small></span></div>
       <span className="eyebrow">{firstAccount ? 'FIRST-TIME SETUP' : registering ? 'NEW ACCOUNT' : 'WELCOME BACK'}</span>
       <h1 id="auth-title">{firstAccount ? 'Create the administrator account' : registering ? 'Create an account' : 'Sign in'}</h1>
       <p>{firstAccount ? 'This first account manages the gateway: API keys, the audit log and other accounts’ usage.' : 'Requests are analyzed on this machine before any model sees them.'}</p>

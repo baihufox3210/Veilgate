@@ -10,7 +10,7 @@ import type { Conversation } from './types';
  * browser's storage.
  */
 
-const STORAGE_KEY = 'ugen-gateway-conversations-v1';
+const STORAGE_KEY = 'veilgate-conversations-v1';
 const SAVE_DELAY_MS = 800;
 const REFRESH_MS = 30_000;
 // While the account is in a shared chat, others' messages arrive this often.
@@ -68,7 +68,7 @@ export function useConversations(user: User | null, busy: boolean) {
     if (!account || saving.current) return;
     const query = since.current === null ? '' : `?since=${since.current}`;
     try {
-      const response = await apiFetch(`/v1/ugen/conversations${query}`);
+      const response = await apiFetch(`/v1/veilgate/conversations${query}`);
       if (!response.ok) throw new Error(await errorMessage(response));
       const listing = await response.json() as Listing;
       const first = since.current === null;
@@ -123,7 +123,7 @@ export function useConversations(user: User | null, busy: boolean) {
     }
     saving.current = true; setStatus('saving');
     try {
-      const response = await apiFetch('/v1/ugen/conversations/sync', {
+      const response = await apiFetch('/v1/veilgate/conversations/sync', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ save, delete: remove, removed_turns: removedTurns }),
       });
       if (!response.ok) throw new Error(await errorMessage(response));
@@ -187,7 +187,7 @@ export function useConversations(user: User | null, busy: boolean) {
       const token = loadSession()?.token;
       if ((!save.length && !remove.length) || !token) return;
       try {
-        void fetch(`${apiUrl}/v1/ugen/conversations/sync`, {
+        void fetch(`${apiUrl}/v1/veilgate/conversations/sync`, {
           method: 'POST', keepalive: true,
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
           body: JSON.stringify({ save, delete: remove }),

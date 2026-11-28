@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import httpx
 import openai
 
-from ugen_ai_gateway.providers.openai_compatible import OpenAICompatibleProvider
+from veilgate.providers.openai_compatible import OpenAICompatibleProvider
 
 
 def _rejection() -> openai.BadRequestError:

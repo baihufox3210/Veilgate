@@ -1,8 +1,8 @@
 import re
 
 from tests.test_accounts import AccountEnv, bearer
-from ugen_ai_gateway.api.prompt_routes import DEFAULT_SYSTEM_PROMPT
-from ugen_ai_gateway.services.secret_box import PREFIX
+from veilgate.api.prompt_routes import DEFAULT_SYSTEM_PROMPT
+from veilgate.services.secret_box import PREFIX
 
 SYSTEM_PROMPT = "Answer in Traditional Chinese."
 INSTRUCTIONS = "I am a nurse; keep answers short."
@@ -11,11 +11,11 @@ QUESTION = {"role": "user", "content": "please design a system"}
 
 def _set_prompts(env: AccountEnv, token: str) -> None:
     saved = env.client.put(
-        "/v1/ugen/system-prompt", json={"text": SYSTEM_PROMPT}, headers=bearer(token)
+        "/v1/veilgate/system-prompt", json={"text": SYSTEM_PROMPT}, headers=bearer(token)
     )
     assert saved.status_code == 200, saved.text
     saved = env.client.put(
-        "/v1/ugen/auth/me/instructions",
+        "/v1/veilgate/auth/me/instructions",
         json={"text": f"  {INSTRUCTIONS}\n"},
         headers=bearer(token),
     )
@@ -37,11 +37,11 @@ def test_the_default_system_prompt_names_the_assistant_kiri(monkeypatch) -> None
         {"role": "system", "content": DEFAULT_SYSTEM_PROMPT},
         QUESTION,
     ]
-    shown = env.client.get("/v1/ugen/system-prompt", headers=bearer(alice)).json()
+    shown = env.client.get("/v1/veilgate/system-prompt", headers=bearer(alice)).json()
     assert shown == {"text": DEFAULT_SYSTEM_PROMPT, "default": DEFAULT_SYSTEM_PROMPT}
 
     # Saving an empty system prompt sends none.
-    env.client.put("/v1/ugen/system-prompt", json={"text": ""}, headers=bearer(alice))
+    env.client.put("/v1/veilgate/system-prompt", json={"text": ""}, headers=bearer(alice))
     assert env.chat(alice).status_code == 200
     assert env.cloud.calls[-1]["messages"] == [QUESTION]
 
@@ -83,7 +83,7 @@ def test_api_keys_get_only_the_system_prompt(monkeypatch) -> None:
     alice = env.token("alice")
     _set_prompts(env, alice)
     key = env.client.post(
-        "/v1/ugen/keys", json={"name": "app"}, headers=bearer(alice)
+        "/v1/veilgate/keys", json={"name": "app"}, headers=bearer(alice)
     ).json()["key"]
 
     response = env.client.post(
@@ -103,7 +103,7 @@ def test_personal_data_in_instructions_is_redacted_like_any_text(monkeypatch) ->
     env = AccountEnv(monkeypatch)
     alice = env.token("alice")
     env.client.put(
-        "/v1/ugen/auth/me/instructions",
+        "/v1/veilgate/auth/me/instructions",
         json={"text": "Reply to alex@example.com"},
         headers=bearer(alice),
     )
@@ -123,13 +123,13 @@ def test_instructions_are_encrypted(monkeypatch) -> None:
         "SELECT instructions FROM users WHERE username = 'alice'"
     ).fetchone()[0]
     assert stored.startswith(PREFIX) and "nurse" not in stored
-    me = "/v1/ugen/auth/me/instructions"
+    me = "/v1/veilgate/auth/me/instructions"
     assert env.client.get(me, headers=bearer(alice)).json() == {"text": INSTRUCTIONS}
     assert env.client.get(me, headers=bearer(bob)).json() == {"text": ""}
     assert env.client.get(me).status_code == 401
     assert (
         "instructions"
-        not in env.client.get("/v1/ugen/auth/me", headers=bearer(alice)).json()
+        not in env.client.get("/v1/veilgate/auth/me", headers=bearer(alice)).json()
     )
 
 
@@ -137,7 +137,7 @@ def test_only_administrators_set_the_system_prompt(monkeypatch) -> None:
     env = AccountEnv(monkeypatch)
     alice = env.token("alice")
     bob = env.token("bob")
-    url = "/v1/ugen/system-prompt"
+    url = "/v1/veilgate/system-prompt"
 
     assert (
         env.client.put(url, json={"text": "x"}, headers=bearer(bob)).status_code == 403
@@ -160,7 +160,7 @@ def test_only_administrators_set_the_system_prompt(monkeypatch) -> None:
 
 
 def test_name_recognition_does_not_mask_words_in_the_system_prompt(monkeypatch) -> None:
-    from ugen_ai_gateway.analysis.pii import (
+    from veilgate.analysis.pii import (
         PersonalDataMatch,
         clear_registered_finders,
         register_finder,
@@ -180,7 +180,7 @@ def test_name_recognition_does_not_mask_words_in_the_system_prompt(monkeypatch) 
         env = AccountEnv(monkeypatch)
         alice = env.token("alice")
         env.client.put(
-            "/v1/ugen/system-prompt",
+            "/v1/veilgate/system-prompt",
             json={"text": "# Personality\nYou are the Gateway assistant."},
             headers=bearer(alice),
         )
@@ -203,7 +203,7 @@ def test_name_recognition_does_not_mask_words_in_the_system_prompt(monkeypatch) 
 def test_words_the_system_prompt_uses_are_not_taken_for_names_in_history(
     monkeypatch,
 ) -> None:
-    from ugen_ai_gateway.analysis.pii import (
+    from veilgate.analysis.pii import (
         PersonalDataMatch,
         clear_registered_finders,
         register_finder,
@@ -222,8 +222,8 @@ def test_words_the_system_prompt_uses_are_not_taken_for_names_in_history(
         env = AccountEnv(monkeypatch)
         alice = env.token("alice")
         env.client.put(
-            "/v1/ugen/system-prompt",
-            json={"text": "You are Kiri of the UGen AI Gateway."},
+            "/v1/veilgate/system-prompt",
+            json={"text": "You are Kiri of the Veilgate."},
             headers=bearer(alice),
         )
         history = [

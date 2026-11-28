@@ -14,10 +14,10 @@ from tests.test_gateway import (
     make_service,
     text_chunk,
 )
-from ugen_ai_gateway.api.schemas import ChatRequest
-from ugen_ai_gateway.services import resilience
-from ugen_ai_gateway.services.errors import ProviderOutage, ProviderUnavailable
-from ugen_ai_gateway.services.resilience import CircuitBreaker, is_outage
+from veilgate.api.schemas import ChatRequest
+from veilgate.services import resilience
+from veilgate.services.errors import ProviderOutage, ProviderUnavailable
+from veilgate.services.resilience import CircuitBreaker, is_outage
 
 REQUEST = httpx.Request("POST", "https://provider.test/v1/chat/completions")
 

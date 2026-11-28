@@ -31,7 +31,7 @@ function ShareDialog({ conversation, user, onClose, onSharedChat, onMembershipCh
   const owner = shared?.role === 'owner';
 
   useEffect(() => {
-    apiFetch('/v1/ugen/shares')
+    apiFetch('/v1/veilgate/shares')
       .then(async response => {
         if (!response.ok) { setShare(null); return; }
         const found = (await response.json() as { data: Share[] }).data.find(item => item.conversation_id === conversation.id) ?? null;
@@ -50,7 +50,7 @@ function ShareDialog({ conversation, user, onClose, onSharedChat, onMembershipCh
   }
 
   async function saveLink(nextVisibility = visibility) {
-    const response = await call('/v1/ugen/shares', { method: 'POST', body: JSON.stringify({ conversation, visibility: nextVisibility }) }, setLinkStatus);
+    const response = await call('/v1/veilgate/shares', { method: 'POST', body: JSON.stringify({ conversation, visibility: nextVisibility }) }, setLinkStatus);
     if (!response) return;
     const saved = await response.json() as Share;
     const created = !share;
@@ -59,19 +59,19 @@ function ShareDialog({ conversation, user, onClose, onSharedChat, onMembershipCh
   }
 
   async function stopSharing() {
-    if (!share || !await call(`/v1/ugen/shares/${share.id}`, { method: 'DELETE' }, setLinkStatus)) return;
+    if (!share || !await call(`/v1/veilgate/shares/${share.id}`, { method: 'DELETE' }, setLinkStatus)) return;
     setShare(null); setLinkStatus({ ok: true, message: 'The link no longer works.' });
   }
 
   async function startSharedChat() {
     const members = parseNames(names).filter(name => name.toLowerCase() !== user.username.toLowerCase());
     if (!members.length) { setChatStatus({ ok: false, message: 'Enter at least one other username.' }); return; }
-    const response = await call('/v1/ugen/shared-chats', { method: 'POST', body: JSON.stringify({ conversation, members }) }, setChatStatus);
+    const response = await call('/v1/veilgate/shared-chats', { method: 'POST', body: JSON.stringify({ conversation, members }) }, setChatStatus);
     if (response) onSharedChat((await response.json() as { id: string }).id);
   }
 
   async function changeMembers(change: { add?: string[]; remove?: string[] }) {
-    if (!shared || !await call(`/v1/ugen/shared-chats/${conversation.id}`, { method: 'PATCH', body: JSON.stringify(change) }, setChatStatus)) return;
+    if (!shared || !await call(`/v1/veilgate/shared-chats/${conversation.id}`, { method: 'PATCH', body: JSON.stringify(change) }, setChatStatus)) return;
     setNames(''); setChatStatus({ ok: true, message: 'Members updated.' }); onMembershipChanged();
   }
 
