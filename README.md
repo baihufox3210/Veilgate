@@ -1,4 +1,4 @@
-# Veilgate
+# Veilgate AI Gateway
 
 [![CI](https://github.com/baihufox3210/veilgate/actions/workflows/ci.yml/badge.svg)](https://github.com/baihufox3210/veilgate/actions/workflows/ci.yml)
 [![Python 3.13+](https://img.shields.io/badge/python-3.13%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/)
@@ -6,8 +6,8 @@
 [![Docker](https://img.shields.io/badge/Docker-compose-2496ED?logo=docker&logoColor=white)](#deployment)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-Veilgate sits between your apps and your language models. Every request
-is analyzed on your own machine first: personal data is detected and replaced
+Veilgate AI Gateway sits between your apps and your language models. Every
+request is analyzed on your own machine first: personal data is detected and replaced
 with placeholders, and the request is routed to a local model or a cloud model
 depending on its complexity and your privacy rules. Replies come back with the
 original values restored, so users see a complete answer while the cloud model
