@@ -462,9 +462,9 @@ button:focus-visible,a:focus-visible,textarea:focus-visible{outline:3px solid #7
 .settings-modal{width:min(100%,600px);max-height:min(88dvh,820px);overflow-y:auto;padding:22px}
 .settings-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
 .settings-head h2{margin:6px 0 0}
-.settings-section{margin-top:18px;padding-top:16px;border-top:1px solid #eaf0ed}
+.settings-section{display:grid;gap:10px;margin-top:18px;padding-top:16px;border-top:1px solid #eaf0ed}
 .settings-section h3{margin:0;color:#203c34;font-size:13px}
-.settings-section>p{margin:5px 0 10px;color:#788c83;font-size:10px;line-height:1.7}
+.settings-section>p{margin:0;color:#788c83;font-size:10px;line-height:1.7}
 .settings-row{display:flex;gap:8px}
 .settings-section input:not([type=checkbox]){min-width:0;flex:1;border:1px solid #e1e9e6;border-radius:9px;padding:9px 11px;background:#fafcfb;color:#263e37;font-size:12px;outline:none;transition:border-color .2s,box-shadow .2s}
 .settings-section input:focus{border-color:#89bba7;box-shadow:0 0 0 3px #64a88e15}
@@ -534,8 +534,10 @@ button:focus-visible,a:focus-visible,textarea:focus-visible{outline:3px solid #7
 .settings-tabs button{border:0;border-radius:7px;padding:8px;background:transparent;color:#6c8279;font-size:11px;font-weight:600;cursor:pointer;transition:background .2s,color .2s}
 .settings-tabs button.selected{background:#fff;color:#20594b;box-shadow:0 2px 6px #1c3f3412}
 .settings-section.first{border-top:0;padding-top:0}
-.prompt-editor textarea{display:block;margin-top:2px;font-size:12.5px;line-height:1.6}
-.prompt-editor .probe-row{margin-top:10px}
+/* A title sits 10px above its controls, whichever control comes next. */
+.settings-section h3+*{margin-top:0}
+.prompt-editor textarea{display:block;font-size:12.5px;line-height:1.6}
+.prompt-editor .probe-row{margin-top:0}
 .prompt-editor + .models-page .settings-section.first{margin-top:18px;border-top:1px solid #eaf0ed;padding-top:16px}
 .settings-hint{display:block;margin-top:8px;color:#62776e;font-size:9.5px;line-height:1.6}
 .settings-line{display:flex;align-items:center;justify-content:space-between;gap:12px}
@@ -596,7 +598,7 @@ button:focus-visible,a:focus-visible,textarea:focus-visible{outline:3px solid #7
 .switch input:checked+span{background:var(--green-dark)}
 .switch input:checked+span::after{transform:translateX(14px)}
 .switch input:focus-visible+span{outline:3px solid #78b99a66;outline-offset:2px}
-.mode-options{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+.mode-options{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:0}
 .mode-options label{display:flex;gap:8px;border:1px solid #e1e9e6;border-radius:10px;padding:10px;cursor:pointer;transition:border-color .2s,background .2s}
 .mode-options label.selected{border-color:#5aa584;background:#f0f8f4}
 .mode-options input{margin:2px 0 0;accent-color:var(--green-dark)}
@@ -882,12 +884,14 @@ button:focus-visible,a:focus-visible,textarea:focus-visible{outline:3px solid #7
 .tools-group label small{color:#8a9a93;font-size:9.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tools-settings{border:0;border-top:1px solid #eaf0ed;border-radius:0 0 8px 8px;padding:9px 6px 3px;background:none;color:#3f5b51;font-size:10.5px;text-align:left;cursor:pointer}
 .tools-settings:hover{color:var(--green-dark)}
+/* details is not a grid container in every browser, so the body gap is explicit. */
+.fold[open]>:not(summary)+*{margin-top:10px}
 .fold>summary{display:flex;align-items:baseline;gap:10px;list-style:none;cursor:pointer}
 .fold>summary::-webkit-details-marker{display:none}
 .fold>summary::before{content:'\25B8';color:#7a978b;font-size:11px}
 .fold[open]>summary::before{content:'\25BE'}
 .fold>summary small{color:#7a978b;font-size:10.5px}
-.fold[open]>summary{margin-bottom:6px}
+.fold[open]>summary{margin-bottom:0}
 .model-card{transition:border-color .15s,opacity .15s}
 .model-card.dragging{opacity:.45}
 .model-card.drop-target{border-color:#5aa584;box-shadow:0 0 0 3px #78b99a33}
