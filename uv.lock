@@ -2281,7 +2281,7 @@ wheels = [
 ]
 
 [[package]]
-name = "ugen-ai-gateway"
+name = "veilgate"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
