@@ -48,9 +48,7 @@ def make(monkeypatch, embedding_model: str = "nomic-embed-text") -> Any:
         embedding_model=embedding_model,
     )
     for module in ("access",):
-        monkeypatch.setattr(
-            f"veilgate.api.{module}.get_settings", lambda: settings
-        )
+        monkeypatch.setattr(f"veilgate.api.{module}.get_settings", lambda: settings)
     access.rate_limiter.clear()
     local, cloud = EmbeddingProvider("local"), EmbeddingProvider("cloud")
     store = UsageStore(":memory:")

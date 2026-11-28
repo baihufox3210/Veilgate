@@ -183,6 +183,9 @@ def test_try_it_never_changes_what_other_requests_detect(monkeypatch) -> None:
 def test_only_administrators_manage_privacy(monkeypatch) -> None:
     env = PrivacyEnv(monkeypatch)
     member = env.token("bob")
-    assert env.client.get("/v1/veilgate/privacy", headers=bearer(member)).status_code == 403
+    assert (
+        env.client.get("/v1/veilgate/privacy", headers=bearer(member)).status_code
+        == 403
+    )
     view = env.client.get("/v1/veilgate/privacy", headers=bearer(env.admin)).json()
     assert view == {"rules": []}

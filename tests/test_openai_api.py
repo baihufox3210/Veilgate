@@ -312,7 +312,14 @@ def test_routing_config_models_are_listed_and_can_be_pinned(monkeypatch) -> None
         model="pro", messages=[{"role": "user", "content": "hi"}]
     )
 
-    assert ids == ["veilgate-auto", "veilgate-local", "veilgate-cloud", "qwen", "flash", "pro"]
+    assert ids == [
+        "veilgate-auto",
+        "veilgate-local",
+        "veilgate-cloud",
+        "qwen",
+        "flash",
+        "pro",
+    ]
     assert gemini.calls[0]["model"] == "pro"
     assert raw.headers["x-veilgate-provider"] == "cloud"
 

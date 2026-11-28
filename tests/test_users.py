@@ -20,13 +20,15 @@ class UsersEnv(AccountEnv):
         self, user_id: str, body: dict[str, Any], token: str | None = None
     ) -> Any:
         return self.client.patch(
-            f"/v1/veilgate/users/{user_id}", json=body, headers=bearer(token or self.admin)
+            f"/v1/veilgate/users/{user_id}",
+            json=body,
+            headers=bearer(token or self.admin),
         )
 
     def audit_events(self) -> list[str]:
-        entries = self.client.get("/v1/veilgate/audit", headers=bearer(self.admin)).json()[
-            "data"
-        ]
+        entries = self.client.get(
+            "/v1/veilgate/audit", headers=bearer(self.admin)
+        ).json()["data"]
         return [entry["event"] for entry in entries]
 
 
@@ -49,7 +51,9 @@ def test_change_password_signs_out_other_sessions(monkeypatch) -> None:
         env.client.get("/v1/veilgate/auth/me", headers=bearer(env.member)).status_code
         == 200
     )
-    assert env.client.get("/v1/veilgate/auth/me", headers=bearer(other)).status_code == 401
+    assert (
+        env.client.get("/v1/veilgate/auth/me", headers=bearer(other)).status_code == 401
+    )
     assert env.login("bob").status_code == 401
     assert env.login("bob", "new password 1").status_code == 200
 
@@ -58,9 +62,12 @@ def test_admins_list_users_with_usage_and_members_cannot(monkeypatch) -> None:
     env = UsersEnv(monkeypatch)
     assert env.chat(env.member).status_code == 200
     assert (
-        env.client.get("/v1/veilgate/users", headers=bearer(env.member)).status_code == 403
+        env.client.get("/v1/veilgate/users", headers=bearer(env.member)).status_code
+        == 403
     )
-    users = env.client.get("/v1/veilgate/users", headers=bearer(env.admin)).json()["data"]
+    users = env.client.get("/v1/veilgate/users", headers=bearer(env.admin)).json()[
+        "data"
+    ]
     bob = next(user for user in users if user["username"] == "bob")
     assert bob["month_requests"] == 1 and bob["is_admin"] is False
     assert "password_hash" not in str(users)
@@ -132,7 +139,9 @@ def test_registration_toggle_is_saved_from_the_dashboard(monkeypatch) -> None:
         headers=bearer(env.admin),
     )
     assert saved.status_code == 200
-    assert env.client.get("/v1/veilgate/auth/status").json()["registration_open"] is False
+    assert (
+        env.client.get("/v1/veilgate/auth/status").json()["registration_open"] is False
+    )
     assert env.register("carol").status_code == 403
     assert (
         env.client.put(
@@ -147,7 +156,9 @@ def test_registration_toggle_is_saved_from_the_dashboard(monkeypatch) -> None:
 def test_admin_actions_are_audited(monkeypatch) -> None:
     env = UsersEnv(monkeypatch)
     env.patch(env.bob_id, {"monthly_budget_usd": 5})
-    env.client.post("/v1/veilgate/keys", json={"name": "team"}, headers=bearer(env.admin))
+    env.client.post(
+        "/v1/veilgate/keys", json={"name": "team"}, headers=bearer(env.admin)
+    )
     env.client.put(
         "/v1/veilgate/settings",
         json={"allow_registration": False},
@@ -161,7 +172,9 @@ def test_admin_actions_are_audited(monkeypatch) -> None:
         "settings_updated",
     ):
         assert event in events
-    verified = env.client.get("/v1/veilgate/audit/verify", headers=bearer(env.admin)).json()
+    verified = env.client.get(
+        "/v1/veilgate/audit/verify", headers=bearer(env.admin)
+    ).json()
     assert verified["ok"] is True
 
 

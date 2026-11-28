@@ -17,9 +17,7 @@ CHAT = {"messages": [{"role": "user", "content": "please design a system"}]}
 class Env:
     def __init__(self, monkeypatch: Any, **settings: Any) -> None:
         self.settings = Settings(**settings)
-        monkeypatch.setattr(
-            "veilgate.api.access.get_settings", lambda: self.settings
-        )
+        monkeypatch.setattr("veilgate.api.access.get_settings", lambda: self.settings)
         access.rate_limiter.clear()
         self.store = UsageStore(":memory:")
         self.service, self.local, self.cloud, _ = make_service(
@@ -41,7 +39,9 @@ class Env:
 
     def chat(self, key: str | None = None, **body: Any) -> Any:
         headers = {"Authorization": f"Bearer {key}"} if key else {}
-        return self.client.post("/v1/veilgate/chat", json={**CHAT, **body}, headers=headers)
+        return self.client.post(
+            "/v1/veilgate/chat", json={**CHAT, **body}, headers=headers
+        )
 
 
 def test_first_key_locks_the_open_gateway(monkeypatch) -> None:

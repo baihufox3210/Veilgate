@@ -28,9 +28,7 @@ def aliased(monkeypatch) -> Any:
         cloud_api_key="cloud-key",
     )
     for module in ("access",):
-        monkeypatch.setattr(
-            f"veilgate.api.{module}.get_settings", lambda: settings
-        )
+        monkeypatch.setattr(f"veilgate.api.{module}.get_settings", lambda: settings)
     access.rate_limiter.clear()
     local, cloud = EchoProvider("local"), EchoProvider("cloud")
     service = GatewayService(

@@ -21,7 +21,9 @@ def test_everything_is_redacted_until_an_account_switches_a_type_off(
     alice = env.token("alice")
     bob = env.token("bob")
 
-    shown = env.client.get("/v1/veilgate/privacy/redaction", headers=bearer(alice)).json()
+    shown = env.client.get(
+        "/v1/veilgate/privacy/redaction", headers=bearer(alice)
+    ).json()
     assert (
         shown["off"] == [] and "email" in shown["types"] and "other" in shown["types"]
     )
@@ -90,6 +92,8 @@ def test_api_keys_have_their_own_choice_and_do_not_echo_values(monkeypatch) -> N
     listed = env.client.get("/v1/veilgate/keys", headers=bearer(alice)).json()["data"]
     assert listed[0]["redact_off"] == ["email"]
     missing = env.client.put(
-        "/v1/veilgate/keys/key_missing/redaction", json={"off": []}, headers=bearer(alice)
+        "/v1/veilgate/keys/key_missing/redaction",
+        json={"off": []},
+        headers=bearer(alice),
     )
     assert missing.status_code == 404

@@ -258,7 +258,9 @@ def test_an_http_tool_is_made_run_and_kept_private(
     make(env, alice, "tools/run", name="orders", arguments={"order_id": "7"})
     assert _Handler.seen[-1]["token"] == "s3cret"
 
-    deleted = env.client.delete(f"/v1/veilgate/tools/{tool['id']}", headers=bearer(alice))
+    deleted = env.client.delete(
+        f"/v1/veilgate/tools/{tool['id']}", headers=bearer(alice)
+    )
     assert deleted.json() == {"deleted": True}
     assert make(env, alice, "tools/run", name="orders").status_code == 404
 
@@ -286,7 +288,10 @@ def test_a_tool_can_be_tried_before_it_is_saved(monkeypatch, local_hosts, web) -
         == 400
     )
     # Nothing was saved.
-    assert env.client.get("/v1/veilgate/tools", headers=bearer(alice)).json()["tools"] == []
+    assert (
+        env.client.get("/v1/veilgate/tools", headers=bearer(alice)).json()["tools"]
+        == []
+    )
 
     # Editing a saved tool: a header left empty uses the stored secret.
     saved = make(
@@ -317,7 +322,9 @@ def test_mcp_tool_schemas_are_listed_for_the_trying_forms(
     alice = env.token("alice")
     make(env, alice, "mcp-servers", name="demo", url=mcp_url)
 
-    server = env.client.get("/v1/veilgate/tools", headers=bearer(alice)).json()["mcp"][0]
+    server = env.client.get("/v1/veilgate/tools", headers=bearer(alice)).json()["mcp"][
+        0
+    ]
 
     word_count = next(t for t in server["tools"] if t["name"] == "demo__word_count")
     assert word_count["parameters"]["properties"]["text"]["type"] == "string"
@@ -380,7 +387,9 @@ def test_tools_can_be_turned_off(monkeypatch) -> None:
         env = AccountEnv(monkeypatch)
         alice = env.token("alice")
         assert (
-            env.client.get("/v1/veilgate/tools", headers=bearer(alice)).json()["enabled"]
+            env.client.get("/v1/veilgate/tools", headers=bearer(alice)).json()[
+                "enabled"
+            ]
             is False
         )
         assert make(env, alice, "tools/run", name="calculator").status_code == 403
@@ -526,7 +535,9 @@ def test_an_agent_is_private_to_its_owner(monkeypatch) -> None:
     make(env, alice, "agents", name="mine")
 
     assert env.chat(bob, agent="mine").status_code == 404
-    assert env.client.get("/v1/veilgate/tools", headers=bearer(bob)).json()["agents"] == []
+    assert (
+        env.client.get("/v1/veilgate/tools", headers=bearer(bob)).json()["agents"] == []
+    )
 
 
 def test_the_openai_api_runs_an_agent_by_model_name(monkeypatch) -> None:

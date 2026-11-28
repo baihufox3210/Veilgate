@@ -20,7 +20,9 @@ def test_share_links_show_a_snapshot(monkeypatch) -> None:
     alice = env.token("alice")
     bob = env.token("bob")
     created = env.client.post(
-        "/v1/veilgate/shares", json={"conversation": answered("c1")}, headers=bearer(alice)
+        "/v1/veilgate/shares",
+        json={"conversation": answered("c1")},
+        headers=bearer(alice),
     )
     assert created.status_code == 200, created.text
     share_id = created.json()["id"]

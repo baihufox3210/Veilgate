@@ -222,12 +222,8 @@ def api(monkeypatch) -> Any:
     app = create_app()
     app.dependency_overrides[get_usage_store] = lambda: usage
     app.dependency_overrides[get_gateway_service] = lambda: None
-    monkeypatch.setattr(
-        "veilgate.api.pricing_routes.get_gateway_service", lambda: None
-    )
-    monkeypatch.setattr(
-        "veilgate.api.pricing_routes.models_changed", lambda: None
-    )
+    monkeypatch.setattr("veilgate.api.pricing_routes.get_gateway_service", lambda: None)
+    monkeypatch.setattr("veilgate.api.pricing_routes.models_changed", lambda: None)
     del access
     return TestClient(app), usage
 
@@ -249,7 +245,9 @@ def test_the_price_list_can_be_read_corrected_and_checked(api) -> None:
     assert saved.json()["custom"] == [
         {"id": "acme/my-model", "input": 1.5, "output": 3.0, "note": "contract"}
     ]
-    assert client.get("/v1/veilgate/pricing").json()["custom"][0]["id"] == "acme/my-model"
+    assert (
+        client.get("/v1/veilgate/pricing").json()["custom"][0]["id"] == "acme/my-model"
+    )
 
     found = client.get(
         "/v1/veilgate/pricing/match", params={"name": "my-model-20260101"}
@@ -274,7 +272,8 @@ def test_the_price_list_can_be_read_corrected_and_checked(api) -> None:
     assert clash.status_code == 422
     assert (
         client.put(
-            "/v1/veilgate/pricing", json={"custom": [{"id": "x", "input": -1, "output": 1}]}
+            "/v1/veilgate/pricing",
+            json={"custom": [{"id": "x", "input": -1, "output": 1}]},
         ).status_code
         == 422
     )

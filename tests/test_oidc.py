@@ -64,12 +64,8 @@ class SsoEnv(AccountEnv):
         super().__init__(monkeypatch, **settings)
         self.provider = FakeProvider()
         client = OidcClient(httpx.MockTransport(self.provider.handle))
-        monkeypatch.setattr(
-            "veilgate.api.auth_routes.get_oidc_client", lambda: client
-        )
-        monkeypatch.setattr(
-            "veilgate.api.user_routes.get_oidc_client", lambda: client
-        )
+        monkeypatch.setattr("veilgate.api.auth_routes.get_oidc_client", lambda: client)
+        monkeypatch.setattr("veilgate.api.user_routes.get_oidc_client", lambda: client)
 
     def configure(self, admin: str, **settings: Any) -> Any:
         body = {
@@ -127,7 +123,9 @@ def test_sso_creates_an_account_and_signs_it_in(monkeypatch) -> None:
     }
 
     start = env.client.get(
-        "/v1/veilgate/auth/oidc/start", params={"browser": BROWSER}, follow_redirects=False
+        "/v1/veilgate/auth/oidc/start",
+        params={"browser": BROWSER},
+        follow_redirects=False,
     )
     query = parse_qs(urlparse(start.headers["location"]).query)
     assert query["redirect_uri"] == [CALLBACK]
@@ -207,7 +205,9 @@ def test_disabled_sso_account_cannot_sign_in(monkeypatch) -> None:
     user_id = env.client.get("/v1/veilgate/auth/me", headers=bearer(token)).json()["id"]
     assert (
         env.client.patch(
-            f"/v1/veilgate/users/{user_id}", json={"disabled": True}, headers=bearer(admin)
+            f"/v1/veilgate/users/{user_id}",
+            json={"disabled": True},
+            headers=bearer(admin),
         ).status_code
         == 200
     )
@@ -229,7 +229,9 @@ def test_sso_settings_validation_and_secret_handling(monkeypatch) -> None:
 
     env.configure(admin)
     # Saving without a secret keeps the stored one.
-    env.client.put("/v1/veilgate/sso", json={"button_label": "Corp"}, headers=bearer(admin))
+    env.client.put(
+        "/v1/veilgate/sso", json={"button_label": "Corp"}, headers=bearer(admin)
+    )
     view = env.client.get("/v1/veilgate/sso", headers=bearer(admin)).json()
     assert view["client_secret_set"] is True and view["button_label"] == "Corp"
     env.client.put(
@@ -242,7 +244,9 @@ def test_sso_settings_validation_and_secret_handling(monkeypatch) -> None:
         is False
     )
 
-    test = env.client.post("/v1/veilgate/sso/test", json={}, headers=bearer(admin)).json()
+    test = env.client.post(
+        "/v1/veilgate/sso/test", json={}, headers=bearer(admin)
+    ).json()
     assert test["ok"] is True
     bad = env.client.post(
         "/v1/veilgate/sso/test",
@@ -256,7 +260,9 @@ def test_callback_url_keeps_the_api_prefix(monkeypatch) -> None:
     env = SsoEnv(monkeypatch)
     admin = env.token("alice")
     view = env.client.get("/api/v1/veilgate/sso", headers=bearer(admin)).json()
-    assert view["callback_url"] == "https://testserver/api/v1/veilgate/auth/oidc/callback"
+    assert (
+        view["callback_url"] == "https://testserver/api/v1/veilgate/auth/oidc/callback"
+    )
     env.configure(admin)
     start = env.client.get(
         "/api/v1/veilgate/auth/oidc/start",
@@ -330,7 +336,9 @@ def test_first_account_can_come_from_sso(monkeypatch) -> None:
     settings = OidcSettings(enabled=True, issuer=ISSUER, client_id="veilgate")
     env.store._save_setting("oidc", settings.sealed(get_secret_box()))
     token = env.sign_in().removeprefix("sso=")
-    assert env.client.get("/v1/veilgate/auth/me", headers=bearer(token)).json()["is_admin"]
+    assert env.client.get("/v1/veilgate/auth/me", headers=bearer(token)).json()[
+        "is_admin"
+    ]
 
 
 @pytest.mark.parametrize(
@@ -382,7 +390,9 @@ def test_callback_url_uses_https_behind_a_proxy(monkeypatch) -> None:
 
     path = "/api/v1/veilgate/auth/oidc/callback"
     # A tunnel such as cloudflared sends plain HTTP with the public host.
-    assert callback(host="veilgate.example.com") == f"https://veilgate.example.com{path}"
+    assert (
+        callback(host="veilgate.example.com") == f"https://veilgate.example.com{path}"
+    )
     assert (
         callback(host="veilgate.example.com", **{"x-forwarded-proto": "https"})
         == f"https://veilgate.example.com{path}"
@@ -479,7 +489,9 @@ def test_link_result_only_works_for_the_account_that_started_it(monkeypatch) -> 
     code = parse_qs(urlparse(done.headers["location"]).fragment)["sso_link"][0]
     # Alice cannot redeem Bob's link, and tickets are single use.
     stolen = env.client.post(
-        "/v1/veilgate/auth/oidc/link/complete", json={"code": code}, headers=bearer(admin)
+        "/v1/veilgate/auth/oidc/link/complete",
+        json={"code": code},
+        headers=bearer(admin),
     )
     assert stolen.status_code == 400
     reused = env.client.get(

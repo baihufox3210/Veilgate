@@ -11,7 +11,9 @@ QUESTION = {"role": "user", "content": "please design a system"}
 
 def _set_prompts(env: AccountEnv, token: str) -> None:
     saved = env.client.put(
-        "/v1/veilgate/system-prompt", json={"text": SYSTEM_PROMPT}, headers=bearer(token)
+        "/v1/veilgate/system-prompt",
+        json={"text": SYSTEM_PROMPT},
+        headers=bearer(token),
     )
     assert saved.status_code == 200, saved.text
     saved = env.client.put(
@@ -41,7 +43,9 @@ def test_the_default_system_prompt_names_the_assistant_kiri(monkeypatch) -> None
     assert shown == {"text": DEFAULT_SYSTEM_PROMPT, "default": DEFAULT_SYSTEM_PROMPT}
 
     # Saving an empty system prompt sends none.
-    env.client.put("/v1/veilgate/system-prompt", json={"text": ""}, headers=bearer(alice))
+    env.client.put(
+        "/v1/veilgate/system-prompt", json={"text": ""}, headers=bearer(alice)
+    )
     assert env.chat(alice).status_code == 200
     assert env.cloud.calls[-1]["messages"] == [QUESTION]
 

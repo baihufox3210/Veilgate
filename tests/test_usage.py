@@ -247,7 +247,10 @@ def test_openai_ids_match_the_recorded_request(api: Any) -> None:
 
     body = client.post(
         "/v1/chat/completions",
-        json={"model": "veilgate-auto", "messages": [{"role": "user", "content": "hi"}]},
+        json={
+            "model": "veilgate-auto",
+            "messages": [{"role": "user", "content": "hi"}],
+        },
     ).json()
     recorded = client.get("/v1/veilgate/requests").json()["data"][0]["id"]
 

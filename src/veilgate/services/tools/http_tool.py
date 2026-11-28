@@ -48,7 +48,8 @@ async def call_http_tool(
     else:
         options["json"] = rest
     async with guarded_client(
-        settings.tool_timeout_seconds, {"User-Agent": "VeilgateGateway-Tool/1.0", **headers}
+        settings.tool_timeout_seconds,
+        {"User-Agent": "VeilgateGateway-Tool/1.0", **headers},
     ) as client:
         for _ in range(MAX_REDIRECTS + 1):
             await check_url(url)

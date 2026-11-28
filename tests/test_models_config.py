@@ -43,7 +43,9 @@ class ModelsEnv(AccountEnv):
         )
 
     def get(self, token: str | None = None) -> Any:
-        return self.client.get("/v1/veilgate/models", headers=bearer(token or self.admin))
+        return self.client.get(
+            "/v1/veilgate/models", headers=bearer(token or self.admin)
+        )
 
 
 def test_only_administrators_see_or_change_models(monkeypatch) -> None:
@@ -179,9 +181,7 @@ def test_test_and_list_use_the_saved_key_unless_one_is_given(monkeypatch) -> Non
         used.append(kwargs["api_key"])
         return fake
 
-    monkeypatch.setattr(
-        "veilgate.api.model_routes.create_openai_client", factory
-    )
+    monkeypatch.setattr("veilgate.api.model_routes.create_openai_client", factory)
     probe = {
         "target": "cloud",
         "base_url": CLOUD["base_url"] + "/",

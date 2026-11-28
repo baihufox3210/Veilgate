@@ -20,7 +20,8 @@ class AccountEnv(Env):
 
     def register(self, username: str, password: str = PASSWORD) -> Any:
         return self.client.post(
-            "/v1/veilgate/auth/register", json={"username": username, "password": password}
+            "/v1/veilgate/auth/register",
+            json={"username": username, "password": password},
         )
 
     def login(self, username: str, password: str = PASSWORD) -> Any:
@@ -78,7 +79,9 @@ def test_login_logout_and_wrong_password(monkeypatch) -> None:
         env.client.post("/v1/veilgate/auth/logout", headers=bearer(token)).status_code
         == 204
     )
-    assert env.client.get("/v1/veilgate/auth/me", headers=bearer(token)).status_code == 401
+    assert (
+        env.client.get("/v1/veilgate/auth/me", headers=bearer(token)).status_code == 401
+    )
     assert env.chat(token).status_code == 401
 
 
@@ -93,9 +96,13 @@ def test_usernames_are_unique_and_validated(monkeypatch) -> None:
 
 def test_registration_can_be_closed_after_the_first_account(monkeypatch) -> None:
     env = AccountEnv(monkeypatch, allow_registration=False)
-    assert env.client.get("/v1/veilgate/auth/status").json()["registration_open"] is True
+    assert (
+        env.client.get("/v1/veilgate/auth/status").json()["registration_open"] is True
+    )
     assert env.register("alice").status_code == 201
-    assert env.client.get("/v1/veilgate/auth/status").json()["registration_open"] is False
+    assert (
+        env.client.get("/v1/veilgate/auth/status").json()["registration_open"] is False
+    )
     assert env.register("bob").status_code == 403
 
 
@@ -114,10 +121,14 @@ def test_members_see_only_their_own_usage(monkeypatch) -> None:
     assert completed(member) == 2
     assert completed(admin) == 3
 
-    admin_request = env.client.get("/v1/veilgate/requests", headers=bearer(admin)).json()
+    admin_request = env.client.get(
+        "/v1/veilgate/requests", headers=bearer(admin)
+    ).json()
     alice_id = [r for r in admin_request["data"] if r["user_id"]][-1]["id"]
     feedback = {"request_id": alice_id, "rating": 1}
-    other = env.client.post("/v1/veilgate/feedback", json=feedback, headers=bearer(member))
+    other = env.client.post(
+        "/v1/veilgate/feedback", json=feedback, headers=bearer(member)
+    )
     assert other.status_code == 404
 
 
@@ -125,7 +136,9 @@ def test_only_admin_accounts_manage_api_keys(monkeypatch) -> None:
     env = AccountEnv(monkeypatch)
     admin, member = env.token("alice"), env.token("bob")
 
-    assert env.client.get("/v1/veilgate/keys", headers=bearer(member)).status_code == 403
+    assert (
+        env.client.get("/v1/veilgate/keys", headers=bearer(member)).status_code == 403
+    )
     assert env.client.get("/v1/veilgate/keys").status_code == 403
     created = env.client.post(
         "/v1/veilgate/keys", json={"name": "team"}, headers=bearer(admin)
@@ -140,7 +153,10 @@ def test_delete_account_needs_the_password_and_removes_its_data(monkeypatch) -> 
     assert env.chat(member).status_code == 200
 
     wrong = env.client.request(
-        "DELETE", "/v1/veilgate/auth/me", json={"password": "nope"}, headers=bearer(member)
+        "DELETE",
+        "/v1/veilgate/auth/me",
+        json={"password": "nope"},
+        headers=bearer(member),
     )
     assert wrong.status_code == 403
     deleted = env.client.request(
@@ -154,7 +170,8 @@ def test_delete_account_needs_the_password_and_removes_its_data(monkeypatch) -> 
     assert env.chat(member).status_code == 401
     assert env.login("bob").status_code == 401
     assert (
-        env.client.get("/v1/veilgate/stats", headers=bearer(admin)).json()["requests"] == 0
+        env.client.get("/v1/veilgate/stats", headers=bearer(admin)).json()["requests"]
+        == 0
     )
     assert env.register("bob").status_code == 201  # the name is free again
 
@@ -166,7 +183,10 @@ def test_last_admin_leaving_promotes_the_oldest_member(monkeypatch) -> None:
     env.token("carol")
 
     env.client.request(
-        "DELETE", "/v1/veilgate/auth/me", json={"password": PASSWORD}, headers=bearer(admin)
+        "DELETE",
+        "/v1/veilgate/auth/me",
+        json={"password": PASSWORD},
+        headers=bearer(admin),
     )
 
     assert env.login("bob").json()["user"]["is_admin"] is True
