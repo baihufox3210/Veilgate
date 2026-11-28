@@ -245,7 +245,7 @@ function ModelsPage({ onSaved }: { onSaved: () => void }) {
           onKeyDown={event => {
             const step = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0;
             if (step && position + step >= 0 && position + step < ordered.length) { event.preventDefault(); shift(step); }
-          }}>⋮⋮</button>
+          }}><svg viewBox="0 0 8 14" width="8" height="14" aria-hidden="true"><g fill="currentColor"><circle cx="2" cy="3" r="1.2"/><circle cx="6" cy="3" r="1.2"/><circle cx="2" cy="7" r="1.2"/><circle cx="6" cy="7" r="1.2"/><circle cx="2" cy="11" r="1.2"/><circle cx="6" cy="11" r="1.2"/></g></svg></button>
         <button type="button" className="model-toggle" aria-expanded={expanded} onClick={() => setOpen(current => toggle(current, id))}>
           <b>{title}</b>
           <span className={`model-badge ${locality}`}>{locality === 'local' ? 'Local' : 'Cloud'}</span>
@@ -255,8 +255,6 @@ function ModelsPage({ onSaved }: { onSaved: () => void }) {
         {id === 'cloud' && <label className="switch"><input type="checkbox" checked={cloudEnabled} onChange={event => setCloudEnabled(event.target.checked)}/><span aria-hidden="true"/>{cloudEnabled ? 'On' : 'Off'}</label>}
       </div>
       {expanded && <>
-        {id === 'local' && <p>Any OpenAI-compatible server on your own hardware, such as Ollama, LM Studio or vLLM. It answers simple requests and checks every request for personal data before anything can reach the cloud.</p>}
-        {id === 'cloud' && <p>Any OpenAI SDK-compatible API. It handles moderate and complex requests in Auto mode and only ever receives text with personal data replaced by placeholders. Turning it off keeps these settings.</p>}
         {extra && <div className="rule-head">
           <input value={extra.name} onChange={event => updateExtra(extra.id, { name: event.target.value })} placeholder="Name, e.g. Code model" aria-label="Model name" maxLength={60}/>
           <div className="segmented" role="radiogroup" aria-label="Where it runs">
@@ -280,13 +278,11 @@ function ModelsPage({ onSaved }: { onSaved: () => void }) {
 
     <div className="settings-section first">
       <h3>Models</h3>
-      <p>Drag <span aria-hidden="true">⋮⋮</span> to reorder; click a card to open its settings. The order is for display only: routing uses the rules below. Cloud models only ever receive redacted text.</p>
       <div className="rule-list">{ordered.map(modelCard)}</div>
       <button type="button" className="cancel-button add-rule" onClick={() => { const id = newModelId(); setExtras(current => [...current, { id, name: '', locality: 'cloud', draft: { ...blankDraft } }]); setOrder([...ordered, id]); setOpen(current => [...current, id]); }}>+ Add a model</button>
     </div>
 
     <Fold title="Routing rules" hint={rules.length === 1 ? '1 rule' : `${rules.length} rules`}>
-      <p>Checked from the top in Auto mode; the first rule whose conditions all match picks the model. Requests no rule matches go to the cloud model when they are moderate or complex, otherwise stay local. Privacy rules still win: personal data that must stay local never goes to a cloud model.</p>
       <div className="rule-list">{rules.map((rule, index) => <RuleEditor key={index} rule={rule} targets={targets} first={index === 0} last={index === rules.length - 1}
         onChange={next => setRules(current => current.map((item, i) => i === index ? next : item))} onMove={step => moveRule(index, step)} onRemove={() => setRules(current => current.filter((_, i) => i !== index))}/>)}</div>
       <button type="button" className="cancel-button add-rule" onClick={() => setRules(current => [...current, { name: '', when: { complexity: [], task_type: [], contains_personal_data: null, min_chars: null, max_chars: null }, target: 'local' }])}>+ Add a rule</button>
@@ -300,10 +296,9 @@ function ModelsPage({ onSaved }: { onSaved: () => void }) {
     </Fold>
 
     <Fold title="What goes to the cloud" hint={cloudFrom === 'moderate' ? 'Moderate and complex' : 'Complex only'}>
-      <p>In Auto mode, requests at least this difficult go to the cloud model; easier ones stay local. Routing rules above are checked first.</p>
       <div className="mode-options" role="radiogroup" aria-label="Which requests go to the cloud">
-        <label className={cloudFrom === 'moderate' ? 'selected' : ''}><input type="radio" name="cloud-from" checked={cloudFrom === 'moderate'} onChange={() => setCloudFrom('moderate')}/><span><b>Moderate and complex</b><small>Anything that needs a real explanation or several steps, such as how HTTPS works or a function with some logic. Best answers; uses the cloud more.</small></span></label>
-        <label className={cloudFrom === 'complex' ? 'selected' : ''}><input type="radio" name="cloud-from" checked={cloudFrom === 'complex'} onChange={() => setCloudFrom('complex')}/><span><b>Complex only</b><small>Only design, proofs, debugging and multi-part analysis. Explanations and everyday tasks stay local. Suits a capable local model and saves cost.</small></span></label>
+        <label className={cloudFrom === 'moderate' ? 'selected' : ''}><input type="radio" name="cloud-from" checked={cloudFrom === 'moderate'} onChange={() => setCloudFrom('moderate')}/><span><b>Moderate and complex</b><small>Explanations and multi-step tasks. Better answers, more cloud use.</small></span></label>
+        <label className={cloudFrom === 'complex' ? 'selected' : ''}><input type="radio" name="cloud-from" checked={cloudFrom === 'complex'} onChange={() => setCloudFrom('complex')}/><span><b>Complex only</b><small>Design, proofs, debugging. Cheaper, suits a capable local model.</small></span></label>
       </div>
     </Fold>
 

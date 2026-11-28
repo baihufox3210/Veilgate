@@ -182,11 +182,9 @@ function AccountPage({ user, onUserChange, onSignOut, onAccountDeleted }: { user
     <AppearanceSection/>
 
     <PromptEditor title="Custom instructions" path="/v1/veilgate/auth/me/instructions" maxLength={4000}
-      description="Added to every conversation you have here, after the administrators' system prompt: for example who you are or how you like answers. It is stored encrypted, and personal data in it is redacted before anything reaches a cloud model, like the rest of your messages."
       placeholder={'e.g. I am a nurse in Taipei. Answer in Traditional Chinese and keep it short.'}/>
 
-    <RedactionSettings title="Personal data to redact" path="/v1/veilgate/privacy/redaction"
-      description="Before a model sees your messages, each checked kind of personal data is replaced by a placeholder such as [EMAIL_1] and put back in the reply. Everything is checked by default. Uncheck a kind only if it is safe to share as written. This applies to your chats here; API keys have their own setting."/>
+    <RedactionSettings title="Personal data to redact" path="/v1/veilgate/privacy/redaction"/>
 
     <SsoAccountSection user={user} onUserChange={onUserChange}/>
 
@@ -270,7 +268,6 @@ function ApiKeysPage() {
   return <>
     <div className="settings-section first">
       <h3>Create a key</h3>
-      <p>Keys let other apps call the OpenAI-compatible API. Create one per team or app, each with its own cloud access, monthly budget and rate limit. Once the budget is used up, local models answer instead.</p>
       {created && <div className="created-key" role="status">
         <b>The key for "{created.name}" is shown only once:</b>
         <code>{created.key}</code>
@@ -294,7 +291,6 @@ function ApiKeysPage() {
         {!key.revoked_at && <button className="text-action" onClick={() => setRedactionKey(current => current === key.id ? null : key.id)}>{key.redact_off.length ? `Redaction (${key.redact_off.length} off)` : 'Redaction'}</button>}
         {!key.revoked_at && <button className="text-action" onClick={() => revoke(key)}>Revoke</button>}
         {redactionKey === key.id && <div className="key-redaction"><RedactionSettings title="Personal data to redact for this key" path={`/v1/veilgate/keys/${encodeURIComponent(key.id)}/redaction`} initialOff={key.redact_off} types={redactionTypes}
-          description="Requests made with this key replace each checked kind with a placeholder before a model sees it. Everything is checked by default."
           onSaved={off => setKeys(list => list && list.map(item => item.id === key.id ? { ...item, redact_off: off } : item))}/></div>}
       </li>)}</ul> : <p className="key-empty">No API keys yet.</p>}
       <a className="audit-link" href={`${apiUrl}/v1/veilgate/audit?format=csv`} onClick={async event => {
@@ -333,7 +329,6 @@ function SettingsDialog({ user, page, onPageChange, onUserChange, onSignOut, onA
       {current === 'users' && <UsersPage currentUserId={user?.id ?? null}/>}
       {current === 'models' && <>
         <PromptEditor first title="System prompt" path="/v1/veilgate/system-prompt" maxLength={8000}
-          description="The top layer: added ahead of every request to every model, from the dashboard and the API alike, before each person's custom instructions and any conversation's own prompt, which add to it but never override it. Until saved, a default introduces the assistant as Kiri. Use it for house rules such as language, tone or topics to decline. Avoid personal data here: it is redacted like any other text."
           placeholder={'e.g. You are the assistant of Acme Clinic. Answer in Traditional Chinese and never give a diagnosis.'}/>
         <ModelsPage onSaved={onModelsSaved}/>
         <PricingPage/>

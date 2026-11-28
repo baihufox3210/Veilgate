@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { apiFetch, errorMessage } from '../api';
 
-type Props = { title: string; description: string; path: string; maxLength: number; placeholder: string; first?: boolean };
+type Props = { title: string; description?: string; path: string; maxLength: number; placeholder: string; first?: boolean };
 
 /** A text box for a prompt saved on the gateway; ``path`` answers GET and PUT with { text }. */
 function PromptEditor({ title, description, path, maxLength, placeholder, first = false }: Props) {
@@ -33,7 +33,7 @@ function PromptEditor({ title, description, path, maxLength, placeholder, first 
 
   return <form className={`settings-section prompt-editor${first ? ' first' : ''}`} onSubmit={save}>
     <h3>{title}</h3>
-    <p>{description}</p>
+    {description && <p>{description}</p>}
     <textarea value={text} onChange={event => { setText(event.target.value); setState(null); }} rows={5} maxLength={maxLength} placeholder={placeholder} aria-label={title} disabled={saved === null}/>
     <div className="probe-row">
       <button className="cancel-button" type="submit" disabled={working || saved === null || text.trim() === saved}>{working ? 'Saving…' : 'Save'}</button>
