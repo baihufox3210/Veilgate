@@ -35,7 +35,7 @@ function Sidebar({ conversations, syncStatus, syncError, activeId, busy, onNew, 
     || conversation.turns.some(turn => turn.user.toLowerCase().includes(needle) || turn.result?.content.toLowerCase().includes(needle))) : conversations;
   const finishRename = () => { if (renaming?.title.trim()) onRename(renaming.id, renaming.title.trim()); setRenaming(null); };
   return <aside className="sidebar">
-    <a className="brand" href="#" aria-label="UGen AI Gateway home"><span className="brand-mark"><LogoMark/></span><span>ugen<span className="brand-dot">.</span><small>AI GATEWAY</small></span></a>
+    <a className="brand" href="#" aria-label="Veilgate home"><span className="brand-mark"><LogoMark/></span><span>veilgate<span className="brand-dot">.</span><small>AI GATEWAY</small></span></a>
     <button className="icon-button drawer-close" onClick={onClose} aria-label="Close conversation history">×</button>
     <div className="history-label"><span>Recent</span><span className="history-count">{conversations.length}</span>{conversations.length > 0 && <button className="text-action" onClick={onClearAll} disabled={busy}>Clear</button>}</div>
     {conversations.length > 0 && <label className="history-search"><span className="sr-only">Search conversations</span>

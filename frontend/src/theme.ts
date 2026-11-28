@@ -1,5 +1,5 @@
 export type Theme = 'system' | 'light' | 'dark';
-const THEME_STORAGE = 'ugen-gateway-theme';
+const THEME_STORAGE = 'veilgate-theme';
 
 export function loadTheme(): Theme {
   try {

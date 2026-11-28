@@ -30,7 +30,7 @@ function PricingPage() {
 
   async function load() {
     try {
-      const response = await apiFetch('/v1/ugen/pricing');
+      const response = await apiFetch('/v1/veilgate/pricing');
       if (!response.ok) { setError(await errorMessage(response)); return; }
       const body = await response.json() as Pricing;
       setData(body); setCustom(toDraft(body.custom)); setError('');
@@ -47,7 +47,7 @@ function PricingPage() {
     setSaving(true); setSaved(null);
     try {
       const rows = custom.filter(row => row.id.trim());
-      const response = await apiFetch('/v1/ugen/pricing', {
+      const response = await apiFetch('/v1/veilgate/pricing', {
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ custom: rows.map(row => ({ id: row.id.trim(), input: Number(row.input || 0), output: Number(row.output || 0), note: row.note.trim() })) }),
       });
@@ -60,7 +60,7 @@ function PricingPage() {
   async function check(name = checkName) {
     if (!name.trim()) return;
     setCheckName(name);
-    const response = await apiFetch(`/v1/ugen/pricing/match?name=${encodeURIComponent(name.trim())}`);
+    const response = await apiFetch(`/v1/veilgate/pricing/match?name=${encodeURIComponent(name.trim())}`);
     setMatch(response.ok ? await response.json() as Match : null);
   }
 
@@ -68,7 +68,7 @@ function PricingPage() {
     if (!data) return;
     const merged = { updated: data.updated, unit: data.unit, custom: custom.filter(row => row.id.trim()).map(row => ({ id: row.id.trim(), input: Number(row.input || 0), output: Number(row.output || 0), note: row.note.trim() })), models: data.catalog };
     const url = URL.createObjectURL(new Blob([JSON.stringify(merged, null, 2)], { type: 'application/json' }));
-    const link = Object.assign(document.createElement('a'), { href: url, download: 'ugen-model-prices.json' });
+    const link = Object.assign(document.createElement('a'), { href: url, download: 'veilgate-model-prices.json' });
     document.body.append(link); link.click(); link.remove(); URL.revokeObjectURL(url);
   }
 

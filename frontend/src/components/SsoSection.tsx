@@ -27,7 +27,7 @@ function SsoSection() {
   const google = form?.issuer.trim().replace(/\/$/, '') === GOOGLE_ISSUER;
 
   useEffect(() => {
-    apiFetch('/v1/ugen/sso')
+    apiFetch('/v1/veilgate/sso')
       .then(async response => { if (!response.ok) { setError(await errorMessage(response)); return; } const sso = await response.json() as Sso; setSaved(sso); setForm(toForm(sso)); })
       .catch(() => setError('Cannot reach the gateway'));
   }, []);
@@ -51,14 +51,14 @@ function SsoSection() {
   }
 
   async function save() {
-    const sso = await send('/v1/ugen/sso', 'PUT') as Sso | null;
+    const sso = await send('/v1/veilgate/sso', 'PUT') as Sso | null;
     if (!sso) return;
     setSaved(sso); setForm(toForm(sso));
     setStatus({ ok: true, message: sso.enabled ? 'Saved. The sign-in screen shows the single sign-on button.' : 'Saved.' });
   }
 
   async function test() {
-    const result = await send('/v1/ugen/sso/test', 'POST') as { ok: boolean; message: string } | null;
+    const result = await send('/v1/veilgate/sso/test', 'POST') as { ok: boolean; message: string } | null;
     if (result) setStatus(result);
   }
 

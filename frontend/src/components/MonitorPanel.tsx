@@ -18,7 +18,7 @@ function useUsageStats(refreshKey: number): UsageStats | null {
   useEffect(() => {
     let active = true;
     const offset = -new Date().getTimezoneOffset();
-    apiFetch(`/v1/ugen/stats?days=7&tz_offset_minutes=${offset}`)
+    apiFetch(`/v1/veilgate/stats?days=7&tz_offset_minutes=${offset}`)
       .then(response => response.ok ? response.json() as Promise<UsageStats> : null)
       .then(data => { if (active) setStats(data); })
       .catch(() => { if (active) setStats(null); });

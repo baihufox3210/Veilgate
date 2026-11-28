@@ -10,7 +10,7 @@ type SharedTurn = { id: string; user: string; author?: string | null; answer?: s
 type Shared = { title: string; turns: SharedTurn[]; owner: string; visibility: 'accounts' | 'public'; updated_at: number; is_owner: boolean };
 
 /** Where a copy waits while the dashboard loads; App picks it up once. */
-export const IMPORT_STORAGE = 'ugen-import-conversation';
+export const IMPORT_STORAGE = 'veilgate-import-conversation';
 
 const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
 const date = (seconds: number) => new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short' }).format(seconds * 1000);
@@ -36,7 +36,7 @@ function SharedView({ id, signedIn, onSignIn, onOpenApp }: { id: string; signedI
   const [error, setError] = useState<{ message: string; signIn: boolean } | null>(null);
 
   useEffect(() => {
-    apiFetch(`/v1/ugen/shares/${encodeURIComponent(id)}`)
+    apiFetch(`/v1/veilgate/shares/${encodeURIComponent(id)}`)
       .then(async response => {
         if (response.ok) {
           const data = await response.json() as Shared;
@@ -57,7 +57,7 @@ function SharedView({ id, signedIn, onSignIn, onOpenApp }: { id: string; signedI
 
   return <main className="shared-page">
     <header className="shared-header">
-      <a className="brand" href={window.location.pathname} onClick={event => { event.preventDefault(); onOpenApp(); }}><span className="brand-mark"><LogoMark/></span><span>ugen<span className="brand-dot">.</span><small>AI GATEWAY</small></span></a>
+      <a className="brand" href={window.location.pathname} onClick={event => { event.preventDefault(); onOpenApp(); }}><span className="brand-mark"><LogoMark/></span><span>veilgate<span className="brand-dot">.</span><small>AI GATEWAY</small></span></a>
       {shared && signedIn && <button className="send-button" onClick={() => continueCopy(shared)}>Continue this conversation</button>}
       {!signedIn && <button className="send-button" onClick={onSignIn}>Sign in to continue</button>}
     </header>

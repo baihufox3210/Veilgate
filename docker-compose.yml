@@ -1,13 +1,13 @@
 # docker compose up -d --build
 # Or run the published image instead of building: set
-# UGEN_IMAGE=ghcr.io/baihufox3210/ugen-ai-gateway:latest in .env, then
+# VEILGATE_IMAGE=ghcr.io/baihufox3210/veilgate:latest in .env, then
 #   docker compose pull && docker compose up -d
 # Models are set up on the dashboard's Models page. .env is optional: copy
 # .env.example to change ports or other advanced settings.
 services:
   gateway:
     build: .
-    image: ${UGEN_IMAGE:-ugen-ai-gateway}
+    image: ${VEILGATE_IMAGE:-veilgate}
     env_file:
       - path: .env
         required: false
@@ -16,9 +16,9 @@ services:
       HOST: ${GATEWAY_HOST:-0.0.0.0}
       PORT: ${GATEWAY_PORT:-7632}
       # Accounts, API keys and usage live here; the volume keeps them across rebuilds.
-      USAGE_DB_PATH: /app/data/ugen.db
+      USAGE_DB_PATH: /app/data/veilgate.db
     volumes:
-      - ugen-data:/app/data
+      - veilgate-data:/app/data
     # Host networking lets the gateway reach a model server on this machine at
     # localhost (for example Ollama on localhost:11434) with the same .env as
     # a local run. The dashboard is then on http://<host>:${GATEWAY_PORT:-7632}.
@@ -32,4 +32,4 @@ services:
 
 volumes:
   # Named volume: survives rebuilds and is writable by the container's user.
-  ugen-data:
+  veilgate-data:

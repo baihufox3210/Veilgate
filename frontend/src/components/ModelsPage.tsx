@@ -140,7 +140,7 @@ function ModelsPage({ onSaved }: { onSaved: () => void }) {
   }
 
   useEffect(() => {
-    apiFetch('/v1/ugen/models')
+    apiFetch('/v1/veilgate/models')
       .then(async response => response.ok ? apply(await response.json() as ModelsResponse) : setLoadError(await errorMessage(response)))
       .catch(() => setLoadError('Cannot reach the gateway'));
   }, []);
@@ -155,7 +155,7 @@ function ModelsPage({ onSaved }: { onSaved: () => void }) {
     const draft = draftFor(target);
     setProbe(target, { state: 'working' });
     try {
-      const response = await apiFetch(`/v1/ugen/models/${kind}`, {
+      const response = await apiFetch(`/v1/veilgate/models/${kind}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ target, base_url: draft.baseUrl, model: draft.model, ...(draft.apiKey ? { api_key: draft.apiKey } : {}) }),
       });
@@ -183,7 +183,7 @@ function ModelsPage({ onSaved }: { onSaved: () => void }) {
   async function save() {
     setSaving(true); setSaveState(null);
     try {
-      const response = await apiFetch('/v1/ugen/models', {
+      const response = await apiFetch('/v1/veilgate/models', {
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           local: connection(drafts!.local, 'local'), cloud: connection(drafts!.cloud, 'cloud'), cloud_enabled: cloudEnabled, analysis_mode: analysisMode, cloud_from: cloudFrom,

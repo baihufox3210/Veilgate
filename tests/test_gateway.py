@@ -4,13 +4,13 @@ from typing import Any
 
 import pytest
 
-from ugen_ai_gateway.analysis.policy import RoutingPolicy
-from ugen_ai_gateway.analysis.redaction import PLACEHOLDER_INSTRUCTION
-from ugen_ai_gateway.analysis.schemas import RequestAnalysis
-from ugen_ai_gateway.api.schemas import ChatRequest
-from ugen_ai_gateway.config import Settings
-from ugen_ai_gateway.services.errors import ModelNotFound
-from ugen_ai_gateway.services.gateway import ANALYSIS_BATCH_SEPARATOR, GatewayService
+from veilgate.analysis.policy import RoutingPolicy
+from veilgate.analysis.redaction import PLACEHOLDER_INSTRUCTION
+from veilgate.analysis.schemas import RequestAnalysis
+from veilgate.api.schemas import ChatRequest
+from veilgate.config import Settings
+from veilgate.services.errors import ModelNotFound
+from veilgate.services.gateway import ANALYSIS_BATCH_SEPARATOR, GatewayService
 
 
 class FakeProvider:
@@ -209,7 +209,7 @@ def test_with_ner_a_claim_the_model_cannot_point_to_does_not_keep_it_local() -> 
     """NER looks for names and places in every message before anything is
     sent; a vague "contains a name" from the analysis model, with nothing it
     can point to, no longer keeps a technical request local."""
-    from ugen_ai_gateway.analysis.pii import (
+    from veilgate.analysis.pii import (
         PersonalDataMatch,
         clear_registered_finders,
         register_finder,
@@ -873,7 +873,7 @@ def test_output_keeps_names_and_places_the_model_mentions() -> None:
     as a name) used to blank out words."""
     import re
 
-    from ugen_ai_gateway.analysis.pii import (
+    from veilgate.analysis.pii import (
         PersonalDataMatch,
         clear_registered_finders,
         register_finder,

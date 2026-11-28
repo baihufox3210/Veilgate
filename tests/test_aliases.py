@@ -5,15 +5,15 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tests.test_openai_api import EchoProvider, SimpleAnalyzer
-from ugen_ai_gateway.analysis.policy import RoutingPolicy
-from ugen_ai_gateway.api import access
-from ugen_ai_gateway.config import Settings
-from ugen_ai_gateway.dependencies import get_gateway_service
-from ugen_ai_gateway.main import create_app
-from ugen_ai_gateway.routing.config import (
+from veilgate.analysis.policy import RoutingPolicy
+from veilgate.api import access
+from veilgate.config import Settings
+from veilgate.dependencies import get_gateway_service
+from veilgate.main import create_app
+from veilgate.routing.config import (
     config_from_settings,
 )
-from ugen_ai_gateway.services.gateway import GatewayService
+from veilgate.services.gateway import GatewayService
 
 HI = [{"role": "user", "content": "hi"}]
 
@@ -28,9 +28,7 @@ def aliased(monkeypatch) -> Any:
         cloud_api_key="cloud-key",
     )
     for module in ("access",):
-        monkeypatch.setattr(
-            f"ugen_ai_gateway.api.{module}.get_settings", lambda: settings
-        )
+        monkeypatch.setattr(f"veilgate.api.{module}.get_settings", lambda: settings)
     access.rate_limiter.clear()
     local, cloud = EchoProvider("local"), EchoProvider("cloud")
     service = GatewayService(
@@ -57,14 +55,14 @@ def test_alias_replaces_the_model_name_everywhere_clients_look(aliased: Any) -> 
     assert "qwen2.5:7b" not in ids and "gpt-real" not in ids
 
     raw = client.chat.completions.with_raw_response.create(
-        model="ugen-local", messages=HI
+        model="veilgate-local", messages=HI
     )
     assert raw.parse().model == "house-model"
-    assert raw.headers["x-ugen-model"] == "house-model"
+    assert raw.headers["x-veilgate-model"] == "house-model"
     # The provider is still called with the real model name.
     assert local.calls[-1]["model"] == "qwen2.5:7b"
 
-    config = http.get("/v1/ugen/config").json()
+    config = http.get("/v1/veilgate/config").json()
     assert config["local_model"] == "house-model"
     assert config["cloud_model"] == "smart"
 
@@ -73,14 +71,14 @@ def test_alias_and_real_name_both_select_the_model(aliased: Any) -> None:
     client, _, _, cloud = aliased
     for name in ("smart", "gpt-real"):
         raw = client.chat.completions.with_raw_response.create(model=name, messages=HI)
-        assert raw.headers["x-ugen-provider"] == "cloud"
+        assert raw.headers["x-veilgate-provider"] == "cloud"
         assert cloud.calls[-1]["model"] == "gpt-real"
 
 
 def test_streamed_events_use_the_alias(aliased: Any) -> None:
     _, http, _, _ = aliased
     lines = http.post(
-        "/v1/ugen/chat/stream", json={"messages": HI, "provider_selection": "local"}
+        "/v1/veilgate/chat/stream", json={"messages": HI, "provider_selection": "local"}
     ).text.splitlines()
     assert '"model": "qwen2.5:7b"' not in "".join(lines)
     assert any('"model": "house-model"' in line for line in lines)

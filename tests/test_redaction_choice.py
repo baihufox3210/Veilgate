@@ -10,7 +10,7 @@ def _sent(env: AccountEnv) -> str:
 
 def _choose(env: AccountEnv, token: str, off: list[str]):
     return env.client.put(
-        "/v1/ugen/privacy/redaction", json={"off": off}, headers=bearer(token)
+        "/v1/veilgate/privacy/redaction", json={"off": off}, headers=bearer(token)
     )
 
 
@@ -21,7 +21,9 @@ def test_everything_is_redacted_until_an_account_switches_a_type_off(
     alice = env.token("alice")
     bob = env.token("bob")
 
-    shown = env.client.get("/v1/ugen/privacy/redaction", headers=bearer(alice)).json()
+    shown = env.client.get(
+        "/v1/veilgate/privacy/redaction", headers=bearer(alice)
+    ).json()
     assert (
         shown["off"] == [] and "email" in shown["types"] and "other" in shown["types"]
     )
@@ -40,7 +42,7 @@ def test_everything_is_redacted_until_an_account_switches_a_type_off(
     assert "alex@example.com" not in _sent(env)
 
     assert _choose(env, alice, ["nonsense"]).status_code == 422
-    assert env.client.get("/v1/ugen/privacy/redaction").status_code == 401
+    assert env.client.get("/v1/veilgate/privacy/redaction").status_code == 401
 
 
 def test_the_result_lists_what_was_replaced(monkeypatch) -> None:
@@ -60,7 +62,7 @@ def test_api_keys_have_their_own_choice_and_do_not_echo_values(monkeypatch) -> N
     env = AccountEnv(monkeypatch)
     alice = env.token("alice")
     created = env.client.post(
-        "/v1/ugen/keys", json={"name": "app"}, headers=bearer(alice)
+        "/v1/veilgate/keys", json={"name": "app"}, headers=bearer(alice)
     ).json()
     key = created["key"]
     assert created["redact_off"] == []
@@ -76,20 +78,22 @@ def test_api_keys_have_their_own_choice_and_do_not_echo_values(monkeypatch) -> N
 
     reply = ask()
     assert "alex@example.com" not in _sent(env)
-    redactions = reply["ugen"]["routing"]["redactions"]
+    redactions = reply["veilgate"]["routing"]["redactions"]
     assert redactions and all("value" not in item for item in redactions)
 
     changed = env.client.put(
-        f"/v1/ugen/keys/{created['id']}/redaction",
+        f"/v1/veilgate/keys/{created['id']}/redaction",
         json={"off": ["email"]},
         headers=bearer(alice),
     )
     assert changed.json()["off"] == ["email"]
     ask()
     assert "alex@example.com" in _sent(env)
-    listed = env.client.get("/v1/ugen/keys", headers=bearer(alice)).json()["data"]
+    listed = env.client.get("/v1/veilgate/keys", headers=bearer(alice)).json()["data"]
     assert listed[0]["redact_off"] == ["email"]
     missing = env.client.put(
-        "/v1/ugen/keys/key_missing/redaction", json={"off": []}, headers=bearer(alice)
+        "/v1/veilgate/keys/key_missing/redaction",
+        json={"off": []},
+        headers=bearer(alice),
     )
     assert missing.status_code == 404

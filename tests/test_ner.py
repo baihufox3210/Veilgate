@@ -4,8 +4,8 @@ from typing import Any
 
 import pytest
 
-from ugen_ai_gateway.analysis import ner
-from ugen_ai_gateway.services.errors import GatewayConfigurationError
+from veilgate.analysis import ner
+from veilgate.services.errors import GatewayConfigurationError
 
 
 class FakeAnalyzerEngine:
@@ -80,7 +80,7 @@ def test_the_assistants_own_name_is_not_masked(fake_presidio: Any) -> None:
         language="en", spacy_model="en_core_web_sm", score_threshold=0.5
     )
 
-    assert find("You are Kiri, the assistant of UGen") == []
+    assert find("You are Kiri, the assistant of Veilgate") == []
 
 
 def test_missing_presidio_gives_an_install_hint(monkeypatch) -> None:

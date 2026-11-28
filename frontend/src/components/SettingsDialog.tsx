@@ -52,7 +52,7 @@ function SsoAccountSection({ user, onUserChange }: { user: User; onUserChange: (
   const [state, setState] = useState<{ ok: boolean; message: string } | null>(null);
   const [working, setWorking] = useState(false);
   useEffect(() => {
-    apiFetch('/v1/ugen/auth/status', {}, '').then(async response => { if (response.ok) setSso((await response.json() as AuthStatus).sso ?? null); }).catch(() => undefined);
+    apiFetch('/v1/veilgate/auth/status', {}, '').then(async response => { if (response.ok) setSso((await response.json() as AuthStatus).sso ?? null); }).catch(() => undefined);
   }, []);
   // Nothing to link to until an administrator sets up single sign-on.
   if (!sso && !user.sso) return null;
@@ -69,7 +69,7 @@ function SsoAccountSection({ user, onUserChange }: { user: User; onUserChange: (
     if (!window.confirm(`Unlink ${provider}? You will sign in with your username and password.`)) return;
     setWorking(true); setState(null);
     try {
-      const response = await apiFetch('/v1/ugen/auth/me/sso', { method: 'DELETE' });
+      const response = await apiFetch('/v1/veilgate/auth/me/sso', { method: 'DELETE' });
       if (!response.ok) { setState({ ok: false, message: await errorMessage(response) }); return; }
       onUserChange(await response.json() as User);
       setState({ ok: true, message: 'Unlinked.' });
@@ -102,7 +102,7 @@ function PasswordSection({ hasPassword, onPasswordSet }: { hasPassword: boolean;
     if (form.next !== form.confirm) { setState({ ok: false, message: 'The new passwords do not match.' }); return; }
     setWorking(true); setState(null);
     try {
-      const response = await apiFetch('/v1/ugen/auth/me/password', {
+      const response = await apiFetch('/v1/veilgate/auth/me/password', {
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ current_password: form.current, new_password: form.next }),
       });
@@ -136,7 +136,7 @@ function AccountPage({ user, onUserChange, onSignOut, onAccountDeleted }: { user
   async function saveAvatar(image: string | null) {
     setSaving(true); setAvatarError('');
     try {
-      const response = await apiFetch('/v1/ugen/auth/me/avatar', {
+      const response = await apiFetch('/v1/veilgate/auth/me/avatar', {
         method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image }),
       });
       if (!response.ok) { setAvatarError(await errorMessage(response)); return; }
@@ -151,7 +151,7 @@ function AccountPage({ user, onUserChange, onSignOut, onAccountDeleted }: { user
     const confirmation = user.has_password === false ? { username: deletePassword } : { password: deletePassword };
     setSaving(true); setDeleteError('');
     try {
-      const response = await apiFetch('/v1/ugen/auth/me', {
+      const response = await apiFetch('/v1/veilgate/auth/me', {
         method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(confirmation),
       });
       if (response.status === 204) { onAccountDeleted(); return; }
@@ -181,11 +181,11 @@ function AccountPage({ user, onUserChange, onSignOut, onAccountDeleted }: { user
 
     <AppearanceSection/>
 
-    <PromptEditor title="Custom instructions" path="/v1/ugen/auth/me/instructions" maxLength={4000}
+    <PromptEditor title="Custom instructions" path="/v1/veilgate/auth/me/instructions" maxLength={4000}
       description="Added to every conversation you have here, after the administrators' system prompt: for example who you are or how you like answers. It is stored encrypted, and personal data in it is redacted before anything reaches a cloud model, like the rest of your messages."
       placeholder={'e.g. I am a nurse in Taipei. Answer in Traditional Chinese and keep it short.'}/>
 
-    <RedactionSettings title="Personal data to redact" path="/v1/ugen/privacy/redaction"
+    <RedactionSettings title="Personal data to redact" path="/v1/veilgate/privacy/redaction"
       description="Before a model sees your messages, each checked kind of personal data is replaced by a placeholder such as [EMAIL_1] and put back in the reply. Everything is checked by default. Uncheck a kind only if it is safe to share as written. This applies to your chats here; API keys have their own setting."/>
 
     <SsoAccountSection user={user} onUserChange={onUserChange}/>
@@ -222,12 +222,12 @@ function ApiKeysPage() {
   const [redactionKey, setRedactionKey] = useState<string | null>(null);
   const [redactionTypes, setRedactionTypes] = useState<string[]>([]);
   useEffect(() => {
-    apiFetch('/v1/ugen/redaction-types').then(async response => { if (response.ok) setRedactionTypes((await response.json() as { types: string[] }).types); }).catch(() => undefined);
+    apiFetch('/v1/veilgate/redaction-types').then(async response => { if (response.ok) setRedactionTypes((await response.json() as { types: string[] }).types); }).catch(() => undefined);
   }, []);
 
   const load = useCallback(async () => {
     try {
-      const response = await apiFetch('/v1/ugen/keys');
+      const response = await apiFetch('/v1/veilgate/keys');
       if (response.ok) { setKeys((await response.json() as { data: ApiKey[] }).data); setKeysError(''); }
       else { setKeys(null); setKeysError(await errorMessage(response)); }
     } catch { setKeys(null); setKeysError('Cannot reach the gateway'); }
@@ -240,7 +240,7 @@ function ApiKeysPage() {
     if (!form.name.trim() || working) return;
     setWorking(true);
     try {
-      const response = await apiFetch('/v1/ugen/keys', {
+      const response = await apiFetch('/v1/veilgate/keys', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           name: form.name.trim(), allow_cloud: form.allowCloud,
@@ -258,7 +258,7 @@ function ApiKeysPage() {
 
   async function revoke(key: ApiKey) {
     if (!window.confirm(`Revoke "${key.name}"? Apps using this key will lose access immediately.`)) return;
-    const response = await apiFetch(`/v1/ugen/keys/${encodeURIComponent(key.id)}`, { method: 'DELETE' });
+    const response = await apiFetch(`/v1/veilgate/keys/${encodeURIComponent(key.id)}`, { method: 'DELETE' });
     if (!response.ok) setKeysError(await errorMessage(response));
     await load();
   }
@@ -293,16 +293,16 @@ function ApiKeysPage() {
         <div className="key-usage"><b>{key.month_requests} req · {usd(key.month_cost_usd)}</b><small>{key.revoked_at ? `Revoked ${date(key.revoked_at)}` : `Last used ${date(key.last_used_at)}`}</small></div>
         {!key.revoked_at && <button className="text-action" onClick={() => setRedactionKey(current => current === key.id ? null : key.id)}>{key.redact_off.length ? `Redaction (${key.redact_off.length} off)` : 'Redaction'}</button>}
         {!key.revoked_at && <button className="text-action" onClick={() => revoke(key)}>Revoke</button>}
-        {redactionKey === key.id && <div className="key-redaction"><RedactionSettings title="Personal data to redact for this key" path={`/v1/ugen/keys/${encodeURIComponent(key.id)}/redaction`} initialOff={key.redact_off} types={redactionTypes}
+        {redactionKey === key.id && <div className="key-redaction"><RedactionSettings title="Personal data to redact for this key" path={`/v1/veilgate/keys/${encodeURIComponent(key.id)}/redaction`} initialOff={key.redact_off} types={redactionTypes}
           description="Requests made with this key replace each checked kind with a placeholder before a model sees it. Everything is checked by default."
           onSaved={off => setKeys(list => list && list.map(item => item.id === key.id ? { ...item, redact_off: off } : item))}/></div>}
       </li>)}</ul> : <p className="key-empty">No API keys yet.</p>}
-      <a className="audit-link" href={`${apiUrl}/v1/ugen/audit?format=csv`} onClick={async event => {
+      <a className="audit-link" href={`${apiUrl}/v1/veilgate/audit?format=csv`} onClick={async event => {
         event.preventDefault();
-        const response = await apiFetch('/v1/ugen/audit?format=csv');
+        const response = await apiFetch('/v1/veilgate/audit?format=csv');
         if (!response.ok) { setKeysError(await errorMessage(response)); return; }
         const url = URL.createObjectURL(await response.blob());
-        const link = Object.assign(document.createElement('a'), { href: url, download: 'ugen-audit.csv' });
+        const link = Object.assign(document.createElement('a'), { href: url, download: 'veilgate-audit.csv' });
         link.click(); URL.revokeObjectURL(url);
       }}>Export audit log (CSV)</a>
     </div>}
@@ -332,7 +332,7 @@ function SettingsDialog({ user, page, onPageChange, onUserChange, onSignOut, onA
       {current === 'tools' && <ToolsPage canShare={canManage}/>}
       {current === 'users' && <UsersPage currentUserId={user?.id ?? null}/>}
       {current === 'models' && <>
-        <PromptEditor first title="System prompt" path="/v1/ugen/system-prompt" maxLength={8000}
+        <PromptEditor first title="System prompt" path="/v1/veilgate/system-prompt" maxLength={8000}
           description="The top layer: added ahead of every request to every model, from the dashboard and the API alike, before each person's custom instructions and any conversation's own prompt, which add to it but never override it. Until saved, a default introduces the assistant as Kiri. Use it for house rules such as language, tone or topics to decline. Avoid personal data here: it is redacted like any other text."
           placeholder={'e.g. You are the assistant of Acme Clinic. Answer in Traditional Chinese and never give a diagnosis.'}/>
         <ModelsPage onSaved={onModelsSaved}/>

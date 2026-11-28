@@ -1,6 +1,6 @@
 import pytest
 
-from ugen_ai_gateway.analysis.pii import (
+from veilgate.analysis.pii import (
     PersonalDataMatch,
     clear_registered_finders,
     detect_personal_data,

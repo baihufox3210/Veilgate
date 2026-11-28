@@ -6,13 +6,13 @@ from fastapi import HTTPException, Request
 from fastapi.testclient import TestClient
 
 from tests.test_gateway import make_service
-from ugen_ai_gateway.api.routes import create_chat, health
-from ugen_ai_gateway.api.schemas import ChatRequest, ChatResponse, RoutingInfo
-from ugen_ai_gateway.config import Settings
-from ugen_ai_gateway.dependencies import get_gateway_service
-from ugen_ai_gateway.main import create_app
-from ugen_ai_gateway.services.gateway import GatewayService
-from ugen_ai_gateway.services.keys import Principal
+from veilgate.api.routes import create_chat, health
+from veilgate.api.schemas import ChatRequest, ChatResponse, RoutingInfo
+from veilgate.config import Settings
+from veilgate.dependencies import get_gateway_service
+from veilgate.main import create_app
+from veilgate.services.gateway import GatewayService
+from veilgate.services.keys import Principal
 
 
 def make_http_request() -> Request:
@@ -20,7 +20,7 @@ def make_http_request() -> Request:
         {
             "type": "http",
             "method": "POST",
-            "path": "/v1/ugen/chat",
+            "path": "/v1/veilgate/chat",
             "headers": [],
             "client": ("handler-test", 1234),
             "server": ("test-server", 80),
@@ -52,7 +52,7 @@ def test_health_returns_ok() -> None:
 
 
 def test_api_access_requires_key_and_applies_per_ip_rate_limit(monkeypatch) -> None:
-    routes_module = import_module("ugen_ai_gateway.api.access")
+    routes_module = import_module("veilgate.api.access")
     settings = Settings(
         gateway_api_key="secret",
         rate_limit_requests=1,
@@ -67,7 +67,7 @@ def test_api_access_requires_key_and_applies_per_ip_rate_limit(monkeypatch) -> N
             {
                 "type": "http",
                 "method": "POST",
-                "path": "/v1/ugen/chat",
+                "path": "/v1/veilgate/chat",
                 "headers": headers,
                 "client": ("test-client", 1234),
                 "server": ("test-server", 80),
@@ -90,7 +90,7 @@ def test_api_access_requires_key_and_applies_per_ip_rate_limit(monkeypatch) -> N
 
 
 def test_chat_handler_returns_gateway_response(monkeypatch) -> None:
-    routes_module = import_module("ugen_ai_gateway.api.routes")
+    routes_module = import_module("veilgate.api.routes")
     monkeypatch.setattr(routes_module, "authenticate", allow)
     expected = ChatResponse(
         model="m",
@@ -124,7 +124,7 @@ def test_chat_handler_returns_gateway_response(monkeypatch) -> None:
 def test_chat_handler_maps_errors_to_http(
     error: Exception, status_code: int, detail: str, monkeypatch
 ) -> None:
-    routes_module = import_module("ugen_ai_gateway.api.routes")
+    routes_module = import_module("veilgate.api.routes")
     monkeypatch.setattr(routes_module, "authenticate", allow)
     request = ChatRequest(messages=[{"role": "user", "content": "hi"}])
 

@@ -2,9 +2,9 @@ from types import SimpleNamespace
 from typing import Any
 
 from tests.test_accounts import AccountEnv, bearer
-from ugen_ai_gateway import dependencies
-from ugen_ai_gateway.config import Settings
-from ugen_ai_gateway.services.model_config import (
+from veilgate import dependencies
+from veilgate.config import Settings
+from veilgate.services.model_config import (
     StoredModels,
     from_settings,
     to_routing,
@@ -27,9 +27,9 @@ class ModelsEnv(AccountEnv):
         super().__init__(monkeypatch, **settings)
         for module in ("model_routes", "dependencies"):
             target = (
-                f"ugen_ai_gateway.api.{module}.get_settings"
+                f"veilgate.api.{module}.get_settings"
                 if module == "model_routes"
-                else "ugen_ai_gateway.dependencies.get_settings"
+                else "veilgate.dependencies.get_settings"
             )
             monkeypatch.setattr(target, lambda: self.settings)
         monkeypatch.setattr(dependencies, "get_usage_store", lambda: self.store)
@@ -39,11 +39,13 @@ class ModelsEnv(AccountEnv):
 
     def put(self, payload: dict[str, Any], token: str | None = None) -> Any:
         return self.client.put(
-            "/v1/ugen/models", json=payload, headers=bearer(token or self.admin)
+            "/v1/veilgate/models", json=payload, headers=bearer(token or self.admin)
         )
 
     def get(self, token: str | None = None) -> Any:
-        return self.client.get("/v1/ugen/models", headers=bearer(token or self.admin))
+        return self.client.get(
+            "/v1/veilgate/models", headers=bearer(token or self.admin)
+        )
 
 
 def test_only_administrators_see_or_change_models(monkeypatch) -> None:
@@ -51,7 +53,7 @@ def test_only_administrators_see_or_change_models(monkeypatch) -> None:
     member = env.token("bob")
     assert env.get(member).status_code == 403
     assert env.put(body(), member).status_code == 403
-    assert env.client.get("/v1/ugen/models").status_code == 403
+    assert env.client.get("/v1/veilgate/models").status_code == 403
 
 
 def test_saved_models_drive_the_gateway_without_a_restart(monkeypatch) -> None:
@@ -67,7 +69,7 @@ def test_saved_models_drive_the_gateway_without_a_restart(monkeypatch) -> None:
     )
     assert saved.status_code == 200, saved.text
 
-    config = env.client.get("/v1/ugen/config", headers=bearer(env.admin)).json()
+    config = env.client.get("/v1/veilgate/config", headers=bearer(env.admin)).json()
     assert config["local_model"] == "House"
     assert config["cloud_model"] == "Smart"
     assert config["cloud_enabled"] is True
@@ -179,20 +181,18 @@ def test_test_and_list_use_the_saved_key_unless_one_is_given(monkeypatch) -> Non
         used.append(kwargs["api_key"])
         return fake
 
-    monkeypatch.setattr(
-        "ugen_ai_gateway.api.model_routes.create_openai_client", factory
-    )
+    monkeypatch.setattr("veilgate.api.model_routes.create_openai_client", factory)
     probe = {
         "target": "cloud",
         "base_url": CLOUD["base_url"] + "/",
         "model": "gemini-a",
     }
     tested = env.client.post(
-        "/v1/ugen/models/test", json=probe, headers=bearer(env.admin)
+        "/v1/veilgate/models/test", json=probe, headers=bearer(env.admin)
     )
     assert tested.json()["ok"] is True
     listed = env.client.post(
-        "/v1/ugen/models/list",
+        "/v1/veilgate/models/list",
         json={**probe, "api_key": "typed-key"},
         headers=bearer(env.admin),
     )
@@ -201,7 +201,7 @@ def test_test_and_list_use_the_saved_key_unless_one_is_given(monkeypatch) -> Non
 
     # The saved key never goes to a different address.
     elsewhere = env.client.post(
-        "/v1/ugen/models/test",
+        "/v1/veilgate/models/test",
         json={**probe, "base_url": "https://evil.example/v1"},
         headers=bearer(env.admin),
     )
@@ -209,11 +209,11 @@ def test_test_and_list_use_the_saved_key_unless_one_is_given(monkeypatch) -> Non
     assert used == ["saved-key-9999", "typed-key"]
 
     monkeypatch.setattr(
-        "ugen_ai_gateway.api.model_routes.create_openai_client",
+        "veilgate.api.model_routes.create_openai_client",
         lambda **_: FakeClient(fail=True),
     )
     failed = env.client.post(
-        "/v1/ugen/models/test", json=probe, headers=bearer(env.admin)
+        "/v1/veilgate/models/test", json=probe, headers=bearer(env.admin)
     )
     assert failed.json() == {"ok": False, "error": "401 invalid api key"}
 
@@ -340,8 +340,8 @@ def test_incomplete_extra_models_and_bad_rules_are_refused(monkeypatch) -> None:
 
 
 def test_cloud_from_complex_keeps_moderate_requests_local(monkeypatch) -> None:
-    from ugen_ai_gateway.analysis.schemas import RequestAnalysis
-    from ugen_ai_gateway.routing.engine import RuleEngine
+    from veilgate.analysis.schemas import RequestAnalysis
+    from veilgate.routing.engine import RuleEngine
 
     def route(cloud_from: str, complexity: str) -> str:
         stored = StoredModels.model_validate(

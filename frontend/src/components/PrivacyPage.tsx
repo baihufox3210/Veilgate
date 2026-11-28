@@ -20,7 +20,7 @@ function PrivacyPage() {
   function apply(privacy: Privacy) { setData(privacy); setRules(privacy.rules); }
 
   useEffect(() => {
-    apiFetch('/v1/ugen/privacy')
+    apiFetch('/v1/veilgate/privacy')
       .then(async response => response.ok ? apply(await response.json() as Privacy) : setError(await errorMessage(response)))
       .catch(() => setError('Cannot reach the gateway'));
   }, []);
@@ -33,7 +33,7 @@ function PrivacyPage() {
   async function save() {
     setSaving(true); setSaveState(null);
     try {
-      const response = await apiFetch('/v1/ugen/privacy', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(settings()) });
+      const response = await apiFetch('/v1/veilgate/privacy', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(settings()) });
       if (!response.ok) { setSaveState({ ok: false, message: await errorMessage(response) }); return; }
       apply(await response.json() as Privacy);
       setSaveState({ ok: true, message: 'Saved. New requests use these rules.' });
@@ -43,7 +43,7 @@ function PrivacyPage() {
   async function tryIt() {
     setPreviewError(''); setPreview(null);
     try {
-      const response = await apiFetch('/v1/ugen/privacy/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: sample, settings: settings() }) });
+      const response = await apiFetch('/v1/veilgate/privacy/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: sample, settings: settings() }) });
       if (!response.ok) { setPreviewError(await errorMessage(response)); return; }
       setPreview(await response.json() as Preview);
     } catch { setPreviewError('Cannot reach the gateway'); }

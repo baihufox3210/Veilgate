@@ -14,9 +14,9 @@ import uvicorn
 from openai.types.chat import ChatCompletion
 
 from tests.test_accounts import AccountEnv, bearer
-from ugen_ai_gateway.config import Settings, get_settings
-from ugen_ai_gateway.services.tools.builtin import calculate
-from ugen_ai_gateway.services.tools.netguard import (
+from veilgate.config import Settings, get_settings
+from veilgate.services.tools.builtin import calculate
+from veilgate.services.tools.netguard import (
     BlockedDestination,
     check_url,
     host_is_allowed,
@@ -124,7 +124,7 @@ class Script:
 
 
 def make(env: AccountEnv, token: str, path: str, **body: Any) -> Any:
-    return env.client.post(f"/v1/ugen/{path}", json=body, headers=bearer(token))
+    return env.client.post(f"/v1/veilgate/{path}", json=body, headers=bearer(token))
 
 
 # -- the tools themselves -------------------------------------------------
@@ -234,19 +234,19 @@ def test_an_http_tool_is_made_run_and_kept_private(
     assert _Handler.seen[-1] == {"path": "/orders/A%201?verbose=yes", "token": "s3cret"}
 
     # Bob sees nothing of it and cannot use, change or delete it.
-    catalog = env.client.get("/v1/ugen/tools", headers=bearer(bob)).json()
+    catalog = env.client.get("/v1/veilgate/tools", headers=bearer(bob)).json()
     assert catalog["tools"] == []
     assert make(env, bob, "tools/run", name="orders").status_code == 404
     assert (
         env.client.delete(
-            f"/v1/ugen/tools/{tool['id']}", headers=bearer(bob)
+            f"/v1/veilgate/tools/{tool['id']}", headers=bearer(bob)
         ).status_code
         == 404
     )
 
     # Editing without retyping the secret keeps it.
     edited = env.client.put(
-        f"/v1/ugen/tools/{tool['id']}",
+        f"/v1/veilgate/tools/{tool['id']}",
         json={
             "name": "orders",
             "url": f"{web}/orders/{{order_id}}",
@@ -258,7 +258,9 @@ def test_an_http_tool_is_made_run_and_kept_private(
     make(env, alice, "tools/run", name="orders", arguments={"order_id": "7"})
     assert _Handler.seen[-1]["token"] == "s3cret"
 
-    deleted = env.client.delete(f"/v1/ugen/tools/{tool['id']}", headers=bearer(alice))
+    deleted = env.client.delete(
+        f"/v1/veilgate/tools/{tool['id']}", headers=bearer(alice)
+    )
     assert deleted.json() == {"deleted": True}
     assert make(env, alice, "tools/run", name="orders").status_code == 404
 
@@ -286,7 +288,10 @@ def test_a_tool_can_be_tried_before_it_is_saved(monkeypatch, local_hosts, web) -
         == 400
     )
     # Nothing was saved.
-    assert env.client.get("/v1/ugen/tools", headers=bearer(alice)).json()["tools"] == []
+    assert (
+        env.client.get("/v1/veilgate/tools", headers=bearer(alice)).json()["tools"]
+        == []
+    )
 
     # Editing a saved tool: a header left empty uses the stored secret.
     saved = make(
@@ -317,7 +322,9 @@ def test_mcp_tool_schemas_are_listed_for_the_trying_forms(
     alice = env.token("alice")
     make(env, alice, "mcp-servers", name="demo", url=mcp_url)
 
-    server = env.client.get("/v1/ugen/tools", headers=bearer(alice)).json()["mcp"][0]
+    server = env.client.get("/v1/veilgate/tools", headers=bearer(alice)).json()["mcp"][
+        0
+    ]
 
     word_count = next(t for t in server["tools"] if t["name"] == "demo__word_count")
     assert word_count["parameters"]["properties"]["text"]["type"] == "string"
@@ -350,13 +357,13 @@ def test_an_administrator_can_share_with_everyone(
     shared = make(env, admin, "tools", name="status", url=f"{web}/x", shared=True)
     assert shared.status_code == 200 and shared.json()["shared"] is True
 
-    seen = env.client.get("/v1/ugen/tools", headers=bearer(bob)).json()["tools"]
+    seen = env.client.get("/v1/veilgate/tools", headers=bearer(bob)).json()["tools"]
     assert [tool["name"] for tool in seen] == ["status"]
     assert seen[0]["editable"] is False
     assert make(env, bob, "tools/run", name="status").json()["ok"] is True
     assert (
         env.client.delete(
-            f"/v1/ugen/tools/{shared.json()['id']}", headers=bearer(bob)
+            f"/v1/veilgate/tools/{shared.json()['id']}", headers=bearer(bob)
         ).status_code
         == 403
     )
@@ -380,7 +387,9 @@ def test_tools_can_be_turned_off(monkeypatch) -> None:
         env = AccountEnv(monkeypatch)
         alice = env.token("alice")
         assert (
-            env.client.get("/v1/ugen/tools", headers=bearer(alice)).json()["enabled"]
+            env.client.get("/v1/veilgate/tools", headers=bearer(alice)).json()[
+                "enabled"
+            ]
             is False
         )
         assert make(env, alice, "tools/run", name="calculator").status_code == 403
@@ -447,7 +456,7 @@ def test_tool_events_are_streamed_and_audited(monkeypatch, local_hosts, web) -> 
     )
 
     streamed = env.client.post(
-        "/v1/ugen/chat/stream",
+        "/v1/veilgate/chat/stream",
         json={
             "messages": [{"role": "user", "content": "please design a system"}],
             "tools": ["calculator"],
@@ -526,7 +535,9 @@ def test_an_agent_is_private_to_its_owner(monkeypatch) -> None:
     make(env, alice, "agents", name="mine")
 
     assert env.chat(bob, agent="mine").status_code == 404
-    assert env.client.get("/v1/ugen/tools", headers=bearer(bob)).json()["agents"] == []
+    assert (
+        env.client.get("/v1/veilgate/tools", headers=bearer(bob)).json()["agents"] == []
+    )
 
 
 def test_the_openai_api_runs_an_agent_by_model_name(monkeypatch) -> None:
@@ -611,12 +622,12 @@ def test_an_mcp_server_offers_its_tools(monkeypatch, local_hosts, mcp_url) -> No
     assert tool_message["content"] == "4"
 
     refreshed = env.client.post(
-        f"/v1/ugen/mcp-servers/{server['id']}/refresh", headers=bearer(alice)
+        f"/v1/veilgate/mcp-servers/{server['id']}/refresh", headers=bearer(alice)
     )
     assert refreshed.status_code == 200
     assert (
         env.client.delete(
-            f"/v1/ugen/mcp-servers/{server['id']}", headers=bearer(alice)
+            f"/v1/veilgate/mcp-servers/{server['id']}", headers=bearer(alice)
         ).status_code
         == 200
     )
