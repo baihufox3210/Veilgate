@@ -892,7 +892,7 @@ button:focus-visible,a:focus-visible,textarea:focus-visible{outline:3px solid #7
 .model-card.dragging{opacity:.45}
 .model-card.drop-target{border-color:#5aa584;box-shadow:0 0 0 3px #78b99a33}
 .model-head{display:flex;align-items:center;gap:8px}
-.drag-handle{flex:none;border:0;border-radius:6px;padding:4px 3px;background:none;color:#9bb1a8;font-size:14px;letter-spacing:-3px;line-height:1;cursor:grab}
+.drag-handle{display:grid;flex:none;place-items:center;width:22px;height:26px;border:0;border-radius:6px;padding:0;background:none;color:#9bb1a8;line-height:0;cursor:grab}
 .drag-handle:hover{color:#20594b;background:#f0f8f4}
 .drag-handle:active{cursor:grabbing}
 .drag-handle:focus-visible{outline:3px solid #78b99a66}

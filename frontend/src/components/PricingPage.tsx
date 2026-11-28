@@ -78,7 +78,6 @@ function PricingPage() {
 
   return <div className="settings-section pricing-page">
     <h3>Model prices</h3>
-    <p>Cost and savings use these prices ({data.unit}). A price typed on a model above wins; otherwise your prices below, then the built-in list. Names are matched loosely, so a model behind a proxy (<code>anthropic/claude-haiku-5-5</code>, a dated version, a cloud-platform name) still finds its price. A model found nowhere is reported as having no price and counts as no saving.</p>
 
     {unknownUsed.length > 0 && <div className="pricing-warning" role="status"><b>No price for {unknownUsed.map(item => item.model).join(', ')}</b>
       <span>These models answered requests, but no price is known, so they count as no saving.</span>

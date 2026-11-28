@@ -10,7 +10,7 @@ const EXAMPLE: Record<string, string> = {
 };
 
 type Props = {
-  title: string; description: string;
+  title: string; description?: string;
   /** GET returns { types, off }; PUT takes { off }. */
   path: string; first?: boolean;
   /** Called with the new list after it is saved. */
@@ -53,7 +53,7 @@ function RedactionSettings({ title, description, path, first = false, onSaved, i
 
   return <div className={`settings-section redaction-settings${first ? ' first' : ''}`}>
     <h3>{title}</h3>
-    <p>{description}</p>
+    {description && <p>{description}</p>}
     {types && off && <div className="redaction-grid">{types.map(type => <label key={type} className={current.includes(type) ? 'off' : ''}>
       <input type="checkbox" checked={!current.includes(type)} onChange={() => toggle(type)}/>
       <span><b>{DATA_LABEL[type] ?? type}</b><small>{EXAMPLE[type] ?? ''}</small></span>
