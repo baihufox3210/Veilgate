@@ -4,19 +4,16 @@ A privacy-first LLM gateway. Personal data is redacted before a request leaves
 for a cloud model and restored in the answer; simple requests stay on a local
 model, hard ones go to the cloud; every request is audited in a hash chain.
 
-This is a Rust rewrite of [Veilgate](https://github.com/baihufox3210/Veilgate)
-with the **same HTTP API, SQLite schema, environment variables, `routing.yaml`, encrypted
-secrets (`enc:v1:` + `secret.key`) and audit chain**. A database created by the
-Python version opens as is. The API reference, routing behavior and privacy
-rules in the original README apply unchanged; `MIGRATION_NOTES.md` lists the few
-deliberate differences (default port 7126, no `/docs`, no Presidio NER, ...).
+It exposes an OpenAI-compatible HTTP API, stores accounts, usage and the audit
+chain in SQLite, routes with `routing.yaml`, and keeps provider keys encrypted
+(`enc:v1:` + `secret.key`).
 
 ## Quick start
 
 ### Docker
 
-The dashboard (`frontend/`) is the unchanged one from the Python project; copy
-that directory next to the `Dockerfile` before building.
+The image builds the dashboard from `frontend/` (`package.json`,
+`package-lock.json` and the sources), so they must be there before building.
 
 ```bash
 cp .env.example .env        # optional

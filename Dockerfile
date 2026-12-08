@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-# Build the dashboard (the unchanged frontend/ of the Python project).
+# Build the dashboard.
 # Built on the build machine's platform: the output is the same for every image.
 FROM --platform=$BUILDPLATFORM node:22-slim AS dashboard
 WORKDIR /frontend
