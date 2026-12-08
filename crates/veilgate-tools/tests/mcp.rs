@@ -7,9 +7,7 @@ use veilgate_store::repo::tools::ToolItem;
 use veilgate_tools::mcp_tool::{call_mcp_tool, discover, tool_name};
 use veilgate_tools::{ToolSettings, build_toolset};
 
-#[path = "../examples/mcp_demo_server.rs"]
-#[allow(dead_code, clippy::duplicated_attributes)]
-mod demo;
+use veilgate_tools::demo_server as demo;
 
 fn settings() -> ToolSettings {
     ToolSettings {

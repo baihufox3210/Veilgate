@@ -6,9 +6,7 @@ use std::sync::Arc;
 use wiremock::matchers::method;
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-#[path = "../../veilgate-tools/examples/mcp_demo_server.rs"]
-#[allow(dead_code, clippy::duplicated_attributes)]
-mod demo;
+use veilgate_tools::demo_server as demo;
 
 fn local_hosts(settings: &mut veilgate_config::settings::Settings) {
     settings.tool_allowed_hosts = "127.0.0.1,localhost".into();

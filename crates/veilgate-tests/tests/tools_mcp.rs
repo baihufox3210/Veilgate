@@ -5,9 +5,7 @@ use serde_json::{Value, json};
 use wiremock::matchers::{body_string_contains, method, path};
 use wiremock::{Mock, ResponseTemplate};
 
-#[path = "../../veilgate-tools/examples/mcp_demo_server.rs"]
-#[allow(dead_code, clippy::duplicated_attributes)]
-mod demo;
+use veilgate_tools::demo_server as demo;
 
 async fn serve_demo() -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

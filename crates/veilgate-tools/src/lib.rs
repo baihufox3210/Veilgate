@@ -1,4 +1,6 @@
 pub mod builtin;
+#[cfg(feature = "demo")]
+pub mod demo_server;
 pub mod http_tool;
 pub mod mcp_tool;
 pub mod netguard;

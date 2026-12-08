@@ -29,9 +29,18 @@ encoding_rs = "0.8"
 futures-util = { workspace = true }
 indexmap = "2"
 
+axum = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+
+[features]
+demo = ["dep:axum", "dep:serde", "rmcp/server", "rmcp/macros", "rmcp/transport-streamable-http-server"]
+
+[[example]]
+name = "mcp_demo_server"
+required-features = ["demo"]
+
 [dev-dependencies]
 tempfile = "3"
-rmcp = { version = "3", features = ["server", "macros", "transport-streamable-http-server"] }
 axum = { workspace = true }
-serde = { workspace = true }
 tokio-util = "0.7"
+veilgate-tools = { path = ".", features = ["demo"] }

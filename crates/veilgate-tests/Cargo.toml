@@ -22,4 +22,4 @@ wiremock = { workspace = true }
 futures-util = { workspace = true }
 tempfile = "3"
 tokio-util = "0.7"
-rmcp = { version = "3", features = ["server", "macros", "transport-streamable-http-server"] }
+veilgate-tools = { path = "../veilgate-tools", features = ["demo"] }

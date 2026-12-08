@@ -42,6 +42,6 @@ http-body-util = "0.1"
 wiremock = { workspace = true }
 async-trait = { workspace = true }
 tempfile = "3"
-rmcp = { version = "3", features = ["server", "macros", "transport-streamable-http-server"] }
+veilgate-tools = { path = "../veilgate-tools", features = ["demo"] }
 tokio-util = "0.7"
 serde = { workspace = true }
