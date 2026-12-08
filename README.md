@@ -12,8 +12,8 @@ chain in SQLite, routes with `routing.yaml`, and keeps provider keys encrypted
 
 ### Docker
 
-The image builds the dashboard from `frontend/` (`package.json`,
-`package-lock.json` and the sources), so they must be there before building.
+The image compiles the dashboard in `frontend/` (a Dioxus app built to
+WebAssembly) and serves it from the gateway's port.
 
 ```bash
 cp .env.example .env        # optional
@@ -72,6 +72,10 @@ All settings are environment variables; see `.env.example` for the common ones
 | `veilgate-tests` | end-to-end tests against mock model servers |
 
 ## Development
+
+To build the dashboard by hand (needs the `wasm32-unknown-unknown` target and
+`wasm-bindgen-cli` 0.2.130), run `frontend/build.sh`; the output is
+`frontend/dist`, which `STATIC_DIR` points at.
 
 ```bash
 cargo fmt --all --check

@@ -7,5 +7,5 @@ data/
 *.db-shm
 *.db-wal
 secret.key
-frontend/node_modules
+frontend/target
 frontend/dist

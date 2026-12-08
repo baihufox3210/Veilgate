@@ -5,7 +5,7 @@ on:
     branches: [main]
     tags: ['v*']
   pull_request:
-    paths: [Dockerfile, Cargo.toml, Cargo.lock, crates/**, frontend/package*.json, .github/workflows/docker.yml]
+    paths: [Dockerfile, Cargo.toml, Cargo.lock, crates/**, frontend/**, .github/workflows/docker.yml]
   workflow_dispatch:
 
 permissions:

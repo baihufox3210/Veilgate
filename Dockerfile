@@ -1,18 +1,18 @@
 # syntax=docker/dockerfile:1
 
-# Build the dashboard.
+# Build the dashboard (Rust compiled to WebAssembly).
 # Built on the build machine's platform: the output is the same for every image.
-FROM --platform=$BUILDPLATFORM node:22-slim AS dashboard
+FROM --platform=$BUILDPLATFORM rust:1-slim-bookworm AS dashboard
+RUN rustup target add wasm32-unknown-unknown \
+    && cargo install wasm-bindgen-cli --version 0.2.130 --locked
 WORKDIR /frontend
-COPY frontend/package.json frontend/package-lock.json ./
-RUN npm ci
 COPY frontend/ ./
-RUN npm run build
+RUN ./build.sh
 
 # Build the gateway.
 FROM rust:1-slim-bookworm AS builder
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends build-essential pkg-config \
+    && apt-get install -y --no-install-recommends build-essential pkg-config libssl-dev \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY Cargo.toml Cargo.lock rust-toolchain.toml rustfmt.toml ./
@@ -25,7 +25,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 # The gateway serves the API and the built dashboard from one port.
 FROM debian:bookworm-slim
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl \
+    && apt-get install -y --no-install-recommends ca-certificates curl libssl3 \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=builder /usr/local/bin/veilgate /usr/local/bin/veilgate

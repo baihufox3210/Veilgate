@@ -40,16 +40,15 @@ jobs:
 
   dashboard:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: frontend
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - run: npm ci
-      - name: Type-check and build
-        run: npm run build
+          targets: wasm32-unknown-unknown
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: frontend
+      - run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      - run: cargo clippy --manifest-path frontend/Cargo.toml --target wasm32-unknown-unknown --locked -- -D warnings
+      - run: frontend/build.sh
