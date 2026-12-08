@@ -17,7 +17,7 @@ pub async fn mark_api_prefix(mut request: Request, next: Next) -> Response {
     next.run(request).await
 }
 
-const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self'; \
+const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; \
 style-src 'self' 'unsafe-inline'; font-src 'self' data:; \
 img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; \
 base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
