@@ -24,6 +24,15 @@ pub enum ProviderError {
 }
 
 impl ProviderError {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Status { .. } => "Status",
+            Self::Connection(_) => "Connection",
+            Self::Timeout(_) => "Timeout",
+            Self::Api(_) => "Api",
+        }
+    }
+
     pub fn status_code(&self) -> Option<u16> {
         match self {
             Self::Status { status, .. } => Some(*status),

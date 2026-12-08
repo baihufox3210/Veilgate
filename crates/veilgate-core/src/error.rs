@@ -33,6 +33,22 @@ pub enum GatewayError {
 }
 
 impl GatewayError {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Configuration(_) => "Configuration",
+            Self::InvalidChatRequest(_) => "InvalidChatRequest",
+            Self::RequestTooLarge(_) => "RequestTooLarge",
+            Self::PrivacyRedaction(_) => "PrivacyRedaction",
+            Self::ModelNotFound(_) => "ModelNotFound",
+            Self::PolicyViolation(_) => "PolicyViolation",
+            Self::ProviderUnavailable(_) => "ProviderUnavailable",
+            Self::ProviderTimeout(_) => "ProviderTimeout",
+            Self::ProviderRequest { .. } => "ProviderRequest",
+            Self::ProviderOutage { .. } => "ProviderOutage",
+            Self::Unexpected(_) => "Unexpected",
+        }
+    }
+
     pub fn status_code(&self) -> Option<u16> {
         match self {
             Self::ProviderRequest { status_code, .. }
