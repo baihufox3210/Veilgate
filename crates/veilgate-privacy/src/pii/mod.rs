@@ -158,6 +158,20 @@ pub static DETECTORS: LazyLock<Vec<Detector>> = LazyLock::new(|| {
         ),
         Detector::new("address", "ADDRESS", TAIWAN_ADDRESS_PATTERN, None),
         Detector::new("address", "ADDRESS", STREET_ADDRESS_PATTERN, None),
+        Detector::new(
+            "person_name",
+            "PERSON_NAME",
+            &format!(
+                r"{CHINESE_NAME_CUE}\s*[:：]?\s*(?P<value>{CHINESE_SURNAME}{CHINESE_GIVEN_NAME})"
+            ),
+            None,
+        ),
+        Detector::new(
+            "person_name",
+            "PERSON_NAME",
+            &format!(r"(?P<value>{CHINESE_SURNAME}{CHINESE_GIVEN_NAME})(?={CHINESE_NAME_TITLE})"),
+            None,
+        ),
     ]
 });
 
@@ -172,6 +186,7 @@ pub const TYPE_ORDER: &[&str] = &[
     "nhi_card",
     "credit_card",
     "address",
+    "person_name",
     "api_key",
     "jwt",
     "private_key",

@@ -213,8 +213,8 @@ fn keyword_stays_readable_when_only_the_value_is_redacted() {
 #[test]
 fn additional_values_are_redacted_inside_chinese_text() {
     assert_eq!(
-        redact_personal_data("我叫王小明，住台北", &strs(&["王小明"])),
-        "我叫[PERSONAL_DATA]，住台北"
+        redact_personal_data("朋友小明，住台北", &strs(&["小明"])),
+        "朋友[PERSONAL_DATA]，住台北"
     );
 }
 
@@ -229,30 +229,60 @@ fn additional_ascii_values_still_respect_word_boundaries() {
 #[test]
 fn registered_finders_extend_detection() {
     let _guard = testing::lock();
-    let names: Finder = Arc::new(|text: &str| match text.find("王小明") {
+    let names: Finder = Arc::new(|text: &str| match text.find("Kiki") {
         None => vec![],
         Some(start) => vec![PersonalDataMatch::new(
-            "person_name",
-            "PERSON",
+            "nickname",
+            "NICKNAME",
             start,
-            start + "王小明".len(),
-            "王小明",
+            start + "Kiki".len(),
+            "Kiki",
         )],
     });
-    register_finder(names, strs(&["person_name"]));
+    register_finder(names, strs(&["nickname"]));
     let result = std::panic::catch_unwind(|| {
         assert_eq!(
-            detect_personal_data("王小明 alex@example.com"),
-            strs(&["email", "person_name"])
+            detect_personal_data("Kiki alex@example.com"),
+            strs(&["email", "nickname"])
         );
-        assert!(supported_types().contains("person_name"));
-        assert_eq!(redact_personal_data("我是王小明", &[]), "我是[PERSON]");
+        assert!(supported_types().contains("nickname"));
+        assert_eq!(redact_personal_data("I am Kiki", &[]), "I am [NICKNAME]");
     });
     clear_registered_finders();
     if let Err(panic) = result {
         std::panic::resume_unwind(panic);
     }
-    assert!(!supported_types().contains("person_name"));
+    assert!(!supported_types().contains("nickname"));
+}
+
+#[test]
+fn chinese_names_are_found_from_context() {
+    let cases: &[(&str, &[&str])] = &[
+        ("我叫王小明，住在台北", &["王小明"]),
+        ("姓名：陳美玲", &["陳美玲"]),
+        ("病患林志豪今天回診", &["林志豪"]),
+        ("請轉交給歐陽娜娜小姐", &["歐陽娜娜"]),
+        ("張大衛先生和李雅婷醫師都到了", &["張大衛", "李雅婷"]),
+        ("我是學生", &[]),
+        ("陳先生來電", &[]),
+        ("今天天氣很好", &[]),
+    ];
+    for (text, expected) in cases {
+        let found: Vec<String> = find_personal_data(text, &FindOptions::structured_only())
+            .into_iter()
+            .filter(|m| m.kind == "person_name")
+            .map(|m| m.value)
+            .collect();
+        assert_eq!(&found, expected, "{text}");
+    }
+}
+
+#[test]
+fn chinese_names_are_redacted() {
+    assert_eq!(
+        redact_personal_data("我叫王小明，手機 0912-345-678", &[]),
+        "我叫[PERSON_NAME]，手機 [TAIWAN_MOBILE]"
+    );
 }
 
 #[test]
