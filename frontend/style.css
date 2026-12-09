@@ -914,3 +914,6 @@ button:focus-visible,a:focus-visible,textarea:focus-visible{outline:3px solid #7
 .privacy-lens mark{border-radius:4px;padding:0 3px;background:#fde8c8;color:#7a4b00}
 .privacy-lens mark.placeholder{background:#dcefe6;color:#1f5a44;font-family:ui-monospace,monospace;font-size:11px}
 @container workspace (max-width:760px){.privacy-lens{grid-template-columns:1fr}}
+.demo-scenarios{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:8px}
+.demo-chip{border:1px solid #d9e7e1;border-radius:999px;padding:4px 10px;background:#f4faf7;color:#21483a;font-size:11px;cursor:pointer;transition:border-color .2s,background .2s}
+.demo-chip:hover{border-color:#9cc8b4;background:#e8f4ee}
