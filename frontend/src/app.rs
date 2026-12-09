@@ -23,8 +23,8 @@ use crate::shared::IMPORT_STORAGE;
 use crate::sidebar::Sidebar;
 use crate::store::{forget_local_history, use_store, Store};
 use crate::types::{
-    ChatResult, Conversation, ConversationMemory, ConversationTurn, Phase, PiiState, Provider,
-    Routing, SettingsPage, SyncStatus, ToolCall, ToolOption,
+    ChatResult, Conversation, ConversationMemory, ConversationTurn, Phase, PiiState, PrivacyView,
+    Provider, Routing, SettingsPage, SyncStatus, ToolCall, ToolOption,
 };
 use crate::util::{
     local_get, local_set, now_ms, random_hex, session_get, session_remove, sleep, window,
@@ -70,6 +70,7 @@ struct Ui {
     analysis_source: Signal<Option<String>>,
     fallback_from: Signal<Option<Provider>>,
     injection_signals: Signal<Vec<String>>,
+    privacy_view: Signal<Option<PrivacyView>>,
     error: Signal<String>,
     view: Signal<View>,
     drawer_open: Signal<bool>,
@@ -512,6 +513,7 @@ async fn send_turn(
     ui.analysis_source.set(None);
     ui.fallback_from.set(None);
     ui.injection_signals.set(Vec::new());
+    ui.privacy_view.set(None);
     ui.error.set(String::new());
 
     let Ok(controller) = AbortController::new() else {
@@ -572,6 +574,11 @@ async fn send_turn(
             ui.provider.set(Some(result.provider()));
             ui.model.set(result.model.clone());
             ui.pii.set(Some(PiiState::from_result(&result)));
+            ui.privacy_view.set(Some(PrivacyView {
+                prompt: user_text.clone(),
+                reply: result.content.clone(),
+                masked: result.routing.redactions.clone().unwrap_or_default(),
+            }));
             ui.analysis_source
                 .set(result.routing.analysis_source.clone());
             ui.fallback_from.set(
@@ -663,6 +670,7 @@ pub fn App(
         analysis_source: use_signal(|| None),
         fallback_from: use_signal(|| None),
         injection_signals: use_signal(Vec::new),
+        privacy_view: use_signal(|| None),
         error: use_signal(String::new),
         view: use_signal(|| View::Chat),
         drawer_open: use_signal(|| false),
@@ -1203,6 +1211,7 @@ pub fn App(
                         analysis_source: (ui.analysis_source)(),
                         fallback_from: (ui.fallback_from)(),
                         injection_signals: (ui.injection_signals)(),
+                        privacy_view: (ui.privacy_view)(),
                     }
                     MonitorPanel { conversations: conversations.clone(), phase, refresh_key: (ui.stats_version)(), log: (ui.request_log)(), on_clear_log: move |_| ui_mut.request_log.set(Vec::new()) }
                 }

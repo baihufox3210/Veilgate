@@ -60,6 +60,13 @@ pub struct Redaction {
     pub value: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct PrivacyView {
+    pub prompt: String,
+    pub reply: String,
+    pub masked: Vec<Redaction>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct Routing {
     #[serde(default)]

@@ -1,7 +1,7 @@
 use dioxus::prelude::*;
 
 use crate::request_log::data_label;
-use crate::types::{Phase, PiiState, Provider};
+use crate::types::{Phase, PiiState, PrivacyView, Provider};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ModelsStatus {
@@ -24,6 +24,68 @@ fn pii_summary(pii: &PiiState) -> String {
         )
     } else {
         format!("{types} · handled by the privacy policy")
+    }
+}
+
+fn segments(text: &str, needles: &[String]) -> Vec<(String, bool)> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    loop {
+        let next = needles
+            .iter()
+            .filter(|n| !n.is_empty())
+            .filter_map(|n| rest.find(n.as_str()).map(|i| (i, n.len())))
+            .min_by_key(|&(i, len)| (i, std::cmp::Reverse(len)));
+        let Some((start, len)) = next else {
+            break;
+        };
+        if start > 0 {
+            out.push((rest[..start].to_string(), false));
+        }
+        out.push((rest[start..start + len].to_string(), true));
+        rest = &rest[start + len..];
+    }
+    if !rest.is_empty() {
+        out.push((rest.to_string(), false));
+    }
+    out
+}
+
+#[component]
+fn LensColumn(
+    label: &'static str,
+    text: String,
+    needles: Vec<String>,
+    mark: &'static str,
+) -> Element {
+    rsx! {
+        article {
+            small { "{label}" }
+            p {
+                for (index, (part, hit)) in segments(&text, &needles).into_iter().enumerate() {
+                    if hit { mark { key: "{index}", class: mark, "{part}" } } else { span { key: "{index}", "{part}" } }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn PrivacyLens(view: PrivacyView) -> Element {
+    let mut by_length = view.masked.clone();
+    by_length.sort_by_key(|m| std::cmp::Reverse(m.value.len()));
+    let mut sent = view.prompt.clone();
+    for item in &by_length {
+        sent = sent.replace(&item.value, &item.placeholder);
+    }
+    let values: Vec<String> = view.masked.iter().map(|m| m.value.clone()).collect();
+    let placeholders: Vec<String> = view.masked.iter().map(|m| m.placeholder.clone()).collect();
+    rsx! {
+        div { class: "privacy-lens", "aria-label": "What the model saw",
+            LensColumn { label: "YOU WROTE · STAYS ON THIS MACHINE", text: view.prompt.clone(), needles: values.clone(), mark: "value" }
+            LensColumn { label: "THE MODEL SAW", text: sent, needles: placeholders, mark: "placeholder" }
+            LensColumn { label: "YOU GOT · RESTORED HERE", text: view.reply.clone(), needles: values, mark: "value" }
+        }
     }
 }
 
@@ -83,6 +145,7 @@ pub fn RequestFlow(
     analysis_source: Option<String>,
     fallback_from: Option<Provider>,
     injection_signals: Vec<String>,
+    privacy_view: Option<PrivacyView>,
 ) -> Element {
     let busy = phase.busy();
     let analyzed = matches!(
@@ -208,6 +271,9 @@ pub fn RequestFlow(
                     }
                 }
                 span { class: "privacy-lock", "LOCAL CHECK" }
+            }
+            if let Some(view) = privacy_view.filter(|v| !v.masked.is_empty()) {
+                PrivacyLens { view }
             }
         }
     }
