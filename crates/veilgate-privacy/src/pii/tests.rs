@@ -372,3 +372,11 @@ fn place_names_alone_are_not_personal_data() {
         assert!(find_personal_data(text, &opts()).is_empty(), "{text:?}");
     }
 }
+
+#[test]
+fn an_address_after_the_word_for_address_starts_at_the_city() {
+    assert_eq!(
+        redact_personal_data("地址台北市信義區松仁路100號5樓", &[]),
+        "地址[ADDRESS]"
+    );
+}

@@ -47,6 +47,7 @@ veilgate reset-password <username> [--password <new>]
 veilgate make-admin <username>
 veilgate check-routing [--limit N]
 veilgate diagnose-analysis <message>... [--no-system-prompt] [--always-ask]
+veilgate evaluate [--iterations N]
 ```
 
 ## Configuration

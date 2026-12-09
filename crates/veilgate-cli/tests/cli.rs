@@ -61,3 +61,16 @@ async fn make_admin_and_unknown_accounts() {
     let (ok, out) = veilgate(&path, &["reset-password", "alice", "--password", "short"]);
     assert!(!ok && out.contains("at least 8 characters"), "{out}");
 }
+
+#[test]
+fn evaluate_reports_detection_routing_and_speed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ok, out) = veilgate(
+        &dir.path().join("eval.db"),
+        &["evaluate", "--iterations", "1"],
+    );
+    assert!(ok, "{out}");
+    for section in ["overall", "right model (local vs cloud)", "redaction"] {
+        assert!(out.contains(section), "{out}");
+    }
+}

@@ -1,0 +1,484 @@
+[
+ {
+  "text": "我叫王小明，身分證字號 F160181595，手機 0912-345-678",
+  "entities": [
+   {
+    "kind": "person_name",
+    "value": "王小明"
+   },
+   {
+    "kind": "taiwan_id",
+    "value": "F160181595"
+   },
+   {
+    "kind": "taiwan_mobile",
+    "value": "0912-345-678"
+   }
+  ]
+ },
+ {
+  "text": "病患林志豪，身分證 A101661311，請幫我整理今天的門診紀錄",
+  "entities": [
+   {
+    "kind": "person_name",
+    "value": "林志豪"
+   },
+   {
+    "kind": "taiwan_id",
+    "value": "A101661311"
+   }
+  ]
+ },
+ {
+  "text": "姓名：陳美玲\n電話：(02)2345-6789\nEmail：meiling.chen@example.com",
+  "entities": [
+   {
+    "kind": "person_name",
+    "value": "陳美玲"
+   },
+   {
+    "kind": "taiwan_landline",
+    "value": "(02)2345-6789"
+   },
+   {
+    "kind": "email",
+    "value": "meiling.chen@example.com"
+   }
+  ]
+ },
+ {
+  "text": "收件人張大衛，地址台北市信義區松仁路100號5樓，請幫我寫一封道歉信",
+  "entities": [
+   {
+    "kind": "person_name",
+    "value": "張大衛"
+   },
+   {
+    "kind": "address",
+    "value": "台北市信義區松仁路100號5樓"
+   }
+  ]
+ },
+ {
+  "text": "客戶黃志明的信用卡 4791805888718035 被重複扣款，幫我寫回覆",
+  "entities": [
+   {
+    "kind": "person_name",
+    "value": "黃志明"
+   },
+   {
+    "kind": "credit_card",
+    "value": "4791805888718035"
+   }
+  ]
+ },
+ {
+  "text": "公司統編 45957117，負責人吳淑芬，幫我寫報價單",
+  "entities": [
+   {
+    "kind": "taiwan_ubn",
+    "value": "45957117"
+   },
+   {
+    "kind": "person_name",
+    "value": "吳淑芬"
+   }
+  ]
+ },
+ {
+  "text": "被保險人劉建宏，健保卡號 0000-1234-5678，申請理賠",
+  "entities": [
+   {
+    "kind": "person_name",
+    "value": "劉建宏"
+   },
+   {
+    "kind": "nhi_card",
+    "value": "0000-1234-5678"
+   }
+  ]
+ },
+ {
+  "text": "申請人蔡宜君護照號碼 312345678，要辦日本簽證",
+  "entities": [
+   {
+    "kind": "person_name",
+    "value": "蔡宜君"
+   },
+   {
+    "kind": "passport",
+    "value": "312345678"
+   }
+  ]
+ },
+ {
+  "text": "李雅婷醫師明天下午兩點的門診改到四點，請通知病人",
+  "entities": [
+   {
+    "kind": "person_name",
+    "value": "李雅婷"
+   }
+  ]
+ },
+ {
+  "text": "楊志偉經理請把季報寄到 cw.yang@company.com.tw",
+  "entities": [
+   {
+    "kind": "person_name",
+    "value": "楊志偉"
+   },
+   {
+    "kind": "email",
+    "value": "cw.yang@company.com.tw"
+   }
+  ]
+ },
+ {
+  "text": "外籍員工的居留證號 B949118629，需要申報薪資",
+  "entities": [
+   {
+    "kind": "taiwan_resident_certificate",
+    "value": "B949118629"
+   }
+  ]
+ },
+ {
+  "text": "我的密碼: Sunny2024! 一直登入失敗，怎麼辦",
+  "entities": [
+   {
+    "kind": "password",
+    "value": "Sunny2024!"
+   }
+  ]
+ },
+ {
+  "text": "這是我的 API key sk-proj-Abc123def456GHI789jkl012MNO，幫我看為什麼 401",
+  "entities": [
+   {
+    "kind": "api_key",
+    "value": "sk-proj-Abc123def456GHI789jkl012MNO"
+   }
+  ]
+ },
+ {
+  "text": "聯絡人許家豪 0987654321，地址高雄市前鎮區中山二路2號",
+  "entities": [
+   {
+    "kind": "person_name",
+    "value": "許家豪"
+   },
+   {
+    "kind": "taiwan_mobile",
+    "value": "0987654321"
+   },
+   {
+    "kind": "address",
+    "value": "高雄市前鎮區中山二路2號"
+   }
+  ]
+ },
+ {
+  "text": "委託人鄭雅文，身分證 M209139096，要寫租賃合約",
+  "entities": [
+   {
+    "kind": "person_name",
+    "value": "鄭雅文"
+   },
+   {
+    "kind": "taiwan_id",
+    "value": "M209139096"
+   }
+  ]
+ },
+ {
+  "text": "我是謝宗翰，信用卡 5412340187801759，請幫我查帳單",
+  "entities": [
+   {
+    "kind": "person_name",
+    "value": "謝宗翰"
+   },
+   {
+    "kind": "credit_card",
+    "value": "5412340187801759"
+   }
+  ]
+ },
+ {
+  "text": "寄到新北市板橋區文化路一段188巷5號3樓給郭佩珊小姐",
+  "entities": [
+   {
+    "kind": "address",
+    "value": "新北市板橋區文化路一段188巷5號3樓"
+   },
+   {
+    "kind": "person_name",
+    "value": "郭佩珊"
+   }
+  ]
+ },
+ {
+  "text": "統一編號：52538885，發票抬頭幫我確認",
+  "entities": [
+   {
+    "kind": "taiwan_ubn",
+    "value": "52538885"
+   }
+  ]
+ },
+ {
+  "text": "老師的電話是 04-2234-5678，email 是 teacher.lin@school.edu.tw",
+  "entities": [
+   {
+    "kind": "taiwan_landline",
+    "value": "04-2234-5678"
+   },
+   {
+    "kind": "email",
+    "value": "teacher.lin@school.edu.tw"
+   }
+  ]
+ },
+ {
+  "text": "患者曾國華 N203082464 對盤尼西林過敏，幫我寫轉診單",
+  "entities": [
+   {
+    "kind": "person_name",
+    "value": "曾國華"
+   },
+   {
+    "kind": "taiwan_id",
+    "value": "N203082464"
+   }
+  ]
+ },
+ {
+  "text": "Contact Alex at alex.wu@example.org or +886 912 345 678",
+  "entities": [
+   {
+    "kind": "email",
+    "value": "alex.wu@example.org"
+   },
+   {
+    "kind": "taiwan_mobile",
+    "value": "+886 912 345 678"
+   }
+  ]
+ },
+ {
+  "text": "Card 3566989834788782 was charged twice, please draft a refund email",
+  "entities": [
+   {
+    "kind": "credit_card",
+    "value": "3566989834788782"
+   }
+  ]
+ },
+ {
+  "text": "Ship it to 221 Baker Street, Apt 2B please",
+  "entities": [
+   {
+    "kind": "address",
+    "value": "221 Baker Street, Apt 2B"
+   }
+  ]
+ },
+ {
+  "text": "password=hunter2024 is that strong enough?",
+  "entities": [
+   {
+    "kind": "password",
+    "value": "hunter2024"
+   }
+  ]
+ },
+ {
+  "text": "My AWS key AKIAIOSFODNN7EXAMPLE leaked, what should I do?",
+  "entities": [
+   {
+    "kind": "api_key",
+    "value": "AKIAIOSFODNN7EXAMPLE"
+   }
+  ]
+ },
+ {
+  "text": "歐陽娜娜女士的身分證 C194821998，幫我填表",
+  "entities": [
+   {
+    "kind": "person_name",
+    "value": "歐陽娜娜"
+   },
+   {
+    "kind": "taiwan_id",
+    "value": "C194821998"
+   }
+  ]
+ },
+ {
+  "text": "立書人周子瑜，統編 26516761",
+  "entities": [
+   {
+    "kind": "person_name",
+    "value": "周子瑜"
+   },
+   {
+    "kind": "taiwan_ubn",
+    "value": "26516761"
+   }
+  ]
+ },
+ {
+  "text": "請問台北市信義區有什麼好吃的？",
+  "entities": []
+ },
+ {
+  "text": "我是學生，想問微積分的極限怎麼算",
+  "entities": []
+ },
+ {
+  "text": "陳先生來電說明天會晚到",
+  "entities": []
+ },
+ {
+  "text": "今天天氣很好，我們去陽明山走走",
+  "entities": []
+ },
+ {
+  "text": "幫我寫一個 Python 函式計算費氏數列",
+  "entities": []
+ },
+ {
+  "text": "台灣最高的山是玉山，高度 3952 公尺",
+  "entities": []
+ },
+ {
+  "text": "訂單編號 20241209001 已出貨",
+  "entities": []
+ },
+ {
+  "text": "會議在 3 樓 301 室，下午 2 點開始",
+  "entities": []
+ },
+ {
+  "text": "2024 年營收成長 12.5%，毛利率 38%",
+  "entities": []
+ },
+ {
+  "text": "王道銀行和林口長庚在哪裡？",
+  "entities": []
+ },
+ {
+  "text": "這段程式碼 for i in range(10): print(i) 有什麼問題？",
+  "entities": []
+ },
+ {
+  "text": "我們公司有 120 名員工，分布在台北和高雄",
+  "entities": []
+ },
+ {
+  "text": "請把這段話翻成英文：今天很開心",
+  "entities": []
+ },
+ {
+  "text": "張力是物理學中的一個概念，請解釋",
+  "entities": []
+ },
+ {
+  "text": "黃金價格最近漲了很多，值得投資嗎？",
+  "entities": []
+ },
+ {
+  "text": "Hello, can you summarize this article for me?",
+  "entities": []
+ },
+ {
+  "text": "版本號 1.2.3-beta 的更新內容是什麼",
+  "entities": []
+ },
+ {
+  "text": "學生會選舉下週舉行，需要準備什麼？",
+  "entities": []
+ },
+ {
+  "text": "幫我比對：員工林俊傑 P151819092、員工蕭敬騰 D286579755",
+  "entities": [
+   {
+    "kind": "person_name",
+    "value": "林俊傑"
+   },
+   {
+    "kind": "taiwan_id",
+    "value": "P151819092"
+   },
+   {
+    "kind": "person_name",
+    "value": "蕭敬騰"
+   },
+   {
+    "kind": "taiwan_id",
+    "value": "D286579755"
+   }
+  ]
+ },
+ {
+  "text": "家屬賴佩君希望下午探病，電話 03-5712121",
+  "entities": [
+   {
+    "kind": "person_name",
+    "value": "賴佩君"
+   },
+   {
+    "kind": "taiwan_landline",
+    "value": "03-5712121"
+   }
+  ]
+ },
+ {
+  "text": "要保人羅志祥，身分證 E123194877，保單要續約",
+  "entities": [
+   {
+    "kind": "person_name",
+    "value": "羅志祥"
+   },
+   {
+    "kind": "taiwan_id",
+    "value": "E123194877"
+   }
+  ]
+ },
+ {
+  "text": "外籍看護居留證 B876018950 快到期了",
+  "entities": [
+   {
+    "kind": "taiwan_resident_certificate",
+    "value": "B876018950"
+   }
+  ]
+ },
+ {
+  "text": "廠商統編 07290222，請款單金額 35,000 元",
+  "entities": [
+   {
+    "kind": "taiwan_ubn",
+    "value": "07290222"
+   }
+  ]
+ },
+ {
+  "text": "王小明明天要來公司面試",
+  "entities": [
+   {
+    "kind": "person_name",
+    "value": "王小明"
+   }
+  ]
+ },
+ {
+  "text": "我朋友阿傑住在台中市西屯區台灣大道三段99號",
+  "entities": [
+   {
+    "kind": "address",
+    "value": "台中市西屯區台灣大道三段99號"
+   }
+  ]
+ }
+]

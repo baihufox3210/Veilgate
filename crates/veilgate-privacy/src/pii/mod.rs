@@ -11,6 +11,8 @@ use fancy_regex::Regex;
 
 use patterns::*;
 
+pub const EVAL_CASES_JSON: &str = include_str!("../../data/pii_eval.json");
+
 pub(crate) fn compile(pattern: &str) -> Regex {
     Regex::new(pattern).unwrap_or_else(|e| panic!("bad built-in pattern {pattern:?}: {e}"))
 }

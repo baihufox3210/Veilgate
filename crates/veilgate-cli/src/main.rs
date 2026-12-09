@@ -33,6 +33,10 @@ enum Command {
         #[arg(long)]
         always_ask: bool,
     },
+    Evaluate {
+        #[arg(long, default_value_t = 200)]
+        iterations: usize,
+    },
 }
 
 #[tokio::main]
@@ -63,5 +67,6 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             no_system_prompt,
             always_ask,
         } => commands::analysis::diagnose_analysis(messages, !no_system_prompt, always_ask).await,
+        Command::Evaluate { iterations } => commands::evaluate::run(iterations),
     }
 }
