@@ -176,6 +176,8 @@ fn stats_requests_and_feedback_endpoints() {
             .await;
 
         assert_eq!(stats["completed"], 1);
+        assert_eq!(stats["sustainability"]["grid_kg_co2_per_kwh"], 0.474);
+        assert!(stats.get("local_generation_ms").is_none());
         assert_eq!(recent[0]["id"], chat["id"]);
         assert_eq!(vote.code(), 204);
         assert_eq!(unknown.code(), 404);

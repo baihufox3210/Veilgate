@@ -18,6 +18,14 @@ fn phase_label(phase: Phase) -> &'static str {
     }
 }
 
+fn format_amount(value: f64, unit: &str, big_unit: &str) -> String {
+    if value.abs() >= 1000.0 {
+        format!("{:.2} {big_unit}", value / 1000.0)
+    } else {
+        format!("{value:.1} {unit}")
+    }
+}
+
 fn format_usd(value: f64) -> String {
     if value >= 1.0 {
         format!("${value:.2}")
@@ -222,6 +230,22 @@ pub fn MonitorPanel(
             format!("Last 7 days · failed: {}", s.failed)
         });
     let log_len = log.len();
+    let protected = stats.as_ref().map_or(0, |s| s.with_personal_data);
+    let masked = stats.as_ref().map_or(0, |s| s.redacted_values);
+    let green = stats.as_ref().map(|s| &s.sustainability);
+    let local_tokens = green.map_or("—".to_string(), |g| format!("{:.0}", g.local_tokens));
+    let energy = green.map_or("—".to_string(), |g| {
+        format_amount(g.energy_saved_wh, "Wh", "kWh")
+    });
+    let carbon = green.map_or("—".to_string(), |g| {
+        format_amount(g.co2_saved_g, "g", "kg")
+    });
+    let factors = green.map_or("Needs gateway usage data".to_string(), |g| {
+        format!(
+            "Cloud {} Wh/1k tok · local {} W · grid {} kg/kWh",
+            g.cloud_wh_per_1k_tokens, g.local_device_watts, g.grid_kg_co2_per_kwh
+        )
+    });
 
     rsx! {
         section { class: "monitor-stats", "aria-label": "Request statistics",
@@ -244,6 +268,28 @@ pub fn MonitorPanel(
                 div { class: "metric-card-heading", span { "Cost saved" } i { class: "metric-mark savings-mark", "aria-hidden": "true", "$" } }
                 b { class: "metric-card-value", "{savings}" }
                 small { class: "metric-card-caption", "{savings_caption}" }
+            }
+        }
+        section { class: "monitor-stats", "aria-label": "Privacy and sustainability",
+            article { class: "metric-card",
+                div { class: "metric-card-heading", span { "Personal data protected" } i { class: "metric-mark", "aria-hidden": "true", "◐" } }
+                b { class: "metric-card-value", "{protected}" }
+                small { class: "metric-card-caption", "Requests with personal data · {masked} values masked" }
+            }
+            article { class: "metric-card",
+                div { class: "metric-card-heading", span { "Tokens answered locally" } i { class: "metric-mark local-mark", "aria-hidden": "true", "⌂" } }
+                b { class: "metric-card-value", "{local_tokens}" }
+                small { class: "metric-card-caption", "Never sent to a cloud model" }
+            }
+            article { class: "metric-card savings-card",
+                div { class: "metric-card-heading", span { "Energy saved (est.)" } i { class: "metric-mark savings-mark", "aria-hidden": "true", "ϟ" } }
+                b { class: "metric-card-value", "{energy}" }
+                small { class: "metric-card-caption", "{factors}" }
+            }
+            article { class: "metric-card savings-card",
+                div { class: "metric-card-heading", span { "CO₂e avoided (est.)" } i { class: "metric-mark savings-mark", "aria-hidden": "true", "♲" } }
+                b { class: "metric-card-value", "{carbon}" }
+                small { class: "metric-card-caption", "Energy saved × grid carbon intensity" }
             }
         }
         if let Some(notes) = notes { {notes} }

@@ -99,6 +99,9 @@ pub struct Settings {
     pub fallback_to_cloud: bool,
     pub circuit_failure_threshold: u64,
     pub circuit_cooldown_seconds: f64,
+    pub cloud_wh_per_1k_tokens: f64,
+    pub local_device_watts: f64,
+    pub grid_kg_co2_per_kwh: f64,
 }
 
 impl Default for Settings {
@@ -148,6 +151,9 @@ impl Default for Settings {
             fallback_to_cloud: false,
             circuit_failure_threshold: 3,
             circuit_cooldown_seconds: 30.0,
+            cloud_wh_per_1k_tokens: 0.6,
+            local_device_watts: 60.0,
+            grid_kg_co2_per_kwh: 0.474,
         }
     }
 }
@@ -223,6 +229,12 @@ impl Settings {
         ensure(
             self.circuit_cooldown_seconds > 0.0,
             "CIRCUIT_COOLDOWN_SECONDS: input should be greater than 0",
+        )?;
+        ensure(
+            self.cloud_wh_per_1k_tokens >= 0.0
+                && self.local_device_watts >= 0.0
+                && self.grid_kg_co2_per_kwh >= 0.0,
+            "CLOUD_WH_PER_1K_TOKENS, LOCAL_DEVICE_WATTS and GRID_KG_CO2_PER_KWH: input should be at least 0",
         )?;
         ensure(
             !(self.app_env.eq_ignore_ascii_case("production") && self.gateway_api_key.is_empty()),

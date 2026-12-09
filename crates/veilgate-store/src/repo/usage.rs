@@ -213,6 +213,8 @@ impl Store {
             COALESCE(SUM(status = 'ok' AND provider = 'cloud'), 0) AS cloud, \
             COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens, \
             COALESCE(SUM(completion_tokens), 0) AS completion_tokens, \
+            COALESCE(SUM(CASE WHEN status = 'ok' AND provider = 'local' THEN completion_tokens END), 0) AS local_completion_tokens, \
+            COALESCE(SUM(CASE WHEN status = 'ok' AND provider = 'local' THEN generation_ms END), 0) AS local_generation_ms, \
             COALESCE(SUM(generation_ms), 0) AS generation_ms, \
             COALESCE(SUM(cost_usd), 0) AS cost_usd, \
             COALESCE(SUM(baseline_cost_usd), 0) AS baseline_cost_usd, \

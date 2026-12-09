@@ -5,6 +5,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use veilgate_services::sustainability;
 use veilgate_store::Store;
 use veilgate_store::repo::usage::Scope;
 
@@ -27,7 +28,7 @@ async fn usage_stats(
     let tz = params.int("tz_offset_minutes", 0, -840, 840)?;
     let principal = caller.authenticate(&state).await?;
     let (api_key_id, user_id) = principal.usage_scope();
-    let stats = require_store(&state)?
+    let mut stats = require_store(&state)?
         .stats(
             days,
             tz,
@@ -37,6 +38,13 @@ async fn usage_stats(
             },
         )
         .await?;
+    let number = |v: Option<Value>| v.and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let tokens = number(stats.remove("local_completion_tokens"));
+    let ms = number(stats.remove("local_generation_ms"));
+    stats.insert(
+        "sustainability".into(),
+        sustainability::estimate(&state.settings, tokens, ms),
+    );
     Ok(Json(Value::Object(stats)))
 }
 

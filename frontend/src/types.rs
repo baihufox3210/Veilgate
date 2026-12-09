@@ -259,6 +259,22 @@ pub struct FeedbackStats {
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Default)]
+pub struct Sustainability {
+    #[serde(default)]
+    pub local_tokens: f64,
+    #[serde(default)]
+    pub energy_saved_wh: f64,
+    #[serde(default)]
+    pub co2_saved_g: f64,
+    #[serde(default)]
+    pub cloud_wh_per_1k_tokens: f64,
+    #[serde(default)]
+    pub local_device_watts: f64,
+    #[serde(default)]
+    pub grid_kg_co2_per_kwh: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Default)]
 pub struct UsageStats {
     #[serde(default)]
     pub requests: u64,
@@ -294,6 +310,8 @@ pub struct UsageStats {
     pub daily: Vec<DailyUsage>,
     #[serde(default)]
     pub feedback: FeedbackStats,
+    #[serde(default)]
+    pub sustainability: Sustainability,
 }
 
 #[derive(Clone, Debug, PartialEq)]
