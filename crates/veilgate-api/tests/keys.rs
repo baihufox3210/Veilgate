@@ -138,7 +138,7 @@ fn spent_budget_keeps_the_key_local() {
             .await;
         let key = created["key"].as_str().unwrap();
         assert_eq!(
-            env.chat(Some(key), json!({})).await.json()["provider"],
+            env.chat(Some(key), json!({"provider_selection": "cloud"})).await.json()["provider"],
             "cloud"
         );
 
@@ -151,7 +151,7 @@ fn spent_budget_keeps_the_key_local() {
             })
             .await
             .unwrap();
-        let body = env.chat(Some(key), json!({})).await.json();
+        let body = env.chat(Some(key), json!({"provider_selection": "cloud"})).await.json();
 
         assert_eq!(body["provider"], "local");
         assert_eq!(body["routing"]["rule"], "key.budget");

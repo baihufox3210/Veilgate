@@ -202,6 +202,7 @@ async fn failed_generation_after_a_ticket_update_does_not_replay_the_update() {
         .await;
 
     let response = post(&stack, &alice, "chat/stream", json!({
+        "provider_selection": "cloud",
         "tools": ["update_ticket"],
         "messages": [{"role": "user", "content": "Update support ticket VG-112: set the state to resolved."}]
     })).await;

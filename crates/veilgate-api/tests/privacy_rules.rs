@@ -85,7 +85,7 @@ impl PrivacyEnv {
             .env
             .chat(
                 Some(&self.admin),
-                json!({"messages": [{"role": "user", "content": text}]}),
+                json!({"provider_selection": "cloud", "messages": [{"role": "user", "content": text}]}),
             )
             .await;
         assert_eq!(reply.code(), 200, "{}", reply.text());

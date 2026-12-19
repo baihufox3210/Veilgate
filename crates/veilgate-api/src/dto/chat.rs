@@ -27,9 +27,6 @@ pub fn text_characters(messages: &[veilgate_core::message::ChatMessage]) -> usiz
 
 impl Validate for ChatRequest {
     fn validate(&mut self, checks: &mut Checks) {
-        if self.provider != "local" && self.provider != "cloud" {
-            checks.fail("provider", "Input should be 'local' or 'cloud'");
-        }
         if let Some(model) = &self.model {
             checks.length("model", model, 1, MAX_MODEL_NAME_CHARACTERS);
             let stripped = model.trim().to_string();

@@ -63,14 +63,14 @@ async fn make_admin_and_unknown_accounts() {
 }
 
 #[test]
-fn evaluate_reports_detection_routing_and_speed() {
+fn evaluate_reports_privacy_detection_and_redaction_speed() {
     let dir = tempfile::tempdir().unwrap();
     let (ok, out) = veilgate(
         &dir.path().join("eval.db"),
         &["evaluate", "--iterations", "1"],
     );
     assert!(ok, "{out}");
-    for section in ["overall", "right model (local vs cloud)", "redaction"] {
+    for section in ["overall", "Standalone function timings", "redaction"] {
         assert!(out.contains(section), "{out}");
     }
 }

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use veilgate_core::message::ChatMessage;
-use veilgate_core::model::{Locality};
+use veilgate_core::model::Locality;
 use veilgate_core::usage::TokenUsage;
 use veilgate_routing::Selection;
 use veilgate_tools::Toolset;
@@ -12,14 +12,9 @@ fn default_temperature() -> f64 {
     0.2
 }
 
-fn default_provider() -> String {
-    "local".into()
-}
-
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ChatRequest {
-    #[serde(default = "default_provider")]
-    pub provider: String,
     #[serde(default)]
     pub provider_selection: Selection,
     #[serde(default)]
@@ -56,7 +51,6 @@ impl ChatRequest {
 
     pub fn new(messages: Vec<ChatMessage>) -> Self {
         Self {
-            provider: default_provider(),
             provider_selection: Selection::Auto,
             model: None,
             messages,

@@ -18,9 +18,9 @@ async fn state(always_ask: bool) -> Result<AppState> {
 }
 
 fn request(messages: Vec<Value>, trusted: usize) -> Result<ChatRequest> {
-    Ok(serde_json::from_value(
-        json!({"messages": messages, "trusted_messages": trusted}),
-    )?)
+    let mut request = ChatRequest::new(serde_json::from_value(Value::Array(messages))?);
+    request.trusted_messages = trusted;
+    Ok(request)
 }
 
 pub async fn diagnose_analysis(

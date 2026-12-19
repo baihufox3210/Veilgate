@@ -161,7 +161,7 @@ fn chat_error_response(error: &veilgate_core::GatewayError) -> Response {
 
 fn resolve_model(name: &str, engine: &RuleEngine) -> Result<(Selection, Option<String>), Rejected> {
     match name {
-        AUTO_MODEL | "auto" => return Ok((Selection::Auto, None)),
+        AUTO_MODEL => return Ok((Selection::Auto, None)),
         LOCAL_MODEL => return Ok((Selection::Local, None)),
         CLOUD_MODEL => return Ok((Selection::Cloud, None)),
         _ => {}

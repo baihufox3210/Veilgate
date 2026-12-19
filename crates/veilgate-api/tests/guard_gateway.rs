@@ -16,7 +16,13 @@ fn user(content: &str) -> ChatRequest {
     ChatRequest::new(vec![ChatMessage::text("user", content)])
 }
 
-fn complex() -> std::sync::Arc<FakeAnalyzer> {
+fn cloud_request() -> ChatRequest {
+    let mut request = user(INJECTION);
+    request.provider_selection = veilgate_routing::Selection::Cloud;
+    request
+}
+
+fn analyzer() -> std::sync::Arc<FakeAnalyzer> {
     FakeAnalyzer::new(analysis(false))
 }
 
@@ -45,12 +51,12 @@ fn output(action: OutputPiiAction) -> Box<dyn FnOnce(&mut veilgate_config::setti
 fn flag_mode_records_the_signal_but_routes_normally() {
     run(async {
         let env = env_with(Options {
-            analyzer: Some(complex()),
+            analyzer: Some(analyzer()),
             ..Options::default()
         })
         .await;
 
-        let events = collect(&env, user(INJECTION), false).await;
+        let events = collect(&env, cloud_request(), false).await;
 
         let guard = events.iter().find(|e| e.kind == "guard").unwrap();
         assert_eq!(guard.data["signals"], json!(["ignore_instructions"]));
@@ -64,13 +70,13 @@ fn flag_mode_records_the_signal_but_routes_normally() {
 fn local_mode_keeps_flagged_requests_off_the_cloud() {
     run(async {
         let env = env_with(Options {
-            analyzer: Some(complex()),
+            analyzer: Some(analyzer()),
             tweak: injection(InjectionAction::Local),
             ..Options::default()
         })
         .await;
 
-        let response = env.service.chat(user(INJECTION), None, None).await.unwrap();
+        let response = env.service.chat(cloud_request(), None, None).await.unwrap();
 
         assert_eq!(response.provider, Locality::Local);
         assert_eq!(response.routing.rule.as_deref(), Some("guard.injection"));

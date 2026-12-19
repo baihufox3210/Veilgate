@@ -103,7 +103,7 @@ async fn a_failure_before_the_first_chunk_is_a_normal_error_response() {
 
 #[tokio::test]
 async fn interrupted_cloud_reasoning_uses_the_local_attempts_preview() {
-    let stack = Stack::start().await;
+    let stack = Stack::measured_cloud().await;
     mount_analysis(&stack.local).await;
     mount_interrupted_reasoning(&stack.cloud).await;
     mount_stream(&stack.local, &["Mail [EM", "AIL_1] now"]).await;

@@ -6,10 +6,8 @@ use serde_json::{Value, json};
 use veilgate_api::AppState;
 use veilgate_config::settings::Settings;
 use veilgate_core::model::{Level, Locality};
-use veilgate_privacy::schemas::RequestAnalysis;
-use veilgate_routing::engine::{RuleEngine, Selection};
 use veilgate_store::Store;
-use veilgate_store::repo::model_config::{StoredModels, to_routing};
+use veilgate_store::repo::model_config::StoredModels;
 use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 

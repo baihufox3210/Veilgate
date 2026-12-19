@@ -4,7 +4,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use axum::http::Method;
 use common::{Env, FakeProvider, Options, Reply, env_for, make_service, run, sse_chunks};
 use serde_json::{Value, json};
 use veilgate_config::routing::RoutingConfig;

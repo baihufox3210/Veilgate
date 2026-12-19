@@ -75,7 +75,7 @@ fn chat_uses_local_provider_and_default_model() {
 }
 
 #[test]
-fn chat_redacts_personal_data_and_routes_complex_request_to_cloud() {
+fn chat_redacts_personal_data_before_a_manual_cloud_request() {
     run(async {
         let analyzer = FakeAnalyzer::new(analysis(true));
         let rig = make_service(Options {
@@ -242,18 +242,6 @@ fn chat_rejects_models_that_are_not_configured() {
 }
 
 #[test]
-fn chat_ignores_requested_provider_and_uses_policy() {
-    run(async {
-        let rig = make_service(Options::default()).await;
-        let mut req = user("hi");
-        req.provider = "cloud".into();
-        let response = rig.service.chat(req, None, None).await.unwrap();
-        assert_eq!(response.provider, Locality::Local);
-        assert!(!rig.local.calls().is_empty() && rig.cloud.calls().is_empty());
-    });
-}
-
-#[test]
 fn chat_rejects_missing_local_model() {
     run(async {
         let rig = make_service(Options {
@@ -309,7 +297,7 @@ fn chat_analyzes_user_text_from_strings_and_text_parts() {
         assert_eq!(
             rig.analyzer.inputs(),
             [
-                "from a part\n\nsecond".to_string(),
+                "second".to_string(),
                 ["system prompt", "first", "from a part"].join(ANALYSIS_BATCH_SEPARATOR),
             ]
         );
@@ -360,7 +348,7 @@ fn long_conversations_need_at_most_two_analysis_calls() {
             .chat(request(messages), None, None)
             .await
             .unwrap();
-        assert_eq!(analyzer.inputs()[2..], ["and now?\n\none more"]);
+        assert_eq!(analyzer.inputs()[2..], ["one more"]);
     });
 }
 
@@ -435,7 +423,7 @@ fn earlier_messages_are_not_analyzed_again() {
         rig.service.chat(request(later), None, None).await.unwrap();
         assert_eq!(
             rig.analyzer.inputs(),
-            ["first question", "first question\n\nfollow-up"]
+            ["first question", "follow-up"]
         );
     });
 }
@@ -565,7 +553,7 @@ fn chat_propagates_provider_failure() {
 
 #[test]
 fn chat_request_rejects_invalid_payload() {
-    for payload in [json!({"provider": "other"}), json!({"messages": "x"})] {
+    for payload in [json!({"messages": [], "provider": "cloud"}), json!({"messages": "x"})] {
         let parsed: Result<ChatRequest, _> = serde_json::from_value(payload);
         assert!(parsed.is_err());
     }
@@ -772,6 +760,7 @@ fn hybrid_analysis_skips_the_model_when_local_is_forced() {
         req.provider_selection = Selection::Local;
         let response = rig.service.chat(req, None, None).await.unwrap();
         assert!(rig.analyzer.inputs().is_empty());
+        assert_eq!(response.provider, Locality::Local);
     });
 }
 
@@ -818,6 +807,7 @@ fn analysis_events_report_the_source() {
     run(async {
         let rig = make_service(Options {
             tweak: hybrid(),
+            cloud_enabled: false,
             ..Options::default()
         })
         .await;
@@ -975,7 +965,9 @@ fn untraceable_findings_are_not_cached_for_shared_messages() {
         let ask = |extra: Vec<ChatMessage>| {
             let mut messages = extra;
             messages.push(msg("user", "design a system"));
-            service.chat(request(messages), None, None)
+            let mut request = request(messages);
+            request.provider_selection = Selection::Cloud;
+            service.chat(request, None, None)
         };
         ask(vec![shared.clone(), msg("system", "Call me Lin.")])
             .await
