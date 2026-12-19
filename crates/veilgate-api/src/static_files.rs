@@ -43,6 +43,12 @@ fn file_response(path: &Path, status: StatusCode) -> Response {
             if let Ok(value) = HeaderValue::from_str(mime.as_ref()) {
                 response.headers_mut().insert(header::CONTENT_TYPE, value);
             }
+            if path.extension().is_some_and(|ext| ext == "html") {
+                response.headers_mut().insert(
+                    header::CACHE_CONTROL,
+                    HeaderValue::from_static("no-cache"),
+                );
+            }
             response
         }
         Err(_) => not_found(),
