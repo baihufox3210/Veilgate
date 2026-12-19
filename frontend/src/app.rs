@@ -35,6 +35,8 @@ const THINKING_KEY: &str = "veilgate-thinking";
 const AGENT_KEY: &str = "veilgate-agent";
 const TOOLS_KEY: &str = "veilgate-tools";
 const STREAM_FRAME_MS: u32 = 50;
+const REQUEST_IDLE_MS: f64 = 120_000.0;
+const REQUEST_WATCHDOG_MS: u32 = 1_000;
 
 #[derive(Clone, PartialEq)]
 enum DeleteAction {
@@ -169,6 +171,9 @@ struct StreamState {
     model: String,
     provider: Provider,
     timer_pending: bool,
+    finished: bool,
+    last_progress: f64,
+    timed_out: bool,
     result: Option<ChatResult>,
     error: String,
 }
@@ -239,11 +244,6 @@ fn handle_event(ui: Ui, state: &Rc<RefCell<StreamState>>, event: &Value) {
             ui.streaming_text.set(String::new());
             ui.streaming_thinking.set(String::new());
         }
-        "thinking_delta" => {
-            s.thought
-                .push_str(&event.get("content").map(text_of).unwrap_or_default());
-            ui.streaming_thinking.set(s.thought.clone());
-        }
         "tool_call" => {
             s.tools.push(ToolCall {
                 id: event.get("id").map(text_of).unwrap_or_default(),
@@ -261,20 +261,32 @@ fn handle_event(ui: Ui, state: &Rc<RefCell<StreamState>>, event: &Value) {
                 ui.streaming_tools.set(s.tools.clone());
             }
         }
-        "delta" => {
-            s.streamed
-                .push_str(&event.get("content").map(text_of).unwrap_or_default());
+        "delta" | "thinking_delta" => {
+            let content = event.get("content").and_then(Value::as_str).unwrap_or("");
+            if kind == "delta" {
+                s.streamed.push_str(content);
+            } else {
+                s.thought.push_str(content);
+            }
             if !s.timer_pending {
                 s.timer_pending = true;
                 let state = state.clone();
                 spawn(async move {
                     sleep(STREAM_FRAME_MS).await;
-                    let text = {
+                    let (text, thought) = {
                         let mut s = state.borrow_mut();
                         s.timer_pending = false;
-                        s.streamed.clone()
+                        if s.finished {
+                            return;
+                        }
+                        (s.streamed.clone(), s.thought.clone())
                     };
-                    ui.streaming_text.set(text);
+                    if *ui.streaming_text.peek() != text {
+                        ui.streaming_text.set(text);
+                    }
+                    if *ui.streaming_thinking.peek() != thought {
+                        ui.streaming_thinking.set(thought);
+                    }
                 });
             }
         }
@@ -333,6 +345,7 @@ async fn run_stream(
             )
             .await?;
             let reply = api::reply_of(&response).await;
+            state.borrow_mut().last_progress = now_ms();
             if !reply.ok() {
                 return Err(format!(
                     "Could not update the conversation memory: {}",
@@ -395,16 +408,22 @@ async fn run_stream(
     let reader: ReadableStreamDefaultReader = stream.get_reader().unchecked_into();
     let mut buffer: Vec<u8> = Vec::new();
     let dispatch = |line: &[u8]| {
-        let text = String::from_utf8_lossy(line);
-        if text.trim().is_empty() {
-            return;
-        }
-        if let Ok(event) = serde_json::from_str::<Value>(&text) {
+        let Ok(event) = serde_json::from_slice::<Value>(line) else {
+            return false;
+        };
+        let kind = event.get("type").and_then(Value::as_str).unwrap_or("");
+        if matches!(
+            kind,
+            "analysis_started" | "analysis_completed" | "guard" | "routed"
+                | "tool_call" | "tool_result" | "fallback" | "generation_started"
+        ) {
             ui.log_update(log_id, |entry| apply_event(entry, &event));
-            handle_event(ui, state, &event);
         }
+        handle_event(ui, state, &event);
+        matches!(kind, "result" | "error")
     };
-    loop {
+    let mut last_yield = now_ms();
+    'stream: loop {
         let chunk = JsFuture::from(reader.read())
             .await
             .map_err(|_| "Cannot reach the gateway.".to_string())?;
@@ -414,18 +433,36 @@ async fn run_stream(
             .unwrap_or(true);
         if let Ok(value) = js_sys::Reflect::get(&chunk, &"value".into()) {
             if !value.is_undefined() {
+                state.borrow_mut().last_progress = now_ms();
                 buffer.extend(js_sys::Uint8Array::new(&value).to_vec());
             }
         }
-        while let Some(pos) = buffer.iter().position(|b| *b == b'\n') {
-            let line: Vec<u8> = buffer.drain(..=pos).collect();
-            dispatch(&line);
+        let mut consumed = 0;
+        for line in buffer.split_inclusive(|byte| *byte == b'\n') {
+            if !done && line.last() != Some(&b'\n') {
+                break;
+            }
+            if dispatch(line) {
+                // The gateway has sent a terminal event. A proxy may keep the
+                // connection open, so completion cannot depend on EOF.
+                let _ = reader.cancel();
+                break 'stream;
+            }
+            consumed += line.len();
+            if now_ms() - last_yield >= 8.0 {
+                sleep(0).await;
+                last_yield = now_ms();
+            }
         }
+        buffer.drain(..consumed);
         if done {
             break;
         }
+        if now_ms() - last_yield >= 8.0 {
+            sleep(0).await;
+            last_yield = now_ms();
+        }
     }
-    dispatch(&buffer);
     let (error, result) = {
         let mut s = state.borrow_mut();
         (std::mem::take(&mut s.error), s.result.take())
@@ -449,6 +486,15 @@ async fn send_turn(
     if user_text.is_empty() || (ui.phase)().busy() {
         return;
     }
+    let controller = match AbortController::new() {
+        Ok(controller) => controller,
+        Err(_) => {
+            ui.error.set("This browser could not start the request.".into());
+            ui.phase.set(Phase::Failed);
+            return;
+        }
+    };
+    *abort.borrow_mut() = Some(controller.clone());
     let active = (ui.active_id)();
     let existing = store
         .conversations
@@ -517,10 +563,6 @@ async fn send_turn(
     ui.privacy_view.set(None);
     ui.error.set(String::new());
 
-    let Ok(controller) = AbortController::new() else {
-        return;
-    };
-    *abort.borrow_mut() = Some(controller.clone());
     let log_id = random_hex(16);
     {
         let mut log = ui.request_log.write();
@@ -537,9 +579,27 @@ async fn send_turn(
         model: String::new(),
         provider: Provider::Local,
         timer_pending: false,
+        finished: false,
+        last_progress: now_ms(),
+        timed_out: false,
         result: None,
         error: String::new(),
     }));
+
+    let watchdog_state = state.clone();
+    let watchdog_controller = controller.clone();
+    let watchdog = spawn(async move {
+        loop {
+            sleep(REQUEST_WATCHDOG_MS).await;
+            let mut state = watchdog_state.borrow_mut();
+            if now_ms() - state.last_progress >= REQUEST_IDLE_MS {
+                state.timed_out = true;
+                drop(state);
+                watchdog_controller.abort();
+                break;
+            }
+        }
+    });
 
     let config = json!({"tools": tools});
     let outcome = run_stream(
@@ -554,7 +614,18 @@ async fn send_turn(
         &config,
     )
     .await;
-    let aborted = controller.signal().aborted();
+    watchdog.cancel();
+    let timed_out = {
+        let mut state = state.borrow_mut();
+        state.finished = true;
+        state.timed_out
+    };
+    let outcome = if timed_out {
+        Err("The gateway stopped responding. Please try again.".into())
+    } else {
+        outcome
+    };
+    let aborted = controller.signal().aborted() && !timed_out;
     *abort.borrow_mut() = None;
     ui.memory_busy.set(false);
     ui.streaming_text.set(String::new());
@@ -906,7 +977,7 @@ pub fn App(
         ui_mut.view.set(View::Chat);
         ui_mut.drawer_open.set(false);
     });
-    use_hook(move || {
+    let keyboard = use_hook(move || {
         let handler = Closure::<dyn FnMut(web_sys::KeyboardEvent)>::new(
             move |event: web_sys::KeyboardEvent| {
                 if (event.meta_key() || event.ctrl_key()) && event.key().to_lowercase() == "k" {
@@ -922,8 +993,20 @@ pub fn App(
         );
         let _ =
             window().add_event_listener_with_callback("keydown", handler.as_ref().unchecked_ref());
-        handler.forget();
+        Rc::new(handler)
     });
+    {
+        let abort = abort.clone();
+        use_drop(move || {
+            let _ = window().remove_event_listener_with_callback(
+                "keydown",
+                keyboard.as_ref().as_ref().unchecked_ref(),
+            );
+            if let Some(controller) = abort.borrow_mut().take() {
+                controller.abort();
+            }
+        });
+    }
 
     let active_conversation = {
         let active = (ui.active_id)();

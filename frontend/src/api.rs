@@ -1,7 +1,7 @@
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
-use web_sys::{AbortSignal, Headers, Request, RequestInit, Response};
+use web_sys::{AbortController, AbortSignal, Headers, Request, RequestInit, Response};
 
 use crate::util::{
     local_get, local_remove, local_set, random_hex, session_get, session_remove, session_set,
@@ -200,8 +200,19 @@ pub async fn send(
     body: Option<String>,
     token: Option<String>,
 ) -> Result<Reply, String> {
-    let response = fetch_raw(method, path, body, token, None).await?;
-    Ok(reply_of(&response).await)
+    let controller = AbortController::new().map_err(js_error)?;
+    let signal = controller.signal();
+    let _timeout = gloo_timers::callback::Timeout::new(30_000, move || controller.abort());
+    let result = async {
+        let response = fetch_raw(method, path, body, token, Some(&signal)).await?;
+        Ok(reply_of(&response).await)
+    }
+    .await;
+    if signal.aborted() {
+        Err("The gateway did not respond in time. Please try again.".into())
+    } else {
+        result
+    }
 }
 
 pub async fn get(path: &str) -> Result<Reply, String> {

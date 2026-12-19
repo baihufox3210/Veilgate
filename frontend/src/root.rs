@@ -276,7 +276,8 @@ pub fn Root() -> Element {
             notice: notice(),
             on_dismiss_notice: move |_| notice.set(None),
             on_user_change: move |next: User| {
-                if let Some(current) = session.peek().clone() {
+                let current = session.peek().clone();
+                if let Some(current) = current {
                     update_session.call(Some(Session { user: next, ..current }));
                 }
             },
