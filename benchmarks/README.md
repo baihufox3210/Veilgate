@@ -55,7 +55,9 @@ cargo test -p veilgate-tests --test gateway_flow capability_enforcement
 
 `replay_summary.py` 可加上 `--labels held-out.jsonl`，以相同案例 ID 比較兩版的主意圖 Macro-F1、意圖混淆矩陣、上下文及需求判定一致率。每列包含 `id` 與 `expected`，後者請標註 `intent`、`context`、`requirements`；可加 `slice: "zh-Hant"` 分列繁中。按完整對話分組再切分資料，將人工標註的驗收集封存。現有 8,000 筆公開回放仍是無標註的覆蓋率比較。
 
-在實證策略下，`ANALYSIS_MODE=hybrid` 或 `llm` 讓本地分析模型在同一次分析回傳 `model_intent`。Gateway 只記錄建議意圖，選模仍使用原本分類結果。用 `classify.py --fixture …` 在隔離 Gateway 指定本地路由，`intent_comparison` 會列規則、模型，以及規則無法判定時採用模型建議的 Macro-F1。缺少模型建議的案例計為 `unknown`，可在 fixture 案例加 `slice` 切出繁中等子集。
+在 `ANALYSIS_MODE=hybrid` 下，規則無法辨識主意圖時，本地模型會讀取當前訊息和最多四則相關的文字對話補判。工具資料和系統提示不進入語意上下文。`ANALYSIS_MODE=llm` 也對規則已有結果的案例收集模型建議，兩者衝突時採用規則。API 的 `intent_source` 標明採用來源。模型補判可匹配本地 profile，雲端 profile 只接受規則辨識的意圖。只有本地的 Hybrid 路徑若無法在五秒內完成額外分析，仍可用規則結果處理原請求。
+
+用 `classify.py --fixture benchmarks/semantic_intent_pilot.json` 在隔離 Gateway 指定本地路由，可用 `intent_comparison` 比較規則、本地模型和實際分類的 Macro-F1。這份 fixture 是事先標註的合成驗證題。缺少模型建議的案例計為 `unknown`。正式評測可用 `slice` 指定繁中或多輪等子集，並採用獨立保留的人工標註語料。
 
 ### 正式模型觀察基線
 

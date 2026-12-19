@@ -603,6 +603,32 @@ async fn model_intent_uses_redacted_history_and_does_not_reuse_a_different_conve
 }
 
 #[tokio::test]
+async fn optional_semantic_model_failure_still_allows_local_generation() {
+    use wiremock::matchers::{body_string_contains, method, path};
+    use wiremock::{Mock, ResponseTemplate};
+
+    let stack = Stack::with(&[("ANALYSIS_MODE", "hybrid")]).await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .and(body_string_contains("semantic_intent"))
+        .respond_with(ResponseTemplate::new(503))
+        .with_priority(1)
+        .mount(&stack.local)
+        .await;
+    mount_answer(&stack.local, "Local response").await;
+    let response = stack.chat(None, json!({
+        "model": "veilgate-local",
+        "messages": [{"role": "user", "content": "Apples versus pears?"}]
+    })).await;
+    assert_eq!(response.status(), 200);
+    let body: Value = response.json().await.unwrap();
+    let classification = &body["veilgate"]["routing"]["classification"];
+    assert_eq!(classification["intent"], "unknown");
+    assert_eq!(body["choices"][0]["message"]["content"], "Local response");
+    assert!(received(&stack.cloud).await.is_empty());
+}
+
+#[tokio::test]
 async fn optional_clarification_asks_before_model_calls() {
     let stack = Stack::with(&[("ASK_FOR_MISSING_CONTEXT", "true")]).await;
     let response = stack.http.post(stack.url("/v1/veilgate/chat/stream"))

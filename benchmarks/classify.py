@@ -54,6 +54,7 @@ def run_case(base, case, repeat, expect_clarification):
                     classification=actual,
                     differences=differences,
                     classification_ms=event.get("classification_ms"),
+                    analysis_ms=event.get("analysis_ms"),
                 )
                 break
     except (URLError, OSError, ValueError, TypeError) as error:
@@ -109,7 +110,7 @@ def summarize(rows):
                 "p50": percentile(rows, field, .5),
                 "p95": percentile(rows, field, .95),
             }
-            for field in ("classification_ms", "elapsed_ms")
+            for field in ("classification_ms", "analysis_ms", "elapsed_ms")
         },
     }
 

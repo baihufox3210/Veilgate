@@ -582,6 +582,7 @@ impl GatewayService {
             yield GatewayEvent::new("analysis_completed", json!({
                 "classification": classification,
                 "classification_ms": classification_ms,
+                "analysis_ms": analysis_ms,
                 "source": analysis_source,
                 "contains_personal_data": analysis.contains_personal_data,
                 "personal_data_types": analysis.personal_data_types,
