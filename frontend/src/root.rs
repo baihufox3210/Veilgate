@@ -193,16 +193,19 @@ pub fn Root() -> Element {
     use_effect(use_reactive!(|token| {
         let Some(token) = token else { return };
         spawn(async move {
-            if let Ok(reply) = api::get_as("/v1/veilgate/auth/me", &token).await {
-                if reply.ok() {
-                    if let (Ok(user), Some(current)) =
-                        (reply.json::<User>(), session.peek().clone())
-                    {
-                        if current.token == token && current.user != user {
-                            update_session.call(Some(Session { user, ..current }));
-                        }
-                    }
-                }
+            let Ok(reply) = api::get_as("/v1/veilgate/auth/me", &token).await else {
+                return;
+            };
+            if !reply.ok() {
+                return;
+            }
+            let Ok(user) = reply.json::<User>() else {
+                return;
+            };
+            // Release the signal's read guard before updating the same session.
+            let current = session.peek().clone();
+            if let Some(current) = current.filter(|s| s.token == token && s.user != user) {
+                update_session.call(Some(Session { user, ..current }));
             }
         });
     }));
