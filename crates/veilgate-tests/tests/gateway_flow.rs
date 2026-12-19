@@ -302,7 +302,7 @@ async fn shadow_classification_is_consistent_and_does_not_change_routing() {
         "../../../benchmarks/request_classification.json"
     ))
     .unwrap();
-    let stack = Stack::start().await;
+    let stack = Stack::with(&[("RATE_LIMIT_REQUESTS", "200")]).await;
     mount_analysis(&stack.local, "simple").await;
     mount_answer(&stack.local, "Ticket processed").await;
     mount_answer(&stack.cloud, "Cloud response").await;
