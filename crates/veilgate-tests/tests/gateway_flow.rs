@@ -268,3 +268,30 @@ async fn preview_tracks_explicit_provider_and_overlapping_data() {
         }
     }
 }
+
+#[tokio::test]
+async fn preview_is_omitted_for_unmasked_input_and_history() {
+    let stack = Stack::start().await;
+    mount_analysis(&stack.local, "simple").await;
+    mount_answer(&stack.local, "Ticket received").await;
+
+    for messages in [
+        json!([{"role": "user", "content": "Check ticket status"}]),
+        json!([
+            {"role": "user", "content": "Check the ticket for alex@example.com today"},
+            {"role": "assistant", "content": "Ticket received"}
+        ]),
+    ] {
+        let response = stack
+            .http
+            .post(stack.url("/v1/veilgate/chat"))
+            .json(&json!({"messages": messages, "provider_selection": "local", "include_upstream_preview": true}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        let body: Value = response.json().await.unwrap();
+        assert_eq!(body["provider"], "local");
+        assert!(body.get("upstream_preview").is_none());
+    }
+}

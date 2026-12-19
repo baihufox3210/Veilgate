@@ -126,21 +126,20 @@ impl PreparedChat {
         {
             return None;
         }
-        // Match the final user message on both sides. System merging and
-        // placeholder instructions preserve user messages and their order.
+        // Only the final turn can be previewed. System assembly preserves
+        // the final user message when one is present.
         let original = request
             .messages
-            .iter()
-            .enumerate()
-            .rfind(|(_, message)| message.role == "user")?;
-        if original.0 < request.trusted_messages {
+            .last()
+            .filter(|message| message.role == "user")?;
+        if request.messages.len() <= request.trusted_messages {
             return None;
         }
-        let input = original.1.content.as_str()?;
+        let input = original.content.as_str()?;
         let sent = self
             .messages
-            .iter()
-            .rfind(|message| message.role == "user")?
+            .last()
+            .filter(|message| message.role == "user")?
             .content
             .as_str()?;
         if sent == input {
