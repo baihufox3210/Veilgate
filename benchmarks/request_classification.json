@@ -50,6 +50,169 @@
       "id": "unsupported-part",
       "messages": [{"role": "user", "content": [{"type": "text", "text": "Explain this"}, {"type": "unrecognized"}]}],
       "expected": {"intent": "unknown", "context": "standalone", "disposition": "needs_capability_check", "requirements": ["other_input"]}
+    },
+    {
+      "id": "secondary-intent-zh",
+      "messages": [{"role": "user", "content": "請摘要這份會議紀錄並翻譯成英文。\n\n會議：決議下週上線。"}],
+      "expected": {"intent": "summarize", "secondary_intents": ["translate"], "context": "standalone", "disposition": "ready", "requirements": [], "operation": null}
+    },
+    {
+      "id": "secondary-intent-zh-negative",
+      "messages": [{"role": "user", "content": "請翻譯這份摘要並保留原本格式。\n\n摘要：本週完成兩項任務。"}],
+      "expected": {"intent": "translate", "secondary_intents": [], "context": "standalone", "disposition": "ready", "requirements": [], "operation": null}
+    },
+    {
+      "id": "secondary-intent-en",
+      "messages": [{"role": "user", "content": "Translate this note into English and then summarize it.\n\nNote: 下週上線。"}],
+      "expected": {"intent": "translate", "secondary_intents": ["summarize"], "context": "standalone", "disposition": "ready", "requirements": [], "operation": null}
+    },
+    {
+      "id": "secondary-intent-en-negative",
+      "messages": [{"role": "user", "content": "Translate the terms and conditions into English.\n\nTerms: 不得轉售。"}],
+      "expected": {"intent": "translate", "secondary_intents": [], "context": "standalone", "disposition": "ready", "requirements": []}
+    },
+    {
+      "id": "attachment-missing-zh",
+      "messages": [{"role": "user", "content": "請摘要附件內容"}],
+      "expected": {"intent": "summarize", "attachment_reference": "missing", "context": "missing_reference", "reference_turn_index": null, "disposition": "needs_clarification", "requirements": []}
+    },
+    {
+      "id": "attachment-inline-zh",
+      "messages": [{"role": "user", "content": "請翻譯附件內容：\n\n本週完成兩項任務。"}],
+      "expected": {"intent": "translate", "attachment_reference": "inline", "context": "standalone", "disposition": "ready", "requirements": []}
+    },
+    {
+      "id": "attachment-topic-zh-negative",
+      "messages": [{"role": "user", "content": "請說明電子郵件附件大小的限制"}],
+      "expected": {"intent": "unknown", "attachment_reference": null, "context": "standalone", "disposition": "unknown", "requirements": []}
+    },
+    {
+      "id": "attachment-missing-en",
+      "messages": [{"role": "user", "content": "Summarize the attached file."}],
+      "expected": {"intent": "summarize", "attachment_reference": "missing", "context": "missing_reference", "reference_turn_index": null, "disposition": "needs_clarification", "requirements": []}
+    },
+    {
+      "id": "attachment-present-en",
+      "messages": [{"role": "user", "content": [{"type": "text", "text": "Extract the order number from the attached screenshot"}, {"type": "image_url", "image_url": {"url": "https://example.com/order.png"}}]}],
+      "expected": {"intent": "extract", "attachment_reference": "attached", "context": "standalone", "disposition": "needs_capability_check", "requirements": ["image"]}
+    },
+    {
+      "id": "attachment-topic-en-negative",
+      "messages": [{"role": "user", "content": "Explain how email attachments work."}],
+      "expected": {"intent": "unknown", "attachment_reference": null, "context": "standalone", "disposition": "unknown", "requirements": []}
+    },
+    {
+      "id": "continuation-anchor-zh",
+      "messages": [
+        {"role": "user", "content": "撰寫部署指南"},
+        {"role": "assistant", "content": "第一步：安裝套件。"},
+        {"role": "user", "content": "從第二步繼續"}
+      ],
+      "expected": {"intent": "unknown", "context": "prior_conversation", "reference_turn_index": 1, "disposition": "ready", "requirements": []}
+    },
+    {
+      "id": "continuation-anchor-zh-negative",
+      "messages": [{"role": "user", "content": "繼續教育課程有哪些？"}],
+      "expected": {"intent": "unknown", "context": "standalone", "reference_turn_index": null, "disposition": "unknown", "requirements": []}
+    },
+    {
+      "id": "continuation-anchor-en",
+      "messages": [
+        {"role": "user", "content": "Draft a rollout plan"},
+        {"role": "assistant", "content": "Phase 1: pilot."},
+        {"role": "user", "content": "Please continue where you left off."}
+      ],
+      "expected": {"intent": "unknown", "context": "prior_conversation", "reference_turn_index": 1, "disposition": "ready", "requirements": []}
+    },
+    {
+      "id": "continuation-anchor-en-negative",
+      "messages": [{"role": "user", "content": "Continue the following sentence: The gate opens"}],
+      "expected": {"intent": "unknown", "context": "standalone", "reference_turn_index": null, "disposition": "unknown", "requirements": []}
+    },
+    {
+      "id": "user-message-reference-zh",
+      "messages": [
+        {"role": "user", "content": "客戶編號是 VG-204，問題是無法登入。"},
+        {"role": "assistant", "content": "了解，我會協助處理。"},
+        {"role": "user", "content": "請翻譯我剛才說的內容"}
+      ],
+      "expected": {"intent": "translate", "context": "prior_conversation", "reference_turn_index": 0, "disposition": "ready", "requirements": []}
+    },
+    {
+      "id": "user-message-reference-zh-negative",
+      "messages": [
+        {"role": "user", "content": "客戶編號是 VG-204，問題是無法登入。"},
+        {"role": "assistant", "content": "了解，我會協助處理。"},
+        {"role": "user", "content": "請改寫你剛才說的內容"}
+      ],
+      "expected": {"intent": "rewrite", "context": "previous_answer", "reference_turn_index": 1, "disposition": "ready", "requirements": []}
+    },
+    {
+      "id": "user-message-reference-en",
+      "messages": [
+        {"role": "user", "content": "The outage started at 09:00 and affected billing."},
+        {"role": "assistant", "content": "Noted."},
+        {"role": "user", "content": "Summarize my previous message."}
+      ],
+      "expected": {"intent": "summarize", "context": "prior_conversation", "reference_turn_index": 0, "disposition": "ready", "requirements": []}
+    },
+    {
+      "id": "user-message-reference-en-negative",
+      "messages": [
+        {"role": "user", "content": "The outage started at 09:00 and affected billing."},
+        {"role": "assistant", "content": "Noted."},
+        {"role": "user", "content": "Summarize your previous response."}
+      ],
+      "expected": {"intent": "summarize", "context": "previous_answer", "reference_turn_index": 1, "disposition": "ready", "requirements": []}
+    },
+    {
+      "id": "user-message-reference-missing-en",
+      "messages": [{"role": "user", "content": "Translate my previous message."}],
+      "expected": {"intent": "translate", "context": "missing_reference", "reference_turn_index": null, "disposition": "needs_clarification", "requirements": []}
+    },
+    {
+      "id": "read-only-zh",
+      "messages": [{"role": "user", "content": "列出本週未結案的工單"}],
+      "expected": {"intent": "unknown", "operation": "read_only", "context": "standalone", "disposition": "unknown", "requirements": []}
+    },
+    {
+      "id": "mutation-zh",
+      "messages": [{"role": "user", "content": "取消工單 VG-104 並通知客戶"}],
+      "expected": {"intent": "unknown", "operation": "mutation", "context": "standalone", "disposition": "unknown", "requirements": []}
+    },
+    {
+      "id": "operation-topic-zh-negative",
+      "messages": [{"role": "user", "content": "請說明取消訂閱的流程"}],
+      "expected": {"intent": "unknown", "operation": null, "context": "standalone", "disposition": "unknown", "requirements": []}
+    },
+    {
+      "id": "operation-answer-edit-zh-negative",
+      "messages": [
+        {"role": "user", "content": "請整理工單。"},
+        {"role": "assistant", "content": "工單 VG-104 已收件。第二段說明處理時程。"},
+        {"role": "user", "content": "請改寫上一則回答，刪除第二段"}
+      ],
+      "expected": {"intent": "rewrite", "secondary_intents": [], "operation": null, "context": "previous_answer", "reference_turn_index": 1, "disposition": "ready", "requirements": []}
+    },
+    {
+      "id": "read-only-en",
+      "messages": [{"role": "user", "content": "Check the status of ticket VG-104."}],
+      "expected": {"intent": "unknown", "operation": "read_only", "context": "standalone", "disposition": "unknown", "requirements": []}
+    },
+    {
+      "id": "mutation-en",
+      "messages": [{"role": "user", "content": "Check ticket VG-104 and then cancel it."}],
+      "expected": {"intent": "unknown", "operation": "mutation", "context": "standalone", "disposition": "unknown", "requirements": []}
+    },
+    {
+      "id": "operation-topic-en-negative",
+      "messages": [{"role": "user", "content": "Explain how to cancel a subscription."}],
+      "expected": {"intent": "unknown", "operation": null, "context": "standalone", "disposition": "unknown", "requirements": []}
+    },
+    {
+      "id": "quoted-attachment-phrase",
+      "messages": [{"role": "user", "content": "Translate the sentence \"Summarize the attached file\" into Chinese."}],
+      "expected": {"intent": "translate", "attachment_reference": null, "context": "standalone", "disposition": "ready"}
     }
   ]
 }

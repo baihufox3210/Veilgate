@@ -49,6 +49,21 @@ pub enum Disposition {
     Unknown,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AttachmentReference {
+    Attached,
+    Inline,
+    Missing,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Operation {
+    ReadOnly,
+    Mutation,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RequestClassification {
     pub version: u8,
@@ -59,6 +74,142 @@ pub struct RequestClassification {
     pub disposition: Disposition,
     pub current_user_chars: usize,
     pub context_chars: usize,
+    #[serde(default)]
+    pub secondary_intents: Vec<Intent>,
+    #[serde(default)]
+    pub attachment_reference: Option<AttachmentReference>,
+    #[serde(default)]
+    pub operation: Option<Operation>,
+}
+
+const CONNECTORS: &[&str] = &[
+    "並且", "並", "然後", "接著", "再", "後", "，", "、", "；", " and then ", " then ", " and ", ", ",
+    "; ",
+];
+
+const ANSWER_REFERENCES: &[&str] = &[
+    "上一則回答",
+    "上一個回答",
+    "剛才的回答",
+    "剛才第二段",
+    "上個回答",
+    "上一個答案",
+    "剛才的答案",
+    "剛剛的回答",
+    "剛剛的答案",
+    "前一個回答",
+    "你剛才說的",
+    "你剛剛說的",
+    "your previous answer",
+    "your last answer",
+    "your previous response",
+    "your last response",
+    "your previous reply",
+    "your last reply",
+    "your answer above",
+    "what you just said",
+];
+
+const USER_REFERENCES: &[&str] = &[
+    "我上一則訊息",
+    "我上一個訊息",
+    "我剛才說的",
+    "我剛剛說的",
+    "我前面說的",
+    "我剛才貼的",
+    "我剛剛貼的",
+    "我前面貼的",
+    "my previous message",
+    "my last message",
+    "my earlier message",
+    "what i said earlier",
+    "what i just said",
+];
+
+const ATTACHMENT_REFERENCES: &[&str] = &[
+    "附件內容",
+    "這個附件",
+    "這份附件",
+    "附件中的",
+    "附件裡的",
+    "附檔",
+    "我上傳的",
+    "上傳的檔案",
+    "上傳的文件",
+    "上傳的圖片",
+    "附上的",
+    "這張截圖",
+    "the attached",
+    "attached file",
+    "attached document",
+    "attached image",
+    "attached pdf",
+    "this attachment",
+    "my attachment",
+    "uploaded file",
+    "file i uploaded",
+    "file i attached",
+    "image i uploaded",
+    "this screenshot",
+];
+
+const READ_ONLY_ENGLISH: &[&str] = &[
+    "look up",
+    "check",
+    "show",
+    "list",
+    "find",
+    "search for",
+    "search",
+    "view",
+    "query",
+];
+
+const READ_ONLY_CHINESE: &[&str] = &[
+    "查詢", "查看", "查一下", "上網查", "搜尋", "列出", "顯示", "找出", "檢查",
+];
+
+const MUTATION_ENGLISH: &[&str] = &[
+    "update", "delete", "cancel", "submit", "approve", "reset", "refund", "deploy", "revoke",
+];
+
+const MUTATION_CHINESE: &[&str] = &[
+    "更新", "刪除", "取消", "寄出", "發送", "送出", "提交", "核准", "重設", "退款", "部署", "撤銷",
+];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Anchor {
+    Continuation,
+    Answer,
+    UserMessage,
+}
+
+fn contains_any(text: &str, phrases: &[&str]) -> bool {
+    phrases.iter().any(|phrase| text.contains(phrase))
+}
+
+fn strip_polite(text: &str) -> &str {
+    let text = text.trim_start();
+    let text = text.strip_prefix("please ").unwrap_or(text);
+    text.strip_prefix("請幫我")
+        .or_else(|| text.strip_prefix("幫我"))
+        .or_else(|| text.strip_prefix("請"))
+        .unwrap_or(text)
+        .trim_start()
+}
+
+fn clauses(text: &str) -> Vec<&str> {
+    let mut starts: Vec<usize> = CONNECTORS
+        .iter()
+        .flat_map(|connector| {
+            text.match_indices(*connector)
+                .map(|(index, matched)| index + matched.len())
+        })
+        .collect();
+    starts.push(0);
+    starts.sort_unstable();
+    starts.dedup();
+    starts.into_iter().map(|start| &text[start..]).collect()
 }
 
 fn starts_with_action(text: &str, english: &[&str], chinese: &[&str]) -> bool {
@@ -73,14 +224,7 @@ fn starts_with_action(text: &str, english: &[&str], chinese: &[&str]) -> bool {
 }
 
 fn intent(text: &str) -> Intent {
-    let text = text.trim_start();
-    let text = text.strip_prefix("please ").unwrap_or(text);
-    let text = text
-        .strip_prefix("請幫我")
-        .or_else(|| text.strip_prefix("幫我"))
-        .or_else(|| text.strip_prefix("請"))
-        .unwrap_or(text)
-        .trim_start();
+    let text = strip_polite(text);
     for (kind, english, chinese) in [
         (
             Intent::Summarize,
@@ -111,37 +255,145 @@ fn intent(text: &str) -> Intent {
     Intent::Unknown
 }
 
-fn is_continuation(text: &str) -> bool {
-    matches!(
-        text.trim()
-            .trim_end_matches(['。', '！', '？', '.', '!', '?']),
-        "繼續" | "接著" | "然後呢" | "下一步" | "continue" | "go on" | "keep going"
-    )
+fn secondary_intents(instruction: &str, primary: Intent) -> Vec<Intent> {
+    let mut found = Vec::new();
+    for kind in clauses(instruction).into_iter().map(intent) {
+        if kind != Intent::Unknown && kind != primary && !found.contains(&kind) {
+            found.push(kind);
+        }
+    }
+    found
 }
 
-fn context(instruction: &str, history: &[ChatMessage]) -> (Context, Option<usize>) {
-    let reference = if is_continuation(instruction) {
-        Context::PriorConversation
-    } else if [
-        "上一則回答",
-        "上一個回答",
-        "剛才的回答",
-        "剛才第二段",
-        "上個回答",
-        "your previous answer",
-        "your last answer",
+fn operation(instruction: &str, intent: Intent, anchor: Option<Anchor>) -> Option<Operation> {
+    if anchor == Some(Anchor::Answer) {
+        return None;
+    }
+    let clauses = clauses(instruction);
+    let any = |english: &[&str], chinese: &[&str]| {
+        clauses
+            .iter()
+            .any(|clause| starts_with_action(strip_polite(clause), english, chinese))
+    };
+    if any(MUTATION_ENGLISH, MUTATION_CHINESE) {
+        Some(Operation::Mutation)
+    } else if intent == Intent::Retrieve || any(READ_ONLY_ENGLISH, READ_ONLY_CHINESE) {
+        Some(Operation::ReadOnly)
+    } else {
+        None
+    }
+}
+
+// Quoted material is content. Mask these characters before matching references
+// or clause connectors so a quote cannot become a reason to interrupt a request.
+fn unquoted_instruction(text: &str) -> String {
+    let mut close = None;
+    text.chars().map(|ch| {
+        if let Some(expected) = close {
+            if ch == expected {
+                close = None;
+            }
+            return ' ';
+        }
+        close = match ch {
+            '"' | '`' => Some(ch),
+            '「' => Some('」'),
+            '『' => Some('』'),
+            '“' => Some('”'),
+            _ => None,
+        };
+        if close.is_some() { ' ' } else { ch }
+    }).collect()
+}
+
+fn attachment_reference(
+    instruction: &str,
+    text: &str,
+    attached: bool,
+) -> Option<AttachmentReference> {
+    if !contains_any(instruction, ATTACHMENT_REFERENCES) {
+        return None;
+    }
+    let inline = text.lines().filter(|line| !line.trim().is_empty()).nth(1).is_some()
+        || instruction
+            .split_once([':', '：'])
+            .is_some_and(|(_, rest)| !rest.trim().is_empty());
+    Some(if attached {
+        AttachmentReference::Attached
+    } else if inline {
+        AttachmentReference::Inline
+    } else {
+        AttachmentReference::Missing
+    })
+}
+
+fn is_continuation(text: &str) -> bool {
+    let text = text
+        .trim()
+        .trim_end_matches(['。', '！', '？', '.', '!', '?']);
+    let text = text.strip_prefix("please ").unwrap_or(text);
+    matches!(
+        text,
+        "繼續"
+            | "接著"
+            | "然後呢"
+            | "下一步"
+            | "continue"
+            | "go on"
+            | "keep going"
+            | "請繼續"
+            | "繼續寫"
+            | "繼續說"
+            | "接著寫"
+            | "接著說"
+            | "接下來呢"
+            | "continue please"
+            | "carry on"
+    ) || [
+        "continue where you left off",
+        "pick up where you left off",
+        "continue from where",
+        "continue from step",
+        "continue from point",
+        "接續剛才",
+        "接續上一",
     ]
     .iter()
-    .any(|reference| instruction.contains(reference))
-    {
+    .any(|prefix| text.starts_with(prefix))
+        || (["從第", "從剛才", "從剛剛", "從上次"]
+            .iter()
+            .any(|prefix| text.starts_with(prefix))
+            && text.ends_with("繼續"))
+}
+
+fn anchor(instruction: &str) -> Option<Anchor> {
+    if is_continuation(instruction) {
+        Some(Anchor::Continuation)
+    } else if contains_any(instruction, ANSWER_REFERENCES) {
+        Some(Anchor::Answer)
+    } else if contains_any(instruction, USER_REFERENCES) {
+        Some(Anchor::UserMessage)
+    } else {
+        None
+    }
+}
+
+fn context(anchor: Option<Anchor>, history: &[ChatMessage]) -> (Context, Option<usize>) {
+    let Some(anchor) = anchor else {
+        return (Context::Standalone, None);
+    };
+    let reference = if anchor == Anchor::Answer {
         Context::PreviousAnswer
     } else {
-        return (Context::Standalone, None);
+        Context::PriorConversation
     };
 
     let index = history.iter().rposition(|message| {
-        let eligible = message.role == "assistant"
-            || (reference == Context::PriorConversation && message.role == "user");
+        let eligible = match anchor {
+            Anchor::Continuation => matches!(message.role.as_str(), "user" | "assistant"),
+            Anchor::Answer => message.role == "assistant",
+            Anchor::UserMessage => message.role == "user",
+        };
         eligible
             && super::helpers::message_texts(std::slice::from_ref(message))
                 .iter()
@@ -168,16 +420,20 @@ pub(super) fn classify(request: &ChatRequest) -> RequestClassification {
     let history = last_user.map_or(&[][..], |index| &request.messages[..index]);
     let current = super::helpers::message_texts(latest);
     let text = current.join("\n");
-    // Use the instruction line to avoid interpreting document content as an action.
     let instruction = text
         .lines()
         .find(|line| !line.trim().is_empty())
         .unwrap_or_default()
         .trim()
         .to_lowercase();
+    let instruction = unquoted_instruction(&instruction);
     let intent = intent(&instruction);
-    let (context, reference_turn_index) = context(&instruction, history);
+    let secondary_intents = secondary_intents(&instruction, intent);
+    let anchor = anchor(&instruction);
+    let (mut context, reference_turn_index) = context(anchor, history);
+    let operation = operation(&instruction, intent, anchor);
     let mut requirements = Vec::new();
+    let mut attached = false;
     for part in request
         .messages
         .iter()
@@ -191,11 +447,17 @@ pub(super) fn classify(request: &ChatRequest) -> RequestClassification {
             Some("file" | "input_file") => Requirement::File,
             _ => Requirement::OtherInput,
         };
+        attached |= requirement != Requirement::OtherInput;
         if !requirements.contains(&requirement) {
             requirements.push(requirement);
         }
     }
-    if intent == Intent::Retrieve {
+    let attachment_reference = attachment_reference(&instruction, &text, attached);
+    if attachment_reference == Some(AttachmentReference::Missing) && context == Context::Standalone
+    {
+        context = Context::MissingReference;
+    }
+    if intent == Intent::Retrieve || secondary_intents.contains(&Intent::Retrieve) {
         requirements.push(Requirement::ExternalLookup);
     }
     if request
@@ -216,7 +478,7 @@ pub(super) fn classify(request: &ChatRequest) -> RequestClassification {
         Disposition::Ready
     };
     RequestClassification {
-        version: 1,
+        version: 2,
         intent,
         context,
         reference_turn_index,
@@ -227,6 +489,9 @@ pub(super) fn classify(request: &ChatRequest) -> RequestClassification {
             .iter()
             .map(|text| text.chars().count())
             .sum(),
+        secondary_intents,
+        attachment_reference,
+        operation,
     }
 }
 
@@ -412,6 +677,34 @@ mod tests {
             assert_eq!(candidates[1].status, CandidateStatus::NeedsEgressCheck);
             let candidates = assess_candidates(&engine, &request, &classification, true);
             assert_eq!(candidates[1].status, CandidateStatus::ExcludedByPolicy);
+        }
+    }
+
+    #[test]
+    fn textual_signals_do_not_add_requirements() {
+        for (text, attachment, operation, secondary) in [
+            (
+                "Summarize the attached file and then delete it",
+                Some(AttachmentReference::Missing),
+                Some(Operation::Mutation),
+                vec![],
+            ),
+            (
+                "請列出附件內容並翻譯：\n\n工單 VG-104",
+                Some(AttachmentReference::Inline),
+                Some(Operation::ReadOnly),
+                vec![Intent::Translate],
+            ),
+        ] {
+            let classification = classify(&ChatRequest::new(vec![ChatMessage {
+                role: "user".into(),
+                content: json!(text),
+                extra: Default::default(),
+            }]));
+            assert!(classification.requirements.is_empty());
+            assert_eq!(classification.attachment_reference, attachment);
+            assert_eq!(classification.operation, operation);
+            assert_eq!(classification.secondary_intents, secondary);
         }
     }
 }

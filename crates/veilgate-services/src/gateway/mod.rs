@@ -41,7 +41,7 @@ use crate::analyzer::Analyzer;
 use crate::pricing::{Price, PriceBook};
 
 pub use classify::{
-    CandidateAssessment, CandidateStatus, Context, Disposition, Intent, RequestClassification,
+    AttachmentReference, CandidateAssessment, CandidateStatus, Context, Disposition, Intent, Operation, RequestClassification,
     Requirement,
 };
 pub use helpers::{ANALYSIS_BATCH_SEPARATOR, message_texts, user_texts};

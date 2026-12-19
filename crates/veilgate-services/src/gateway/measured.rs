@@ -21,6 +21,8 @@ pub(super) fn select(
         || classification.context != Context::Standalone
         || classification.disposition != Disposition::Ready
         || !classification.requirements.is_empty()
+        || !classification.secondary_intents.is_empty()
+        || classification.operation.is_some()
         || request.messages.iter().filter(|message| message.role == "user").count() != 1
         || request.messages.iter().any(|message| matches!(message.role.as_str(), "assistant" | "tool"))
     {
