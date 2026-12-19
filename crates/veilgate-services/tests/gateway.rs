@@ -119,31 +119,31 @@ fn chat_redacts_personal_data_before_sending_to_local_provider() {
 #[test]
 fn unredactable_personal_data_never_leaves_the_machine() {
     for contains in [true, false] {
-            run(async move {
-                let analyzer = FakeAnalyzer::new(RequestAnalysis {
-                    contains_personal_data: contains,
-                    personal_data_types: vec!["name".into()],
-                    personal_data_values: vec![],
-                    semantic_intent: None,
-                    usage: None,
-                });
-                let rig = make_service(Options {
-                    analyzer: Some(analyzer),
-                    ..Options::default()
-                })
-                .await;
-                let response = rig
-                    .service
-                    .chat(cloud_user("My name is Alex"), None, None)
-                    .await
-                    .unwrap();
-                assert_eq!(response.provider, Locality::Local);
-                assert!(!rig.local.calls().is_empty() && rig.cloud.calls().is_empty());
-                    assert_eq!(
-                        response.routing.rule.as_deref(),
-                        Some("privacy.unredactable")
-                    );
+        run(async move {
+            let analyzer = FakeAnalyzer::new(RequestAnalysis {
+                contains_personal_data: contains,
+                personal_data_types: vec!["name".into()],
+                personal_data_values: vec![],
+                semantic_intent: None,
+                usage: None,
             });
+            let rig = make_service(Options {
+                analyzer: Some(analyzer),
+                ..Options::default()
+            })
+            .await;
+            let response = rig
+                .service
+                .chat(cloud_user("My name is Alex"), None, None)
+                .await
+                .unwrap();
+            assert_eq!(response.provider, Locality::Local);
+            assert!(!rig.local.calls().is_empty() && rig.cloud.calls().is_empty());
+            assert_eq!(
+                response.routing.rule.as_deref(),
+                Some("privacy.unredactable")
+            );
+        });
     }
 }
 
@@ -175,7 +175,10 @@ fn with_ner_a_claim_the_model_cannot_point_to_does_not_keep_it_local() {
             ..Options::default()
         })
         .await;
-        let plain = rig.service.chat(cloud_user("Design a router"), None, None).await;
+        let plain = rig
+            .service
+            .chat(cloud_user("Design a router"), None, None)
+            .await;
         let named = rig
             .service
             .chat(cloud_user("Design a router for Alex Chen"), None, None)
@@ -421,10 +424,7 @@ fn earlier_messages_are_not_analyzed_again() {
         later.push(msg("assistant", "a"));
         later.push(msg("user", "follow-up"));
         rig.service.chat(request(later), None, None).await.unwrap();
-        assert_eq!(
-            rig.analyzer.inputs(),
-            ["first question", "follow-up"]
-        );
+        assert_eq!(rig.analyzer.inputs(), ["first question", "follow-up"]);
     });
 }
 
@@ -553,7 +553,10 @@ fn chat_propagates_provider_failure() {
 
 #[test]
 fn chat_request_rejects_invalid_payload() {
-    for payload in [json!({"messages": [], "provider": "cloud"}), json!({"messages": "x"})] {
+    for payload in [
+        json!({"messages": [], "provider": "cloud"}),
+        json!({"messages": "x"}),
+    ] {
         let parsed: Result<ChatRequest, _> = serde_json::from_value(payload);
         assert!(parsed.is_err());
     }
@@ -718,7 +721,11 @@ fn hybrid_analysis_skips_the_model_when_the_request_stays_local() {
             ..Options::default()
         })
         .await;
-        let response = rig.service.chat(user("Translate this."), None, None).await.unwrap();
+        let response = rig
+            .service
+            .chat(user("Translate this."), None, None)
+            .await
+            .unwrap();
         assert!(rig.analyzer.inputs().is_empty());
         assert_eq!(response.routing.analysis_source, "rules");
         assert_eq!(response.provider, Locality::Local);
@@ -734,7 +741,7 @@ fn hybrid_analysis_uses_the_model_whenever_cloud_is_possible() {
     ] {
         run(async move {
             let rig = make_service(Options {
-                    tweak: hybrid(),
+                tweak: hybrid(),
                 ..Options::default()
             })
             .await;
@@ -774,7 +781,11 @@ fn rules_mode_never_calls_the_analysis_model() {
         .await;
         let response = rig
             .service
-            .chat(cloud_user("Compare these designs, mail a@b.com"), None, None)
+            .chat(
+                cloud_user("Compare these designs, mail a@b.com"),
+                None,
+                None,
+            )
             .await
             .unwrap();
         assert!(rig.analyzer.inputs().is_empty());

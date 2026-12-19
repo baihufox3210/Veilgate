@@ -42,9 +42,12 @@ fn everything_is_redacted_until_an_account_switches_a_type_off() {
         let chat = |token: String| {
             let env = &env;
             async move {
-                env.chat(Some(&token), json!({"provider_selection": "cloud", "messages": messages()}))
-                    .await
-                    .code()
+                env.chat(
+                    Some(&token),
+                    json!({"provider_selection": "cloud", "messages": messages()}),
+                )
+                .await
+                .code()
             }
         };
         assert_eq!(chat(alice.clone()).await, 200);
@@ -80,7 +83,10 @@ fn the_result_lists_what_was_replaced() {
         let alice = env.token("alice").await;
 
         let routing = env
-            .chat(Some(&alice), json!({"provider_selection": "cloud", "messages": messages()}))
+            .chat(
+                Some(&alice),
+                json!({"provider_selection": "cloud", "messages": messages()}),
+            )
             .await
             .json()["routing"]
             .clone();

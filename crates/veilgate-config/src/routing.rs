@@ -224,24 +224,45 @@ impl RoutingConfig {
                 || auto.max_first_text_p95_ms <= 0.0
                 || auto.profiles.is_empty()
             {
-                return Err(invalid("measured_auto: invalid thresholds or empty profiles"));
+                return Err(invalid(
+                    "measured_auto: invalid thresholds or empty profiles",
+                ));
             }
             let mut profiles = HashSet::new();
             for profile in &auto.profiles {
-                let model = self.provider(&profile.provider)
+                let model = self
+                    .provider(&profile.provider)
                     .and_then(|provider| provider.model(&profile.model))
                     .ok_or_else(|| invalid("measured_auto: unknown profile provider or model"))?;
-                if self.provider(&profile.provider).is_some_and(|p| p.locality == Locality::Cloud)
-                    && self.defaults.cloud.as_ref().and_then(|target| self.resolve(target))
+                if self
+                    .provider(&profile.provider)
+                    .is_some_and(|p| p.locality == Locality::Cloud)
+                    && self
+                        .defaults
+                        .cloud
+                        .as_ref()
+                        .and_then(|target| self.resolve(target))
                         .is_none_or(|(provider, default)| {
                             provider.name != profile.provider || default.id != model.id
                         })
                 {
-                    return Err(invalid("measured_auto: evidence cloud profiles must use defaults.cloud"));
+                    return Err(invalid(
+                        "measured_auto: evidence cloud profiles must use defaults.cloud",
+                    ));
                 }
-                if !matches!(profile.intent.as_str(), "summarize" | "translate" | "rewrite" | "extract" | "explain" | "create" | "compare")
-                {
-                    return Err(invalid("measured_auto: unsupported intent for evidence strategy"));
+                if !matches!(
+                    profile.intent.as_str(),
+                    "summarize"
+                        | "translate"
+                        | "rewrite"
+                        | "extract"
+                        | "explain"
+                        | "create"
+                        | "compare"
+                ) {
+                    return Err(invalid(
+                        "measured_auto: unsupported intent for evidence strategy",
+                    ));
                 }
                 if profile.intent.is_empty()
                     || profile.samples == 0
@@ -406,10 +427,7 @@ mod tests {
                 json!({"defaults": {"local": {"provider": "gemini"}}}),
                 "defaults.local must use",
             ),
-            (
-                json!({"rules": []}),
-                "unknown field `rules`",
-            ),
+            (json!({"rules": []}), "unknown field `rules`"),
             (
                 json!({"defaults": {"local": {"provider": "ollama", "model": "ultra"}}}),
                 "has no model 'ultra'",

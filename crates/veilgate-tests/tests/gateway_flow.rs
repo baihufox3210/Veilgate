@@ -242,7 +242,12 @@ async fn the_same_billing_ticket_shows_cloud_policy_and_fallback_routes() {
         mount_analysis(&stack.local).await;
         mount_answer(&stack.local, mock_answer).await;
         if outage {
-            mount_status(&stack.cloud, 500, json!({"error": {"message": "simulated outage"}})).await;
+            mount_status(
+                &stack.cloud,
+                500,
+                json!({"error": {"message": "simulated outage"}}),
+            )
+            .await;
         } else {
             mount_answer(&stack.cloud, mock_answer).await;
         }
@@ -264,7 +269,11 @@ async fn the_same_billing_ticket_shows_cloud_policy_and_fallback_routes() {
             .json()
             .await
             .unwrap();
-        let provider = if keep_local || outage { "local" } else { "cloud" };
+        let provider = if keep_local || outage {
+            "local"
+        } else {
+            "cloud"
+        };
         let cloud = generations(&stack.cloud).await;
         let local = generations(&stack.local).await;
         assert_eq!(cloud.len(), usize::from(!keep_local), "{scenario}");
@@ -285,12 +294,15 @@ async fn the_same_billing_ticket_shows_cloud_policy_and_fallback_routes() {
             let last_message = request["messages"].as_array().unwrap().last().unwrap();
             assert_eq!(last_message["content"], masked);
         }
-        println!("{}", json!({
-            "scenario": scenario, "input": prompt, "preview": result["upstream_preview"],
-            "answer": result["content"], "selection": selection, "provider": provider,
-            "rule": result["routing"]["rule"], "fallback_from": result["routing"]["fallback_from"],
-            "cloud_calls": cloud.len(), "local_calls": local.len(),
-        }));
+        println!(
+            "{}",
+            json!({
+                "scenario": scenario, "input": prompt, "preview": result["upstream_preview"],
+                "answer": result["content"], "selection": selection, "provider": provider,
+                "rule": result["routing"]["rule"], "fallback_from": result["routing"]["fallback_from"],
+                "cloud_calls": cloud.len(), "local_calls": local.len(),
+            })
+        );
     }
 }
 
@@ -344,7 +356,10 @@ async fn preview_is_omitted_for_unmasked_input_and_history() {
     mount_answer(&stack.local, "Ticket received").await;
 
     for (messages, reason) in [
-        (json!([{"role": "user", "content": "Check ticket status"}]), "unchanged"),
+        (
+            json!([{"role": "user", "content": "Check ticket status"}]),
+            "unchanged",
+        ),
         (
             json!([
                 {"role": "user", "content": "Check the ticket for alex@example.com today"},
@@ -537,10 +552,15 @@ async fn measured_auto_selects_the_cheaper_qualifying_model_without_overriding_m
     mount_answer(&stack.cloud, "Cloud summary").await;
 
     for (model, expected) in [("veilgate-auto", "local"), ("veilgate-cloud", "cloud")] {
-        let response = stack.chat(None, json!({
-            "model": model,
-            "messages": [{"role": "user", "content": "Summarize the billing ticket."}]
-        })).await;
+        let response = stack
+            .chat(
+                None,
+                json!({
+                    "model": model,
+                    "messages": [{"role": "user", "content": "Summarize the billing ticket."}]
+                }),
+            )
+            .await;
         assert_eq!(response.status(), 200);
         assert_eq!(response.headers()["x-veilgate-provider"], expected);
         if model == "veilgate-auto" {
@@ -598,20 +618,58 @@ async fn evidence_routing_uses_quality_profiles_and_keeps_policy_and_manual_prio
     mount_answer(&stack.cloud, "Cloud response").await;
 
     for (model, prompt, expected, rule) in [
-        ("veilgate-auto", "Compare apples and pears.", "cloud", Some("auto.evidence")),
-        ("veilgate-auto", "Compare plans for agent@example.com.", "local", Some("privacy.never_cloud")),
-        ("veilgate-auto", "Extract the ticket for agent@example.com.", "local", Some("privacy.never_cloud")),
-        ("veilgate-auto", "Translate the following sentence.", "local", Some("auto.evidence_default")),
-        ("veilgate-auto", "Apples versus pears?", "local", Some("auto.evidence_default")),
+        (
+            "veilgate-auto",
+            "Compare apples and pears.",
+            "cloud",
+            Some("auto.evidence"),
+        ),
+        (
+            "veilgate-auto",
+            "Compare plans for agent@example.com.",
+            "local",
+            Some("privacy.never_cloud"),
+        ),
+        (
+            "veilgate-auto",
+            "Extract the ticket for agent@example.com.",
+            "local",
+            Some("privacy.never_cloud"),
+        ),
+        (
+            "veilgate-auto",
+            "Translate the following sentence.",
+            "local",
+            Some("auto.evidence_default"),
+        ),
+        (
+            "veilgate-auto",
+            "Apples versus pears?",
+            "local",
+            Some("auto.evidence_default"),
+        ),
         ("veilgate-local", "Compare apples and pears.", "local", None),
     ] {
-        let response = stack.chat(None, json!({
-            "model": model, "messages": [{"role": "user", "content": prompt}]
-        })).await;
+        let response = stack
+            .chat(
+                None,
+                json!({
+                    "model": model, "messages": [{"role": "user", "content": prompt}]
+                }),
+            )
+            .await;
         assert_eq!(response.status(), 200, "{prompt}");
-        assert_eq!(response.headers()["x-veilgate-provider"], expected, "{prompt}");
+        assert_eq!(
+            response.headers()["x-veilgate-provider"],
+            expected,
+            "{prompt}"
+        );
         let body: Value = response.json().await.unwrap();
-        assert_eq!(body["veilgate"]["routing"]["rule"].as_str(), rule, "{prompt}");
+        assert_eq!(
+            body["veilgate"]["routing"]["rule"].as_str(),
+            rule,
+            "{prompt}"
+        );
         if prompt == "Apples versus pears?" {
             let classification = &body["veilgate"]["routing"]["classification"];
             assert_eq!(classification["intent"], "compare");
@@ -631,11 +689,17 @@ async fn evidence_routing_uses_quality_profiles_and_keeps_policy_and_manual_prio
     }
     let requests = received(&stack.cloud).await;
     assert_eq!(requests.len(), 1);
-    let semantic_calls: Vec<_> = received(&stack.local).await.into_iter()
+    let semantic_calls: Vec<_> = received(&stack.local)
+        .await
+        .into_iter()
         .filter(|request| request["messages"].to_string().contains("semantic_intent"))
         .collect();
     assert_eq!(semantic_calls.len(), 1);
-    assert!(semantic_calls[0]["messages"].to_string().contains("Apples versus pears?"));
+    assert!(
+        semantic_calls[0]["messages"]
+            .to_string()
+            .contains("Apples versus pears?")
+    );
 }
 
 #[tokio::test]
@@ -653,7 +717,9 @@ async fn model_intent_uses_redacted_history_and_does_not_reuse_a_different_conve
             .and(path("/v1/chat/completions"))
             .and(body_string_contains("semantic_intent"))
             .and(body_string_contains(history))
-            .respond_with(ResponseTemplate::new(200).set_body_json(completion(&analysis.to_string())))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(completion(&analysis.to_string())),
+            )
             .with_priority(1)
             .mount(&stack.local)
             .await;
@@ -675,13 +741,19 @@ async fn model_intent_uses_redacted_history_and_does_not_reuse_a_different_conve
         assert_eq!(classification["intent"], expected);
         assert_eq!(classification["intent_source"], "local_model");
     }
-    let semantic_requests: Vec<_> = received(&stack.local).await.into_iter()
-        .filter(|request| request["messages"][0]["content"].as_str()
-            .is_some_and(|prompt| prompt.contains("semantic_intent")))
+    let semantic_requests: Vec<_> = received(&stack.local)
+        .await
+        .into_iter()
+        .filter(|request| {
+            request["messages"][0]["content"]
+                .as_str()
+                .is_some_and(|prompt| prompt.contains("semantic_intent"))
+        })
         .collect();
     assert_eq!(semantic_requests.len(), 2);
     for request in semantic_requests {
-        let envelope: Value = serde_json::from_str(request["messages"][1]["content"].as_str().unwrap()).unwrap();
+        let envelope: Value =
+            serde_json::from_str(request["messages"][1]["content"].as_str().unwrap()).unwrap();
         assert_eq!(envelope["current_request"], "那這個能更好一點嗎？");
         let history = envelope["history"].to_string();
         assert!(history.contains("[EMAIL]"));
@@ -704,10 +776,15 @@ async fn optional_semantic_model_failure_still_allows_local_generation() {
         .mount(&stack.local)
         .await;
     mount_answer(&stack.local, "Local response").await;
-    let response = stack.chat(None, json!({
-        "model": "veilgate-local",
-        "messages": [{"role": "user", "content": "Apples versus pears?"}]
-    })).await;
+    let response = stack
+        .chat(
+            None,
+            json!({
+                "model": "veilgate-local",
+                "messages": [{"role": "user", "content": "Apples versus pears?"}]
+            }),
+        )
+        .await;
     assert_eq!(response.status(), 200);
     let body: Value = response.json().await.unwrap();
     let classification = &body["veilgate"]["routing"]["classification"];
@@ -719,9 +796,13 @@ async fn optional_semantic_model_failure_still_allows_local_generation() {
 #[tokio::test]
 async fn optional_clarification_asks_before_model_calls() {
     let stack = Stack::with(&[("ASK_FOR_MISSING_CONTEXT", "true")]).await;
-    let response = stack.http.post(stack.url("/v1/veilgate/chat/stream"))
+    let response = stack
+        .http
+        .post(stack.url("/v1/veilgate/chat/stream"))
         .json(&json!({"messages": [{"role": "user", "content": "請改寫上一則回答"}]}))
-        .send().await.unwrap();
+        .send()
+        .await
+        .unwrap();
     let ndjson = response.text().await.unwrap();
     let last: Value = serde_json::from_str(ndjson.lines().last().unwrap()).unwrap();
     assert_eq!(last["code"], "ClarificationRequired");

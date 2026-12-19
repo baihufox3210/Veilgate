@@ -194,9 +194,10 @@ async fn failed_generation_after_a_ticket_update_does_not_replay_the_update() {
         .await;
     Mock::given(method("POST"))
         .and(path("/v1/chat/completions"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(tool_call(
-            "update_ticket", r#"{"state":"resolved"}"#,
-        )))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(tool_call("update_ticket", r#"{"state":"resolved"}"#)),
+        )
         .with_priority(5)
         .mount(&stack.cloud)
         .await;
@@ -207,12 +208,29 @@ async fn failed_generation_after_a_ticket_update_does_not_replay_the_update() {
         "messages": [{"role": "user", "content": "Update support ticket VG-112: set the state to resolved."}]
     })).await;
     let wire = response.text().await.unwrap();
-    let events: Vec<Value> = wire.lines()
-        .map(|line| serde_json::from_str(line).unwrap()).collect();
-    assert_eq!(events.iter().filter(|event| event["type"] == "tool_call").count(), 1, "{wire}");
-    assert!(events.iter().any(|event| event["type"] == "tool_result" && event["ok"] == true), "{wire}");
+    let events: Vec<Value> = wire
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event["type"] == "tool_call")
+            .count(),
+        1,
+        "{wire}"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| event["type"] == "tool_result" && event["ok"] == true),
+        "{wire}"
+    );
     assert_eq!(events.last().unwrap()["type"], "error", "{wire}");
-    assert!(events.iter().all(|event| event["type"] != "fallback"), "{wire}");
+    assert!(
+        events.iter().all(|event| event["type"] != "fallback"),
+        "{wire}"
+    );
     assert!(generations(&stack.local).await.is_empty());
     service.verify().await;
 }

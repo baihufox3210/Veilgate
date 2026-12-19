@@ -22,13 +22,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let start = Instant::now();
         let classification = classify_request(&request);
         let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
-        serde_json::to_writer(&mut output, &json!({
-            "id": case.id,
-            "language": case.language,
-            "multi_turn": multi_turn,
-            "classification": classification,
-            "classification_ms": elapsed_ms,
-        }))?;
+        serde_json::to_writer(
+            &mut output,
+            &json!({
+                "id": case.id,
+                "language": case.language,
+                "multi_turn": multi_turn,
+                "classification": classification,
+                "classification_ms": elapsed_ms,
+            }),
+        )?;
         writeln!(output)?;
     }
     Ok(())

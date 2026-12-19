@@ -17,7 +17,10 @@ pub(super) fn select(
     if request.provider_selection != Selection::Auto || request.model.is_some() {
         return default;
     }
-    let has_privacy_rule = default.rule.as_deref().is_some_and(|rule| rule.starts_with("privacy."));
+    let has_privacy_rule = default
+        .rule
+        .as_deref()
+        .is_some_and(|rule| rule.starts_with("privacy."));
     if !has_privacy_rule {
         default.rule = Some("auto.evidence_default".into());
         default.reason =
@@ -28,8 +31,16 @@ pub(super) fn select(
         || !classification.requirements.is_empty()
         || !classification.secondary_intents.is_empty()
         || classification.operation.is_some()
-        || request.messages.iter().filter(|message| message.role == "user").count() != 1
-        || request.messages.iter().any(|message| matches!(message.role.as_str(), "assistant" | "tool"))
+        || request
+            .messages
+            .iter()
+            .filter(|message| message.role == "user")
+            .count()
+            != 1
+        || request
+            .messages
+            .iter()
+            .any(|message| matches!(message.role.as_str(), "assistant" | "tool"))
     {
         return default;
     }
@@ -59,14 +70,14 @@ pub(super) fn select(
         {
             continue;
         }
-        let order = (
-            profile.generation_cost_usd,
-            profile.first_text_p95_ms,
-        );
+        let order = (profile.generation_cost_usd, profile.first_text_p95_ms);
         let baseline = same_model(&route, &default);
-        if best.as_ref().is_none_or(|(best_order, best_is_default, _)| {
-            order < *best_order || (order == *best_order && baseline && !best_is_default)
-        }) {
+        if best
+            .as_ref()
+            .is_none_or(|(best_order, best_is_default, _)| {
+                order < *best_order || (order == *best_order && baseline && !best_is_default)
+            })
+        {
             best = Some((order, baseline, route));
         }
     }

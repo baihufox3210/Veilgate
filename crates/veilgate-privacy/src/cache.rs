@@ -77,7 +77,6 @@ impl AnalysisCache {
 mod tests {
     use std::sync::Mutex;
 
-
     use super::*;
 
     fn make_analysis() -> RequestAnalysis {

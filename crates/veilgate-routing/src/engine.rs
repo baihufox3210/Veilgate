@@ -135,11 +135,7 @@ impl RuleEngine {
         })
     }
 
-    fn choose(
-        &self,
-        selection: Selection,
-        model: Option<&str>,
-    ) -> Result<Route, GatewayError> {
+    fn choose(&self, selection: Selection, model: Option<&str>) -> Result<Route, GatewayError> {
         if let Some(name) = model.filter(|m| !m.is_empty())
             && let Some((provider, found)) = self.config.find_model(name)
             && self.available.contains(&provider.name)

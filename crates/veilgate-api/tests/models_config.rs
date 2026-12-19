@@ -346,19 +346,15 @@ fn unconfigured_gateway_points_to_the_models_page() {
 fn extra_models_save_keep_their_keys_and_route() {
     run(async {
         let env = ModelsEnv::new().await;
-        let saved = env
-            .put(body(json!({"extra": [coder()]})))
-            .await;
+        let saved = env.put(body(json!({"extra": [coder()]}))).await;
         assert_eq!(saved.code(), 200, "{}", saved.text());
         let view = env.get().await.json()["config"].clone();
         assert_eq!(view["extra"][0]["api_key_hint"], "…0001");
         assert!(!view.to_string().contains("sk-coder"));
         assert!(view.get("rules").is_none());
 
-        env.put(body(
-            json!({"extra": [without(coder(), "api_key")]}),
-        ))
-        .await;
+        env.put(body(json!({"extra": [without(coder(), "api_key")]})))
+            .await;
         assert_eq!(
             env.stored().await.extra[0].cloud.base.api_key,
             "sk-coder-key-0001"
@@ -372,9 +368,7 @@ fn extra_models_save_keep_their_keys_and_route() {
 fn display_order_round_trips_and_does_not_change_routing() {
     run(async {
         let env = ModelsEnv::new().await;
-        let plain = env
-            .put(body(json!({"extra": [coder()]})))
-            .await;
+        let plain = env.put(body(json!({"extra": [coder()]}))).await;
         assert_eq!(
             plain.json()["config"]["order"],
             json!(["local", "cloud", "coder"])
