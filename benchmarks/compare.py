@@ -62,7 +62,7 @@ def request_case(base, mode, case, repeat):
                 event = json.loads(line)
                 if event["type"] == "delta" and event.get("content") and "first_text_ms" not in row:
                     row["first_text_ms"] = (time.monotonic() - started) * 1000
-                if event["type"] == "request_classified":
+                if event["type"] == "analysis_completed" and "classification" in event:
                     row["classification"] = event["classification"]
                     row["classification_ms"] = event["classification_ms"]
                 if event["type"] == "routed":

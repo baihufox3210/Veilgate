@@ -568,12 +568,10 @@ impl GatewayService {
             let classification_started = Instant::now();
             let classification = classify::classify(&request);
             let classification_ms = classification_started.elapsed().as_secs_f64() * 1000.0;
-            yield GatewayEvent::new("request_classified", json!({
-                "classification": classification,
-                "classification_ms": classification_ms,
-            }));
             let (analysis, analysis_ms, analysis_source) = self.analyze(&request, &user_input).await?;
             yield GatewayEvent::new("analysis_completed", json!({
+                "classification": classification,
+                "classification_ms": classification_ms,
                 "source": analysis_source,
                 "complexity": analysis.complexity,
                 "task_type": analysis.task_type,

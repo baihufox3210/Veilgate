@@ -340,7 +340,7 @@ async fn shadow_classification_is_consistent_and_does_not_change_routing() {
         let event = events
             .lines()
             .map(|line| serde_json::from_str::<Value>(line).unwrap())
-            .find(|event| event["type"] == "request_classified")
+            .find(|event| event["type"] == "analysis_completed")
             .unwrap();
         assert_eq!(&event["classification"], classification);
 
