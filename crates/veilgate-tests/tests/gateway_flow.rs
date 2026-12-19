@@ -225,3 +225,46 @@ async fn ticket_preview_matches_mock_provider_requests() {
         }
     }
 }
+
+#[tokio::test]
+async fn preview_tracks_explicit_provider_and_overlapping_data() {
+    const EMAIL: &str = "0912-345-678@example.com";
+    const PHONE: &str = "０９１２-３４５-６７８";
+    for provider in ["local", "cloud"] {
+        let stack = Stack::start().await;
+        mount_analysis(&stack.local, "complex").await;
+        mount_answer(&stack.local, "Ticket received").await;
+        mount_answer(&stack.cloud, "Ticket received").await;
+        let response = stack
+            .http
+            .post(stack.url("/v1/veilgate/chat"))
+            .json(&json!({
+                "provider_selection": provider,
+                "include_upstream_preview": true,
+                "messages": [{
+                    "role": "user",
+                    "content": format!("Ticket contact: {EMAIL} or {PHONE} during business hours.")
+                }]
+            }))
+            .send()
+            .await
+            .unwrap();
+        let body: Value = response.json().await.unwrap();
+        assert_eq!(body["provider"], provider, "{body}");
+        let upstream = if provider == "local" {
+            &stack.local
+        } else {
+            &stack.cloud
+        };
+        let requests = generations(upstream).await;
+        assert_eq!(requests.len(), 1);
+        let messages = requests[0]["messages"].as_array().unwrap();
+        let sent = messages.last().unwrap()["content"].as_str().unwrap();
+        assert_eq!(body["upstream_preview"], sent);
+        assert!(sent.contains("[EMAIL_1]"));
+        assert!(!sent.contains("0912-345-678"));
+        for value in [EMAIL, PHONE] {
+            assert!(!requests[0].to_string().contains(value));
+        }
+    }
+}

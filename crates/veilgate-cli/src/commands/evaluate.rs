@@ -218,3 +218,43 @@ pub fn run(iterations: usize) -> Result<()> {
     evaluate_speed(&pii, &routing, iterations);
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn embedded_pii_fixture_has_only_the_known_name_miss() {
+        let cases: Vec<PiiCase> = serde_json::from_str(EVAL_CASES_JSON).unwrap();
+        assert_eq!(cases.len(), 52);
+        assert_eq!(
+            cases.iter().map(|case| case.entities.len()).sum::<usize>(),
+            60
+        );
+        assert_eq!(
+            cases.iter().filter(|case| case.entities.is_empty()).count(),
+            18
+        );
+
+        for mut case in cases {
+            if case.text == "王小明明天要來公司面試" {
+                let before = case.entities.len();
+                case.entities
+                    .retain(|entity| !(entity.kind == "person_name" && entity.value == "王小明"));
+                assert_eq!(case.entities.len() + 1, before);
+            }
+            let mut expected: Vec<_> = case
+                .entities
+                .into_iter()
+                .map(|e| (e.kind, e.value))
+                .collect();
+            let mut found: Vec<_> = find_personal_data(&case.text, &FindOptions::default())
+                .into_iter()
+                .map(|item| (item.kind, item.value))
+                .collect();
+            expected.sort_unstable();
+            found.sort_unstable();
+            assert_eq!(found, expected, "{}", case.text);
+        }
+    }
+}
