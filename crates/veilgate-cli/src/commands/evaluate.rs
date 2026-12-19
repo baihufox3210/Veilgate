@@ -143,22 +143,21 @@ fn evaluate_pii(cases: &[PiiCase]) {
 
 fn evaluate_routing(cases: &[RoutingCase]) {
     let mut exact = 0;
-    let mut placement = 0;
+    let mut confusion = [[0; 2]; 2];
     let mut certain = 0;
     let mut certain_right = 0;
-    let mut local = 0;
     for case in cases {
         let result = assess_complexity(&case.text, case.previous.as_deref());
-        let right_place =
-            (result.complexity == Complexity::Simple) == (case.label == Complexity::Simple);
+        let expected = usize::from(case.label != Complexity::Simple);
+        let predicted = usize::from(result.complexity != Complexity::Simple);
+        confusion[expected][predicted] += 1;
         exact += usize::from(result.complexity == case.label);
-        placement += usize::from(right_place);
-        local += usize::from(result.complexity == Complexity::Simple);
         if result.certain {
             certain += 1;
-            certain_right += usize::from(right_place);
+            certain_right += usize::from(expected == predicted);
         }
     }
+    let [[local_local, local_cloud], [cloud_local, cloud_cloud]] = confusion;
     println!();
     println!(
         "Local or cloud routing, rules only ({} labelled requests)",
@@ -166,7 +165,7 @@ fn evaluate_routing(cases: &[RoutingCase]) {
     );
     println!(
         "  right model (local vs cloud)   {}",
-        percent(placement, cases.len())
+        percent(local_local + cloud_cloud, cases.len())
     );
     println!(
         "  exact difficulty              {}",
@@ -179,8 +178,11 @@ fn evaluate_routing(cases: &[RoutingCase]) {
     );
     println!(
         "  kept on the local model       {}",
-        percent(local, cases.len())
+        percent(local_local + cloud_local, cases.len())
     );
+    println!("  Label / prediction             local    cloud");
+    println!("  local                       {local_local:>7}  {local_cloud:>7}");
+    println!("  cloud                       {cloud_local:>7}  {cloud_cloud:>7}");
 }
 
 fn evaluate_speed(pii: &[PiiCase], routing: &[RoutingCase], iterations: usize) {
@@ -199,7 +201,7 @@ fn evaluate_speed(pii: &[PiiCase], routing: &[RoutingCase], iterations: usize) {
         }
     }
     println!();
-    println!("Added time per request ({iterations} rounds)");
+    println!("Standalone function timings ({} rounds)", iterations.max(1));
     println!("  redaction                     {}", timing(redaction));
     println!("  rule analysis                 {}", timing(analysis));
 }
@@ -207,6 +209,10 @@ fn evaluate_speed(pii: &[PiiCase], routing: &[RoutingCase], iterations: usize) {
 pub fn run(iterations: usize) -> Result<()> {
     let pii: Vec<PiiCase> = serde_json::from_str(EVAL_CASES_JSON)?;
     let routing: Vec<RoutingCase> = serde_json::from_str(CASES_JSON)?;
+    println!("Embedded PII and complexity fixtures from this build.");
+    println!("PII detection matches type and value with default finder options.");
+    println!("Routing maps Simple to local and other labels to cloud.");
+    println!("Timings exclude the gateway, redaction vault and providers.");
     evaluate_pii(&pii);
     evaluate_routing(&routing);
     evaluate_speed(&pii, &routing, iterations);
