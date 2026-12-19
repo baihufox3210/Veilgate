@@ -64,6 +64,8 @@ cargo test -p veilgate-tests --test gateway_flow capability_enforcement
 
 `replay_summary.py` 可加上 `--labels held-out.jsonl`，以相同案例 ID 比較兩版的主意圖 Macro-F1、意圖混淆矩陣、上下文及需求判定一致率。每列包含 `id` 與 `expected`，後者請標註 `intent`、`context`、`requirements`；可加 `slice: "zh-Hant"` 分列繁中。按完整對話分組再切分資料，將人工標註的驗收集封存。現有 8,000 筆公開回放仍是無標註的覆蓋率比較。
 
+在實證策略下，`ANALYSIS_MODE=hybrid` 或 `llm` 讓本地分析模型在同一次分析回傳 `model_intent`。Gateway 只記錄建議意圖，選模仍使用原本分類結果。用 `classify.py --fixture …` 在隔離 Gateway 指定本地路由，`intent_comparison` 會列規則、模型，以及規則無法判定時採用模型建議的 Macro-F1。缺少模型建議的案例計為 `unknown`，可在 fixture 案例加 `slice` 切出繁中等子集。
+
 ### 正式模型觀察基線
 
 在 `b516c76` release 容器內，以隔離的 usage store 和正式部署的模型設定執行。套用的資料政策取自隔離 Gateway 的有效設定，沒有匯入帳號、對話及使用紀錄。模型為本地 `qwen4-abliterated` 與雲端 `claude-haiku-5-5`。四個合成工單，每組兩次，沒有暖機，共 24 次請求。
