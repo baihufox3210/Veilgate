@@ -158,3 +158,60 @@ async fn a_tool_can_be_run_by_hand_and_an_unreachable_server_is_refused() {
     .await;
     assert!(refused.status().is_client_error(), "{}", refused.status());
 }
+
+#[tokio::test]
+async fn failed_generation_after_a_ticket_update_does_not_replay_the_update() {
+    use wiremock::MockServer;
+    use wiremock::matchers::body_json;
+
+    let service = MockServer::start().await;
+    let stack = Stack::with(&[("TOOL_ALLOWED_HOSTS", "127.0.0.1")]).await;
+    let alice = register(&stack).await;
+    let created = post(&stack, &alice, "tools", json!({
+        "name": "update_ticket",
+        "description": "Set the state of a synthetic support ticket",
+        "url": format!("{}/tickets/VG-112", service.uri()),
+        "method": "POST",
+        "parameters": {"type": "object", "properties": {"state": {"type": "string"}}, "required": ["state"]}
+    })).await;
+    assert_eq!(created.status(), 200, "{}", created.text().await.unwrap());
+
+    Mock::given(method("POST"))
+        .and(path("/tickets/VG-112"))
+        .and(body_json(json!({"state": "resolved"})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"state": "resolved"})))
+        .expect(1)
+        .mount(&service)
+        .await;
+    mount_analysis(&stack.local, "complex").await;
+    mount_answer(&stack.local, "Must not replay").await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .and(body_string_contains("\"role\":\"tool\""))
+        .respond_with(ResponseTemplate::new(500))
+        .with_priority(2)
+        .mount(&stack.cloud)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(tool_call(
+            "update_ticket", r#"{"state":"resolved"}"#,
+        )))
+        .with_priority(5)
+        .mount(&stack.cloud)
+        .await;
+
+    let response = post(&stack, &alice, "chat/stream", json!({
+        "tools": ["update_ticket"],
+        "messages": [{"role": "user", "content": "Update support ticket VG-112: set the state to resolved."}]
+    })).await;
+    let wire = response.text().await.unwrap();
+    let events: Vec<Value> = wire.lines()
+        .map(|line| serde_json::from_str(line).unwrap()).collect();
+    assert_eq!(events.iter().filter(|event| event["type"] == "tool_call").count(), 1, "{wire}");
+    assert!(events.iter().any(|event| event["type"] == "tool_result" && event["ok"] == true), "{wire}");
+    assert_eq!(events.last().unwrap()["type"], "error", "{wire}");
+    assert!(events.iter().all(|event| event["type"] != "fallback"), "{wire}");
+    assert!(generations(&stack.local).await.is_empty());
+    service.verify().await;
+}
