@@ -174,6 +174,39 @@ pub fn apply_event(mut entry: LogEntry, event: &Value) -> LogEntry {
                     field(event, "task_type")
                 ),
             ));
+            if let Some(classification) = event.get("classification") {
+                let intent = match field(classification, "intent").as_str() {
+                    "summarize" => "summary",
+                    "translate" => "translation",
+                    "rewrite" => "rewrite",
+                    "extract" => "extraction",
+                    "retrieve" => "lookup",
+                    _ => "unclassified intent",
+                };
+                let context = match field(classification, "context").as_str() {
+                    "prior_conversation" => "continues the conversation",
+                    "previous_answer" => "references a previous answer",
+                    "missing_reference" => "referenced context is unavailable",
+                    _ => "standalone request",
+                };
+                let requirements = list(classification.get("requirements"))
+                    .iter()
+                    .map(|value| match value.as_str() {
+                        "image" => "image input",
+                        "audio" => "audio input",
+                        "file" => "file input",
+                        "external_lookup" => "external lookup",
+                        "tool_execution" => "tool calling",
+                        _ => "unrecognized input",
+                    })
+                    .collect::<Vec<_>>();
+                let mut summary = format!("{intent} · {context}");
+                if !requirements.is_empty() {
+                    summary.push_str(" · ");
+                    summary.push_str(&requirements.join(", "));
+                }
+                entry.lines.push(line(Tone::Info, "classification", summary));
+            }
             let found = event
                 .get("contains_personal_data")
                 .and_then(Value::as_bool)
