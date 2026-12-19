@@ -2,6 +2,7 @@ mod analyze;
 mod classify;
 mod generate;
 mod helpers;
+mod measured;
 mod types;
 
 use std::collections::HashMap;
@@ -568,6 +569,18 @@ impl GatewayService {
             let classification_started = Instant::now();
             let classification = classify::classify(&request);
             let classification_ms = classification_started.elapsed().as_secs_f64() * 1000.0;
+            if self.settings.ask_for_missing_context
+                && classification.disposition == Disposition::NeedsClarification
+            {
+                let latest_uses_cjk = helpers::user_texts(&request.messages)
+                    .last().is_some_and(|text| text.chars().any(|ch| ('\u{3400}'..='\u{9fff}').contains(&ch)));
+                let question = if latest_uses_cjk {
+                    "可以貼上或補充你指的內容嗎？"
+                } else {
+                    "Could you share the content you are referring to?"
+                };
+                Err(GatewayError::ClarificationRequired(question.into()))?;
+            }
             let (analysis, analysis_ms, analysis_source) = self.analyze(&request, &user_input).await?;
             yield GatewayEvent::new("analysis_completed", json!({
                 "classification": classification,
@@ -588,11 +601,12 @@ impl GatewayService {
 
             let mut prepared = if has_slow_finders() {
                 let (service, req, ana, off) = (self.clone(), request.clone(), analysis.clone(), principal.redact_off.clone());
-                tokio::task::spawn_blocking(move || service.prepare(&req, &ana, &off))
+                let request_classification = classification.clone();
+                tokio::task::spawn_blocking(move || service.prepare(&req, &ana, &off, &request_classification))
                     .await
                     .map_err(|e| GatewayError::Unexpected(e.to_string()))??
             } else {
-                self.prepare(&request, &analysis, &principal.redact_off)?
+                self.prepare(&request, &analysis, &principal.redact_off, &classification)?
             };
             if let Some((reason, rule)) = &force_local
                 && prepared.route.rule.as_deref() != Some("privacy.never_cloud")
@@ -956,6 +970,9 @@ impl GatewayService {
                 ..prepared.clone()
             }));
         }
+        if prepared.route.rule.as_deref() == Some("auto.measured") {
+            return Ok(None);
+        }
         let Some(mut route) = self.engine.default_route(Locality::Cloud) else {
             return Ok(None);
         };
@@ -1038,6 +1055,7 @@ impl GatewayService {
         request: &ChatRequest,
         analysis: &RequestAnalysis,
         redact_off: &[String],
+        classification: &RequestClassification,
     ) -> Result<PreparedChat, GatewayError> {
         let mut route = self.route(request, analysis)?;
         if route.locality() == Locality::Cloud && !redactable(analysis) {
@@ -1054,6 +1072,7 @@ impl GatewayService {
                 rule: Some("privacy.unredactable".into()),
             };
         }
+        let route = measured::select(&self.engine, request, classification, route);
         let provider = self.provider_for(&route)?;
         let mut vault = RedactionVault::new(
             &analysis.personal_data_values,

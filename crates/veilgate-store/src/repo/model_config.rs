@@ -506,6 +506,7 @@ pub fn to_routing(stored: &StoredModels) -> RoutingConfig {
         privacy: PrivacyConfig::default(),
         rules,
         show_thinking: stored.show_thinking,
+        measured_auto: None,
     }
 }
 

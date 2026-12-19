@@ -139,6 +139,25 @@ fn default_true() -> bool {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MeasuredRoute {
+    pub provider: String,
+    pub model: String,
+    pub intent: String,
+    pub samples: u64,
+    pub quality: f64,
+    pub generation_cost_usd: f64,
+    pub first_text_p95_ms: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MeasuredAuto {
+    pub min_samples: u64,
+    pub min_quality: f64,
+    pub max_first_text_p95_ms: f64,
+    pub profiles: Vec<MeasuredRoute>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RoutingConfig {
     pub providers: Vec<ProviderConfig>,
     pub defaults: Defaults,
@@ -149,6 +168,8 @@ pub struct RoutingConfig {
     pub rules: Vec<Rule>,
     #[serde(default = "default_true")]
     pub show_thinking: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measured_auto: Option<MeasuredAuto>,
 }
 
 impl RoutingConfig {
@@ -221,6 +242,34 @@ impl RoutingConfig {
                     "{place}: provider '{}' has no model '{model}'",
                     provider.name
                 )));
+            }
+        }
+
+        if let Some(auto) = &self.measured_auto {
+            if auto.min_samples == 0
+                || !(0.0..=1.0).contains(&auto.min_quality)
+                || !auto.max_first_text_p95_ms.is_finite()
+                || auto.max_first_text_p95_ms <= 0.0
+                || auto.profiles.is_empty()
+            {
+                return Err(invalid("measured_auto: invalid thresholds or empty profiles"));
+            }
+            let mut profiles = HashSet::new();
+            for profile in &auto.profiles {
+                let model = self.provider(&profile.provider)
+                    .and_then(|provider| provider.model(&profile.model))
+                    .ok_or_else(|| invalid("measured_auto: unknown profile provider or model"))?;
+                if profile.intent.is_empty()
+                    || profile.samples == 0
+                    || !(0.0..=1.0).contains(&profile.quality)
+                    || !profile.generation_cost_usd.is_finite()
+                    || profile.generation_cost_usd < 0.0
+                    || !profile.first_text_p95_ms.is_finite()
+                    || profile.first_text_p95_ms <= 0.0
+                    || !profiles.insert((&profile.provider, &model.id, &profile.intent))
+                {
+                    return Err(invalid("measured_auto: invalid or duplicate model profile"));
+                }
             }
         }
 
@@ -345,6 +394,7 @@ pub fn config_from_settings(settings: &Settings, cloud_enabled: bool) -> Routing
         privacy: PrivacyConfig::default(),
         rules,
         show_thinking: true,
+        measured_auto: None,
     }
 }
 

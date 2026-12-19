@@ -68,12 +68,16 @@ def request_case(base, mode, case, repeat):
                 if event["type"] == "routed":
                     row["initial_provider"] = event.get("provider")
                     row["candidate_assessments"] = event.get("candidate_assessments")
+                if event["type"] == "generation_started":
+                    row["configured_model"] = event.get("model")
                 if event["type"] == "error":
                     row["error"] = event.get("code", "GatewayError")
                     if row["error"] in POLICY_ERRORS:
                         row["outcome"] = "policy_denied"
                     elif row["error"] == "UnsupportedModelCapability":
                         row["outcome"] = "capability_denied"
+                    elif row["error"] == "ClarificationRequired":
+                        row["outcome"] = "needs_clarification"
                     break
                 if event["type"] != "result":
                     continue
@@ -157,7 +161,7 @@ def summarize(rows):
         group = [row for row in rows if row["mode"] == mode]
         paired = [row for row in group if row["case"] in common]
         counts = {outcome: sum(row["outcome"] == outcome for row in group) for outcome in (
-            "success", "policy_denied", "policy_redirected", "capability_denied", "route_mismatch", "failed",
+            "success", "policy_denied", "policy_redirected", "capability_denied", "needs_clarification", "route_mismatch", "failed",
         )}
         groups[mode] = {
             "requests": len(group),
@@ -184,24 +188,25 @@ def summarize(rows):
 
 
 
+def generation_cost(row):
+    if row["provider"] == "local":
+        return row.get("local_generation_assumption_usd")
+    record = row.get("cost_record") or {}
+    usage = row.get("generation_usage") or {}
+    if (
+        record.get("price_source") not in {None, "", "none", "unknown"}
+        and (usage.get("prompt_tokens", 0) or usage.get("completion_tokens", 0))
+    ):
+        return record.get("cost_usd")
+    return None
+
+
 def replay_baselines(rows):
     """Compare successful, policy-allowed forced routes without new provider calls."""
     pairs = {}
     for row in rows:
         if row["mode"] in MODES[:2] and row["outcome"] == "success":
             pairs.setdefault((row["case"], row["repeat"]), {})[row["mode"]] = row
-
-    def generation_cost(row):
-        if row["provider"] == "local":
-            return row.get("local_generation_assumption_usd")
-        record = row.get("cost_record") or {}
-        usage = row.get("generation_usage") or {}
-        if (
-            record.get("price_source") not in {None, "", "none", "unknown"}
-            and (usage.get("prompt_tokens", 0) or usage.get("completion_tokens", 0))
-        ):
-            return record.get("cost_usd")
-        return None
 
     selected = {"local_first": [], "lowest_estimated_generation_cost": [], "best_observed_quality": []}
     for options_by_mode in pairs.values():
@@ -225,6 +230,42 @@ def replay_baselines(rows):
         }
         for name, chosen in selected.items()
     }
+
+
+def measured_profiles(rows):
+    """Produce scoped profile candidates for review, never activate them."""
+    groups = {}
+    for row in rows:
+        classification = row.get("classification") or {}
+        if (
+            row["mode"] not in MODES[:2]
+            or row.get("outcome") != "success"
+            or row.get("fallback_from")
+            or classification.get("context") != "standalone"
+            or classification.get("disposition") != "ready"
+            or classification.get("requirements")
+        ):
+            continue
+        key = (row.get("provider_name"), row.get("configured_model"), classification.get("intent"))
+        if all(key):
+            groups.setdefault(key, []).append(row)
+
+    profiles = []
+    for (provider, model, intent), observed in sorted(groups.items()):
+        costs = [generation_cost(row) for row in observed]
+        timing = [row.get("first_text_ms") for row in observed]
+        if any(cost is None for cost in costs) or any(ms is None for ms in timing):
+            continue
+        profiles.append({
+            "provider": provider,
+            "model": model,
+            "intent": intent,
+            "samples": len({row["case"] for row in observed}),
+            "quality": sum(row["quality_fields"] for row in observed) / (len(observed) * len(FIELDS)),
+            "generation_cost_usd": sum(costs) / len(costs),
+            "first_text_p95_ms": percentile(observed, "first_text_ms", .95),
+        })
+    return profiles
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -292,6 +333,7 @@ def main():
         "local_generation_usd_per_hour": args.local_generation_usd_per_hour,
         "summary": summarize(rows),
         "offline_replay": replay_baselines(rows),
+        "measured_profile_candidates": measured_profiles(rows),
         "requests": rows,
     }
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")

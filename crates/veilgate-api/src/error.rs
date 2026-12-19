@@ -149,7 +149,7 @@ pub fn http_error_for(error: &GatewayError) -> (u16, String) {
         PolicyViolation(m) => (400, m.clone()),
         ModelNotFound(m) => (404, m.clone()),
         RequestTooLarge(m) => (413, m.clone()),
-        InvalidChatRequest(m) | PrivacyRedaction(m) | UnsupportedModelCapability(m) => {
+        InvalidChatRequest(m) | PrivacyRedaction(m) | UnsupportedModelCapability(m) | ClarificationRequired(m) => {
             (422, m.clone())
         }
         Configuration(m) | ProviderUnavailable(m) => (503, m.clone()),

@@ -460,3 +460,59 @@ async fn capability_enforcement_cannot_override_a_local_only_privacy_policy() {
     assert!(received(&stack.local).await.is_empty());
     assert!(received(&stack.cloud).await.is_empty());
 }
+
+#[tokio::test]
+async fn measured_auto_selects_the_cheaper_qualifying_model_without_overriding_manual_selection() {
+    let stack = Stack::with_routing(&[("ANALYSIS_MODE", "rules")], |local, cloud| {
+        Some(json!({
+            "providers": [
+                {"name": "local", "locality": "local", "base_url": format!("{}/v1", local.uri()),
+                 "models": [{"id": "qwen"}]},
+                {"name": "cloud", "locality": "cloud", "base_url": format!("{}/v1", cloud.uri()),
+                 "api_key": "cloud-secret", "models": [{"id": "pro"}]}
+            ],
+            "defaults": {"local": {"provider": "local"}, "cloud": {"provider": "cloud"}},
+            "analysis": {"provider": "local"},
+            "rules": [{"name": "cloud-default", "route": {"provider": "cloud"}}],
+            "measured_auto": {
+                "min_samples": 3, "min_quality": 0.9, "max_first_text_p95_ms": 500,
+                "profiles": [
+                    {"intent": "summarize", "provider": "local", "model": "qwen", "samples": 4,
+                     "quality": 0.95, "generation_cost_usd": 0.01, "first_text_p95_ms": 250},
+                    {"intent": "summarize", "provider": "cloud", "model": "pro", "samples": 4,
+                     "quality": 1.0, "generation_cost_usd": 0.02, "first_text_p95_ms": 200}
+                ]
+            }
+        }))
+    }).await;
+    mount_answer(&stack.local, "Local summary").await;
+    mount_answer(&stack.cloud, "Cloud summary").await;
+
+    for (model, expected) in [("veilgate-auto", "local"), ("veilgate-cloud", "cloud")] {
+        let response = stack.chat(None, json!({
+            "model": model,
+            "messages": [{"role": "user", "content": "Summarize the billing ticket."}]
+        })).await;
+        assert_eq!(response.status(), 200);
+        assert_eq!(response.headers()["x-veilgate-provider"], expected);
+        if model == "veilgate-auto" {
+            let body: Value = response.json().await.unwrap();
+            assert_eq!(body["veilgate"]["routing"]["rule"], "auto.measured");
+        }
+    }
+    assert_eq!(received(&stack.cloud).await.len(), 1);
+}
+
+#[tokio::test]
+async fn optional_clarification_asks_before_model_calls() {
+    let stack = Stack::with(&[("ASK_FOR_MISSING_CONTEXT", "true")]).await;
+    let response = stack.http.post(stack.url("/v1/veilgate/chat/stream"))
+        .json(&json!({"messages": [{"role": "user", "content": "請改寫上一則回答"}]}))
+        .send().await.unwrap();
+    let ndjson = response.text().await.unwrap();
+    let last: Value = serde_json::from_str(ndjson.lines().last().unwrap()).unwrap();
+    assert_eq!(last["code"], "ClarificationRequired");
+    assert_eq!(last["detail"], "可以貼上或補充你指的內容嗎？");
+    assert!(received(&stack.local).await.is_empty());
+    assert!(received(&stack.cloud).await.is_empty());
+}
