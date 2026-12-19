@@ -102,6 +102,14 @@ async fn an_agent_runs_an_mcp_tool_and_the_model_gets_its_result() {
     .unwrap();
 
     assert_eq!(answer["content"], "It is 4.", "{answer}");
+    assert_eq!(
+        answer["routing"]["classification"]["requirements"],
+        json!(["tool_execution"])
+    );
+    assert_eq!(
+        answer["routing"]["candidate_assessments"][0]["status"],
+        "unverified_capability"
+    );
     let sent = generations(&stack.local).await;
     let tools: Vec<&str> = sent[0]["tools"]
         .as_array()
