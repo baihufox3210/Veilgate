@@ -180,6 +180,7 @@ pub fn apply_event(mut entry: LogEntry, event: &Value) -> LogEntry {
                     "explain" => "explanation",
                     "compare" => "comparison",
                     "create" => "creation",
+                    "other" => "other task",
                     _ => "unclassified intent",
                 };
                 let context = match field(classification, "context").as_str() {
@@ -203,6 +204,9 @@ pub fn apply_event(mut entry: LogEntry, event: &Value) -> LogEntry {
                 if !requirements.is_empty() {
                     summary.push_str(" · ");
                     summary.push_str(&requirements.join(", "));
+                }
+                if field(classification, "intent_source") == "local_model" {
+                    summary.push_str(" · classified by the local model");
                 }
                 entry.lines.push(line(Tone::Info, "classification", summary));
             }
