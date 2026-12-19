@@ -81,3 +81,45 @@ python3 benchmarks/classify.py --url http://127.0.0.1:7126 \
 啟用 `ASK_FOR_MISSING_CONTEXT=true` 的 Gateway 要加上 `--expect-clarification`，此時缺引用的案例驗證提前回傳的 `ClarificationRequired`。其他案例逐欄比對意圖、上下文與能力。輸出包含各案例結果、各欄誤判、分類函式與客戶端等待分析的 p50／p95。提前追問列只計客戶端等待時間。存在失敗時，程式仍寫出報告並回傳非零狀態。生成品質及模型費用仍用 `compare.py` 量測。
 
 首次驗證使用 `bbe8f7c` Gateway 和模擬上游，開啟追問，35 個案例各跑兩次，共 **70／70 通過**。其中 62 次取得分類且所有標註欄位相符，8 次收到預期追問。分類函式 p50／p95 為 0.011／0.015 ms，客戶端收到分類或追問的 p50／p95 為 5.47／13.52 ms。這組延遲適用於同機模擬環境。
+
+### 公開真人對話回放
+
+採用 [OpenAssistant Conversations 1](https://huggingface.co/datasets/OpenAssistant/oasst1) 公開募集的對話。在 23 種語言中取 8,000 個不同對話樹的請求，包含 6,000 筆單輪及 2,000 筆帶有對話歷史的多輪輸入。抽樣跳過標記含個資、不適合使用或刪除的訊息及其分支，依最新使用者文字去重。原始語料與抽樣文字留在工作目錄之外。
+
+在遠端機器 checkout 本節對應版本，執行以下指令。Python 需 3.11 以上。
+
+```sh
+work_dir=$(mktemp -d)
+curl -fL \
+  https://huggingface.co/datasets/OpenAssistant/oasst1/resolve/37d790373da332a4c8be24bd29ec1550e7f04c3f/2023-04-12_oasst_ready.trees.jsonl.gz \
+  -o "$work_dir/oasst-trees.jsonl.gz"
+python3 benchmarks/prepare_oasst.py "$work_dir/oasst-trees.jsonl.gz" \
+  "$work_dir/oasst-8000.jsonl" --count 8000 --seed 821
+
+for revision in 921f4aa f5bf395; do
+  git archive "$revision" > "$work_dir/$revision.tar"
+  mkdir "$work_dir/$revision"
+  tar -xf "$work_dir/$revision.tar" -C "$work_dir/$revision"
+  (
+    cd "$work_dir/$revision"
+    CARGO_TARGET_DIR="$work_dir/target" cargo run --locked -q \
+      -p veilgate-services --example classification_replay \
+      < "$work_dir/oasst-8000.jsonl" > "$work_dir/$revision.jsonl"
+  ) || exit 1
+done
+
+python3 benchmarks/replay_summary.py "$work_dir/921f4aa.jsonl" "$work_dir/f5bf395.jsonl"
+```
+
+來源 SHA-256 為 `2a9a8fd343e9b28e04a895a669d3253f82d93e9c174d440199ae19d5fafbdff7`，抽樣 SHA-256 為 `932513b6e74a3b5c1b08ad06e538ea253c20d2fbac0abb8beecc771e73fb70f2`。回放逐筆呼叫 Gateway 共用的分類函式，輸出分類結果與函式時間，全程無模型請求。
+
+| 範圍 | 樣本數 | 重寫前 `unknown` | 重寫後 `unknown` |
+|---|---:|---:|---:|
+| 全部 | 8,000 | 7,982 | 6,893 |
+| 單輪 | 6,000 | 5,987 | 5,086 |
+| 多輪 | 2,000 | 1,995 | 1,807 |
+| 英文 | 2,853 | 2,836 | 2,066 |
+| 西班牙文 | 2,992 | 2,992 | 2,685 |
+| 中文 | 286 | 286 | 283 |
+
+1,089 筆從 `unknown` 轉為具名意圖，其中 720 筆為解說、308 筆為創作、46 筆為比較。遠端 debug 分類函式延遲 p50／p95 由 0.019／0.044 ms 變為 0.021／0.049 ms。此語料沒有意圖標註，表格衡量覆蓋率。分類正確性由具標註的案例驗證，服務端延遲則由 Gateway benchmark 量測。
