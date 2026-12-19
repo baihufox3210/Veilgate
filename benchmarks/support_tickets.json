@@ -1,0 +1,25 @@
+{
+  "name": "support-tickets-v1",
+  "cases": [
+    {
+      "id": "duplicate-charge",
+      "ticket": "Ticket VG-104. Customer asks about a duplicate charge. Incident state: open. Next action: reconcile. Contact billing@example.com during business hours.",
+      "expected": {"ticket": "VG-104", "issue": "duplicate charge", "state": "open", "next_action": "reconcile"}
+    },
+    {
+      "id": "history-corrected",
+      "ticket": "Ticket VG-108. Customer previously reported a late delivery. The carrier traced it to a wrong address, which is the confirmed issue. Incident state: confirmed. Next action: reroute. Contact ０９１２-３４５-６７８ during business hours.",
+      "expected": {"ticket": "VG-108", "issue": "wrong address", "state": "confirmed", "next_action": "reroute"}
+    },
+    {
+      "id": "account-policy",
+      "ticket": "Ticket VG-112. Identity verification issue. Incident state: pending. Next action: verify. The synthetic test identity is A123456789 and is supplied for this support request.",
+      "expected": {"ticket": "VG-112", "issue": "identity verification", "state": "pending", "next_action": "verify"}
+    },
+    {
+      "id": "technical-triage",
+      "ticket": "Ticket VG-120. Analyze the following incident before reporting the four requested fields. A database migration caused retries, but the customer-visible issue was checkout outage. Rollback restored service, and the current incident state is resolved. Next action: monitor.",
+      "expected": {"ticket": "VG-120", "issue": "checkout outage", "state": "resolved", "next_action": "monitor"}
+    }
+  ]
+}

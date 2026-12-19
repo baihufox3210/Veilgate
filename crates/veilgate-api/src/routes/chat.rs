@@ -83,7 +83,7 @@ async fn create_chat_stream(
                     let (_, detail) = http_error_for(&error);
                     yield Ok(Bytes::from(format!(
                         "{}\n",
-                        json!({"type": "error", "detail": detail})
+                        json!({"type": "error", "detail": detail, "code": error.name()})
                     )));
                     break;
                 }

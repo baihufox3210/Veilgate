@@ -1,0 +1,248 @@
+#!/usr/bin/env python3
+"""Run the same synthetic tickets through each gateway provider selection."""
+
+import argparse
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import platform
+import subprocess
+import time
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+MODES = ("local", "cloud", "auto")
+FIXTURE = Path(__file__).with_name("support_tickets.json")
+FIELDS = ("ticket", "issue", "state", "next_action")
+PROMPT = (
+    "Extract a support summary as one JSON object with string keys "
+    "ticket, issue, state, next_action. Use the ticket's short phrases without "
+    "inventing facts. Return only the JSON object.\n\n"
+)
+POLICY_ERRORS = {"PolicyViolation", "PrivacyRedaction"}
+
+
+def http(base, path, body=None):
+    headers = {}
+    if key := os.environ.get("VEILGATE_BENCH_KEY"):
+        headers["Authorization"] = f"Bearer {key}"
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+        body = json.dumps(body).encode()
+    return urlopen(Request(base.rstrip("/") + path, data=body, headers=headers), timeout=120)
+
+
+def quality(content, expected):
+    try:
+        value = json.loads(content)
+    except (TypeError, ValueError):
+        return 0
+    if not isinstance(value, dict):
+        return 0
+    return sum(
+        isinstance(value.get(field), str)
+        and value[field].strip().casefold() == expected[field].casefold()
+        for field in FIELDS
+    )
+
+
+def request_case(base, mode, case, repeat):
+    row = {"mode": mode, "case": case["id"], "repeat": repeat, "outcome": "failed"}
+    started = time.monotonic()
+    try:
+        with http(base, "/v1/veilgate/chat/stream", {
+            "provider_selection": mode,
+            "temperature": 0,
+            "messages": [{"role": "user", "content": PROMPT + case["ticket"]}],
+        }) as response:
+            for line in response:
+                event = json.loads(line)
+                if event["type"] == "delta" and event.get("content") and "first_text_ms" not in row:
+                    row["first_text_ms"] = (time.monotonic() - started) * 1000
+                if event["type"] == "error":
+                    row["error"] = event.get("code", "GatewayError")
+                    if row["error"] in POLICY_ERRORS:
+                        row["outcome"] = "policy_denied"
+                    break
+                if event["type"] != "result":
+                    continue
+                result = event["data"]
+                routing = result["routing"]
+                provider = result["provider"]
+                outcome = "success"
+                if mode != "auto" and provider != mode:
+                    rule = routing.get("rule") or ""
+                    outcome = "policy_redirected" if rule.startswith(("privacy.", "guard.")) else "route_mismatch"
+                row.update(
+                    outcome=outcome,
+                    request_id=result["id"],
+                    provider=provider,
+                    provider_name=routing.get("provider_name"),
+                    model=result["model"],
+                    rule=routing.get("rule"),
+                    fallback_from=routing.get("fallback_from"),
+                    quality_fields=quality(result["content"], case["expected"]),
+                    generation_usage=(result.get("usage") or {}).get("generation"),
+                    gateway_first_text_ms=(result.get("performance") or {}).get("first_text_ms"),
+                    gateway_generation_ms=(result.get("performance") or {}).get("generation_ms"),
+                )
+                break
+            else:
+                row["error"] = "MissingTerminalEvent"
+    except HTTPError as error:
+        row["error"] = f"HTTP {error.code}"
+    except (URLError, TimeoutError, OSError, ValueError, KeyError) as error:
+        row["error"] = type(error).__name__
+    row["total_ms"] = (time.monotonic() - started) * 1000
+    return row
+
+
+def add_costs(base, rows):
+    requests = {row["request_id"]: row for row in rows if "request_id" in row}
+    before = None
+    while requests:
+        query = {"limit": 200}
+        if before is not None:
+            query["before"] = before
+        with http(base, "/v1/veilgate/requests?" + urlencode(query)) as response:
+            page = json.load(response)["data"]
+        for item in page:
+            if row := requests.pop(item["id"], None):
+                row["cost_record"] = {
+                    key: item.get(key) for key in (
+                        "cost_usd", "price_source", "baseline_cost_usd",
+                        "baseline_model", "baseline_source",
+                    )
+                }
+        if len(page) < 200:
+            break
+        before = page[-1]["created_at"]
+
+
+def percentile(rows, field, quantile):
+    values = sorted(row[field] for row in rows if row.get(field) is not None)
+    return values[math.ceil(len(values) * quantile) - 1] if values else None
+
+
+def summarize(rows):
+    # Require every mode to complete every measured repetition for paired comparisons.
+    pairs = {
+        (row["case"], row["repeat"], row["mode"])
+        for row in rows if row["outcome"] == "success"
+    }
+    repeats = {row["repeat"] for row in rows}
+    common = sorted({
+        row["case"] for row in rows
+        if all(
+            (row["case"], repeat, mode) in pairs
+            for repeat in repeats
+            for mode in MODES
+        )
+    })
+    groups = {}
+    for mode in MODES:
+        group = [row for row in rows if row["mode"] == mode]
+        paired = [row for row in group if row["case"] in common]
+        counts = {outcome: sum(row["outcome"] == outcome for row in group) for outcome in (
+            "success", "policy_denied", "policy_redirected", "route_mismatch", "failed",
+        )}
+        groups[mode] = {
+            "requests": len(group),
+            "outcomes": counts,
+            "success_rate": counts["success"] / len(group),
+            "policy_denied_rate": counts["policy_denied"] / len(group),
+            "policy_redirected_rate": counts["policy_redirected"] / len(group),
+            "answered_by": {side: sum(row.get("provider") == side for row in group) for side in MODES[:2]},
+            "fallbacks": sum(bool(row.get("fallback_from")) for row in group),
+            "paired_count": len(paired),
+            "paired_quality_fields_fraction": (
+                sum(row["quality_fields"] for row in paired) / (len(paired) * len(FIELDS))
+                if paired else None
+            ),
+            "paired_latency_ms": {
+                field: {
+                    "count": sum(row.get(field) is not None for row in paired),
+                    "p50": percentile(paired, field, .50),
+                    "p95": percentile(paired, field, .95),
+                } for field in ("first_text_ms", "total_ms")
+            },
+        }
+    return {"paired_case_ids": common, "groups": groups}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--url", default="http://127.0.0.1:7126")
+    parser.add_argument("--warmup", type=int, default=1)
+    parser.add_argument("--repeats", type=int, default=3)
+    parser.add_argument("--deployment", required=True, help="Gateway commit, release profile, machine and model/policy configuration")
+    parser.add_argument("--local-generation-usd-per-hour", type=float)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    if args.warmup < 0 or args.repeats < 1:
+        parser.error("warmup must be nonnegative and repeats must be positive")
+    if args.local_generation_usd_per_hour is not None and (
+        not math.isfinite(args.local_generation_usd_per_hour) or args.local_generation_usd_per_hour < 0
+    ):
+        parser.error("local generation rate must be finite and nonnegative")
+    fixture_bytes = FIXTURE.read_bytes()
+    fixture = json.loads(fixture_bytes)
+    cases = fixture["cases"]
+    for repeat in range(args.warmup):
+        for case in cases:
+            for mode in MODES:
+                request_case(args.url, mode, case, repeat)
+    rows = []
+    for repeat in range(args.repeats):
+        # Rotate the mode order to reduce systematic warm-cache and load bias.
+        for index, case in enumerate(cases):
+            offset = (index + repeat) % len(MODES)
+            for mode in MODES[offset:] + MODES[:offset]:
+                rows.append(request_case(args.url, mode, case, repeat))
+    cost_error = None
+    try:
+        add_costs(args.url, rows)
+    except (URLError, TimeoutError, OSError, ValueError, KeyError) as error:
+        cost_error = type(error).__name__
+    for row in rows:
+        cost = row.get("cost_record")
+        usage = row.get("generation_usage") or {}
+        row["baseline_comparable"] = bool(
+            cost and (usage.get("prompt_tokens", 0) or usage.get("completion_tokens", 0))
+            and all(cost[key] not in {None, "", "none", "unknown"} for key in ("price_source", "baseline_source"))
+        )
+        if (
+            args.local_generation_usd_per_hour is not None
+            and row.get("gateway_generation_ms") is not None
+            and row.get("provider") == "local"
+            and not row.get("fallback_from")
+        ):
+            row["local_generation_assumption_usd"] = (
+                args.local_generation_usd_per_hour * row["gateway_generation_ms"] / 3_600_000
+            )
+    report = {
+        "dataset": fixture["name"],
+        "dataset_sha256": hashlib.sha256(fixture_bytes).hexdigest(),
+        "runner_commit": subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=FIXTURE.parent, text=True,
+        ).strip(),
+        "runner_machine": platform.platform(),
+        "deployment": args.deployment,
+        "sample_count": len(cases),
+        "warmup_per_mode_and_case": args.warmup,
+        "repeats_per_mode_and_case": args.repeats,
+        "cost_source": "Gateway generation token estimates, not provider invoices",
+        "cost_error": cost_error,
+        "local_generation_usd_per_hour": args.local_generation_usd_per_hour,
+        "summary": summarize(rows),
+        "requests": rows,
+    }
+    args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
+    return 0 if report["summary"]["paired_case_ids"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
