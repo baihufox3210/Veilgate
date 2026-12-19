@@ -96,7 +96,7 @@ curl -fL \
 python3 benchmarks/prepare_oasst.py "$work_dir/oasst-trees.jsonl.gz" \
   "$work_dir/oasst-8000.jsonl" --count 8000 --seed 821
 
-for revision in 921f4aa f5bf395; do
+for revision in 921f4aa 14157e0; do
   git archive "$revision" > "$work_dir/$revision.tar"
   mkdir "$work_dir/$revision"
   tar -xf "$work_dir/$revision.tar" -C "$work_dir/$revision"
@@ -108,18 +108,18 @@ for revision in 921f4aa f5bf395; do
   ) || exit 1
 done
 
-python3 benchmarks/replay_summary.py "$work_dir/921f4aa.jsonl" "$work_dir/f5bf395.jsonl"
+python3 benchmarks/replay_summary.py "$work_dir/921f4aa.jsonl" "$work_dir/14157e0.jsonl"
 ```
 
 來源 SHA-256 為 `2a9a8fd343e9b28e04a895a669d3253f82d93e9c174d440199ae19d5fafbdff7`，抽樣 SHA-256 為 `932513b6e74a3b5c1b08ad06e538ea253c20d2fbac0abb8beecc771e73fb70f2`。回放逐筆呼叫 Gateway 共用的分類函式，輸出分類結果與函式時間，全程無模型請求。
 
 | 範圍 | 樣本數 | 重寫前 `unknown` | 重寫後 `unknown` |
 |---|---:|---:|---:|
-| 全部 | 8,000 | 7,982 | 6,893 |
-| 單輪 | 6,000 | 5,987 | 5,086 |
-| 多輪 | 2,000 | 1,995 | 1,807 |
-| 英文 | 2,853 | 2,836 | 2,066 |
-| 西班牙文 | 2,992 | 2,992 | 2,685 |
+| 全部 | 8,000 | 7,982 | 6,872 |
+| 單輪 | 6,000 | 5,987 | 5,069 |
+| 多輪 | 2,000 | 1,995 | 1,803 |
+| 英文 | 2,853 | 2,836 | 2,050 |
+| 西班牙文 | 2,992 | 2,992 | 2,680 |
 | 中文 | 286 | 286 | 283 |
 
-1,089 筆從 `unknown` 轉為具名意圖，其中 720 筆為解說、308 筆為創作、46 筆為比較。遠端 debug 分類函式延遲 p50／p95 由 0.019／0.044 ms 變為 0.021／0.049 ms。此語料沒有意圖標註，表格衡量覆蓋率。分類正確性由具標註的案例驗證，服務端延遲則由 Gateway benchmark 量測。
+1,110 筆從 `unknown` 轉為具名意圖，其中 730 筆為解說、316 筆為創作、46 筆為比較。遠端共享主機的單次 debug 回放，分類函式延遲 p50／p95 由 0.019／0.044 ms 變為 0.032／0.076 ms。此語料沒有意圖標註，表格衡量覆蓋率。分類正確性由具標註的案例驗證，服務端延遲則由 Gateway benchmark 量測。
