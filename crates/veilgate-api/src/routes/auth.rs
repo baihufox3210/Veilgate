@@ -1,4 +1,5 @@
 use std::net::IpAddr;
+use std::sync::LazyLock;
 
 use axum::extract::State;
 use axum::http::{StatusCode, header};
@@ -147,6 +148,11 @@ fn sso_failed(redirect_uri: &str, message: &str) -> Response {
     ))
 }
 
+static USERNAME_PATTERN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_.-]{3,32}$").expect("valid pattern"));
+static BROWSER_PATTERN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_-]{16,64}$").expect("valid pattern"));
+
 #[derive(Deserialize)]
 pub struct Credentials {
     username: String,
@@ -156,8 +162,7 @@ pub struct Credentials {
 impl Validate for Credentials {
     fn validate(&mut self, checks: &mut Checks) {
         checks.length("username", &self.username, 3, 32);
-        let pattern = Regex::new(r"^[A-Za-z0-9_.-]{3,32}$").expect("valid pattern");
-        if !pattern.is_match(&self.username) {
+        if !USERNAME_PATTERN.is_match(&self.username) {
             checks.errors_push(FieldError::new(
                 &["body", "username"],
                 "Value error, Use 3-32 letters, digits, dots, dashes or underscores",
@@ -292,8 +297,7 @@ async fn oidc_start(
         return Ok(sso_failed(&redirect_uri, "Single sign-on is not set up"));
     }
     let browser = params.text("browser");
-    let valid_browser = Regex::new(r"^[A-Za-z0-9_-]{16,64}$").expect("valid pattern");
-    if !valid_browser.is_match(&browser) {
+    if !BROWSER_PATTERN.is_match(&browser) {
         return Ok(sso_failed(
             &redirect_uri,
             "Start signing in from the sign-in page",

@@ -584,3 +584,32 @@ async fn eof_without_done_is_reported_after_the_last_chunk() {
         Some(Err(ProviderError::Connection(_)))
     ));
 }
+
+#[tokio::test]
+async fn clean_eof_after_a_finish_reason_preserves_trailing_usage() {
+    use futures_util::TryStreamExt;
+
+    let server = MockServer::start().await;
+    chat_mock(&server, |_| {
+        sse(
+            &[
+                delta(Some("answer"), None, Some("stop")),
+                json!({"choices": [], "usage": {"total_tokens": 6}}),
+            ],
+            false,
+        )
+    })
+    .await;
+    let provider = provider(&server, Locality::Local, 0);
+    let chunks: Vec<_> = provider
+        .stream(ask("m"))
+        .await
+        .unwrap()
+        .try_collect()
+        .await
+        .unwrap();
+
+    assert_eq!(chunks.len(), 2);
+    assert_eq!(chunks[0].finish_reason(), Some("stop"));
+    assert_eq!(chunks[1].usage().unwrap().total_tokens, 6);
+}
