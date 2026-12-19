@@ -146,9 +146,11 @@ pub fn MonitorPanel(
             timezone_offset_minutes()
         ))
         .await
-        .ok()
     }));
-    let stats: Option<UsageStats> = stats.read().clone().flatten();
+    let response = stats.read().clone();
+    let stats_error = matches!(response, Some(Err(_)));
+    let mut stats_resource = stats;
+    let stats: Option<UsageStats> = response.and_then(Result::ok);
 
     let results: Vec<_> = conversations
         .iter()
@@ -248,6 +250,10 @@ pub fn MonitorPanel(
     });
 
     rsx! {
+        if stats_error {
+            p { role: "status", "Could not load gateway statistics. Showing available conversation totals." }
+            button { onclick: move |_| stats_resource.restart(), "Retry statistics" }
+        }
         section { class: "monitor-stats", "aria-label": "Request statistics",
             article { class: "metric-card",
                 div { class: "metric-card-heading", span { "Completed requests" } i { class: "metric-mark", "aria-hidden": "true", "↗" } }
@@ -257,7 +263,10 @@ pub fn MonitorPanel(
             article { class: "metric-card",
                 div { class: "metric-card-heading", span { "Routing split" } i { class: "metric-mark local-mark", "aria-hidden": "true", "⌂" } }
                 div { class: "metric-card-split", span { b { "{local}" } small { "local" } } i { "/" } span { b { "{cloud}" } small { "cloud" } } }
-                small { class: "metric-card-caption", "By the model that answered" }
+                small { class: "metric-card-caption",
+                    if let Some(stats) = &stats { "By the model that answered · {stats.fallbacks} fallbacks" }
+                    else { "By the model that answered" }
+                }
             }
             article { class: "metric-card",
                 div { class: "metric-card-heading", span { "Avg. generation speed" } i { class: "metric-mark speed-mark", "aria-hidden": "true", "⌁" } }
