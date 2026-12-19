@@ -49,3 +49,9 @@ python3 benchmarks/compare.py \
 ```sh
 cargo test -p veilgate-tests --test gateway_flow capability_enforcement
 ```
+
+### 依量測選模與追問
+
+新版 Auto 透過自訂路由 YAML 的 `measured_auto` 啟用。先設定 `min_samples`、`min_quality`（0 到 1）和 `max_first_text_p95_ms`，再審查比較報告中 `measured_profile_candidates` 的模型設定、樣本、費用與品質，將合格的項目填入 `profiles`。只有樣本數、品質與首段文字延遲都符合門檻的模型參與，優先比較生成成本，成本相同再比較延遲。第一版只接受獨立單輪、無工具或多媒體需求的已知意圖。沿用現行規則核准的雲端目的地，並尊重手動指定及明確本地規則。
+
+`ASK_FOR_MISSING_CONTEXT=true` 會在缺少可辨識的引用時回傳澄清問題。原生串流以 `ClarificationRequired` 標記，聊天介面可保留草稿供使用者補上內容。同一批工單的重複量測用於估計延遲，`samples` 按不同工單數計算。
