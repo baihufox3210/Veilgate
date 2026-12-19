@@ -109,6 +109,8 @@ pub struct UsageStats {
 pub struct PerformanceStats {
     pub analysis_ms: f64,
     pub generation_ms: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_text_ms: Option<f64>,
     pub total_ms: f64,
 }
 

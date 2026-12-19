@@ -353,6 +353,9 @@ pub fn finish_entry(mut entry: LogEntry, result: &ChatResult) -> LogEntry {
             ms(perf.map(|p| p.total_ms))
         ),
     ));
+    if let Some(first) = perf.and_then(|p| p.first_text_ms) {
+        entry.lines.push(line(Tone::Info, "first text", ms(Some(first))));
+    }
     if let Some(u) = usage {
         entry.lines.push(line(
             Tone::Info,

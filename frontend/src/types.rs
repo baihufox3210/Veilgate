@@ -121,6 +121,8 @@ pub struct Performance {
     pub analysis_ms: f64,
     #[serde(default)]
     pub generation_ms: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_text_ms: Option<f64>,
     #[serde(default)]
     pub total_ms: f64,
 }

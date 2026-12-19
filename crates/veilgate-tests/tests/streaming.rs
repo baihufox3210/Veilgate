@@ -137,6 +137,9 @@ async fn interrupted_cloud_reasoning_uses_the_local_attempts_preview() {
     assert_eq!(result["provider"], "local");
     assert_eq!(result["routing"]["fallback_from"], "cloud");
     assert_eq!(result["content"], "Mail alex@example.com now");
+    let timing = &result["performance"];
+    let first = timing["first_text_ms"].as_f64().unwrap();
+    assert!(first >= 0.0 && first <= timing["total_ms"].as_f64().unwrap());
 
     let cloud = received(&stack.cloud).await;
     let local = generations(&stack.local).await;

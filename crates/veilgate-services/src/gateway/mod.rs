@@ -615,6 +615,7 @@ impl GatewayService {
             let mut attempt: Option<PreparedChat> = Some(prepared.clone());
             let mut fallback_from: Option<Locality> = None;
             let mut result: Option<generate::Generated> = None;
+            let mut first_text_ms = None;
             while let Some(current) = attempt.take() {
                 let prepare_fallback = || {
                     if fallback_from.is_none() {
@@ -654,6 +655,11 @@ impl GatewayService {
                             Ok(generate::Item::Event(event)) => {
                                 // Tool calls may have side effects, so they must not be replayed.
                                 emitted_text |= matches!(event.kind.as_str(), "delta" | "tool_call" | "tool_result");
+                                if stream && event.kind == "delta" && first_text_ms.is_none()
+                                    && event.data.get("content").and_then(Value::as_str).is_some_and(|text| !text.is_empty())
+                                {
+                                    first_text_ms = Some(total_started.elapsed().as_secs_f64() * 1000.0);
+                                }
                                 if event.kind == "tool_result" {
                                     self.audit_tool(&record, &event.data).await;
                                 }
@@ -735,6 +741,7 @@ impl GatewayService {
                 performance: Some(PerformanceStats {
                     analysis_ms,
                     generation_ms,
+                    first_text_ms,
                     total_ms: total_started.elapsed().as_secs_f64() * 1000.0,
                 }),
             };
