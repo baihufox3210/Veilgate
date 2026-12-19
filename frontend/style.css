@@ -237,16 +237,16 @@ button:focus-visible,a:focus-visible,textarea:focus-visible{outline:3px solid #7
 .metric-card{position:relative;display:grid;grid-template-rows:auto 1fr auto;gap:10px;min-width:0;min-height:116px;overflow:hidden;border:1px solid #d9e7e1;border-radius:14px;padding:13px 14px;background:#fff;box-shadow:var(--shadow);animation:rise-in .4s var(--ease-out) both;transition:transform .22s,border-color .22s,box-shadow .22s}
 .metric-card:hover{transform:translateY(-2px);border-color:#c8ddd2;box-shadow:0 14px 28px #244d3b10}
 .metric-card-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
-.metric-card-heading>span{overflow:hidden;color:#718b80;font-size:9px;font-weight:600;text-overflow:ellipsis;white-space:nowrap}
+.metric-card-heading>span{min-width:0;color:#718b80;font-size:9px;font-weight:600;overflow-wrap:anywhere}
 .metric-mark{display:grid;place-items:center;flex:none;width:27px;height:27px;border-radius:8px;background:#e8f4ee;color:#4c9a77;font-size:14px;font-style:normal}
 .local-mark{background:#f0edfa;color:#7669a8}
 .speed-mark{background:#e6f3eb;color:#4c9774}
 .savings-mark{background:#fdf3e2;color:#b07a2a;font-weight:700}
 @container workspace (max-width:760px){.monitor-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
-.metric-card-value{align-self:center;overflow:hidden;color:#21483a;font-size:clamp(22px,2.2vw,30px);font-weight:600;line-height:1;letter-spacing:-.6px;text-overflow:ellipsis;white-space:nowrap}
+.metric-card-value{align-self:center;min-width:0;color:#21483a;font-size:clamp(22px,2.2vw,30px);font-weight:600;line-height:1;letter-spacing:-.6px;overflow-wrap:anywhere}
 .metric-card-value em{color:#7b968a;font-size:11px;font-style:normal;letter-spacing:0}
-.metric-card-caption{overflow:hidden;color:#83968d;font-size:8px;line-height:1.3;text-overflow:ellipsis;white-space:nowrap}
-.metric-card-split{display:flex;align-items:center;gap:9px;min-width:0}
+.metric-card-caption{min-width:0;color:#83968d;font-size:8px;line-height:1.3;overflow-wrap:anywhere}
+.metric-card-split{display:flex;flex-wrap:wrap;align-items:center;gap:4px 9px;min-width:0}
 .metric-card-split>span{display:flex;align-items:baseline;gap:4px;min-width:0}
 .metric-card-split b{color:#21483a;font-size:clamp(19px,1.9vw,25px);font-weight:600;line-height:1;letter-spacing:-.5px}
 .metric-card-split small{color:#718b80;font-size:8px}
