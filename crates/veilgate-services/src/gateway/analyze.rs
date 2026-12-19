@@ -134,7 +134,7 @@ impl GatewayService {
         let latest_result = results
             .get(&latest)
             .cloned()
-            .unwrap_or_else(|| quick.clone());
+            .unwrap_or_else(|| rule_analysis(&latest));
         let mut analysis = merge(&latest_result, &results.values());
         let usages: Vec<TokenUsage> = fresh.iter().filter_map(|r| r.usage).collect();
         analysis.usage = if usages.is_empty() {

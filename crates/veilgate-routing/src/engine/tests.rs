@@ -33,16 +33,13 @@ fn analysis() -> RequestAnalysis {
 }
 
 #[test]
-fn never_cloud_overrides_rules_and_explicit_choices() {
+fn never_cloud_overrides_explicit_cloud_and_model_choices() {
     let engine = RuleEngine::new(config());
     let mut sensitive = analysis();
     sensitive.contains_personal_data = true;
     sensitive.personal_data_types = vec!["taiwan_id".into()];
-
-
-    for selection in [Selection::Auto, Selection::Cloud] {
-        let route = engine.decide(&sensitive, selection, None)
-.unwrap();
+    for (selection, model) in [(Selection::Auto, Some("pro")), (Selection::Cloud, None)] {
+        let route = engine.decide(&sensitive, selection, model).unwrap();
         assert_eq!(route.locality(), Locality::Local);
         assert_eq!(route.rule.as_deref(), Some("privacy.never_cloud"));
         assert!(route.reason.contains("taiwan_id"));

@@ -72,8 +72,6 @@ pub struct PrivacyView {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct Routing {
     #[serde(default)]
-    #[serde(default)]
-    #[serde(default)]
     pub contains_personal_data: bool,
     #[serde(default)]
     pub personal_data_types: Vec<String>,

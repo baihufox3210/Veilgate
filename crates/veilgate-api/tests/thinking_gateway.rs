@@ -14,7 +14,7 @@ use veilgate_providers::Provider;
 use veilgate_services::analyzer::{Analyzer, RequestAnalyzer};
 use veilgate_services::gateway::{ChatRequest, GatewayEvent, GatewayParts, GatewayService};
 
-const ANALYSIS: &str = r#"{"complexity": "simple", "task_type": "general", "contains_personal_data": false, "personal_data_types": [], "personal_data_values": [], "reason": "ok"}"#;
+const ANALYSIS: &str = r#"{"contains_personal_data": false, "personal_data_types": [], "personal_data_values": []}"#;
 
 async fn service_with(
     local: Arc<FakeProvider>,

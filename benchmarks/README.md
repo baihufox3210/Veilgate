@@ -21,16 +21,9 @@ python3 benchmarks/compare.py \
 | 測量 | 母數 | 本次結果 | 適用範圍 |
 |---|---:|---:|---|
 | PII 偵測 | 52 段文字，60 個標註，18 段負例 | 命中 59／60，誤報 0 | 預設 finder 依類型和值比對。上游遮罩與回覆還原另用 gateway 測試。 |
-| 規則路由 | 600 筆標註 | 一致率 83.8% | `assess_complexity` 將 Simple 映射本地，其餘映射雲端。實際路由還受分析模型、政策、手動選擇和備援影響。 |
 | 遮罩函式延遲 | 52 × 3 次 | p95 1640.6 µs | `redact_personal_data` 單函式。 |
-| 路由函式延遲 | 600 × 3 次 | p95 9091.3 µs | `assess_complexity` 單函式。 |
 
 函式延遲未經 gateway、vault 或 provider。姓名漏判是合成句「王小明明天要來公司面試」中的人名。
-
-| 標註 | 規則判本地 | 規則判雲端 |
-|---|---:|---:|
-| 本地 | 213 | 57 |
-| 雲端 | 40 | 290 |
 
 初賽上游對照使用同一則合成工單。單輪與雲端 HTTP 500 案例，最新使用者訊息中的郵件變為 `[EMAIL_1]`，本地備援沿用雲端嘗試的遮罩訊息。多輪案例的歷史聯絡郵件變為 `[EMAIL_1]`，最新使用者訊息使用 `[EMAIL_2]`。測試掃描完整模擬雲端請求並檢查兩個原始郵件值皆未出現。逐字對照取最新使用者訊息，佔位符說明與歷史訊息另外由 gateway 組裝。
 
@@ -52,13 +45,11 @@ cargo test -p veilgate-tests --test gateway_flow capability_enforcement
 
 ### 依量測選模與追問
 
-新版 Auto 透過自訂路由 YAML 的 `measured_auto` 啟用。先設定 `min_samples`、`min_quality`（0 到 1）和 `max_first_text_p95_ms`，再審查比較報告中 `measured_profile_candidates` 的模型設定、樣本、費用與品質，將合格的項目填入 `profiles`。只有樣本數、品質與首段文字延遲都符合門檻的模型參與，優先比較生成成本，成本相同再比較延遲。第一版只接受獨立單輪、無工具或多媒體需求的已知意圖。沿用現行規則核准的雲端目的地，並尊重手動指定及明確本地規則。
-
 `ASK_FOR_MISSING_CONTEXT=true` 會在缺少可辨識的引用時回傳澄清問題。原生串流以 `ClarificationRequired` 標記，聊天介面可保留草稿供使用者補上內容。同一批工單的重複量測用於估計延遲，`samples` 按不同工單數計算。
 
 #### 依任務實測選模
 
-在自訂路由 YAML 設 `rules: []` 並使用 `measured_auto.strategy: evidence`。這項策略用主要意圖、上下文、輸入及工具需求界定可用的量測範圍。已知且獨立的單輪文字任務，以符合品質和延遲門檻的最低估算生成成本選模。有效的雲端 profile 只能指向 `defaults.cloud`。手動指定及資料政策仍優先。缺少合格實測時使用本地預設模型，記錄 `auto.evidence_default`；使用 profile 時記錄 `auto.evidence`。舊設定繼續用既有策略，API 保留難度欄位供既有用戶端讀取。
+在自訂路由 YAML 設定 `measured_auto`，填入 `min_samples`、`min_quality`、`max_first_text_p95_ms` 及 `profiles`。這項策略用主要意圖、上下文、輸入及工具需求界定可用的量測範圍。已知且獨立的單輪文字任務，以符合品質和延遲門檻的最低估算生成成本選模。有效的雲端 profile 只能指向 `defaults.cloud`。手動指定及資料政策仍優先。缺少合格實測時使用本地預設模型，記錄 `auto.evidence_default`；使用 profile 時記錄 `auto.evidence`。
 
 建立量測紀錄時，工單報告提供 `evidence_profile_candidates`，其中 `quality` 是所有必填欄位都正確的成功生成比例。比對模型版本、樣本範圍，以及另列的失敗與拒絕紀錄，再將合格 profile 放入設定。將獨立保留的測試工單依 [工單 fixture](support_tickets.json) 格式存成另一份檔案，以 `compare.py --fixture …` 執行。報告的 `routing_quality` 以同工單同輪次至少一個強制模式答對的案例為母數，分別計 Auto 選到已知合格模型與 Auto 實際答對的次數。沒有合格候選的案例仍列入全樣本結果。
 

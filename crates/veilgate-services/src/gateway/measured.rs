@@ -58,8 +58,8 @@ pub(super) fn select(
             profile.first_text_p95_ms,
         );
         let baseline = same_model(&route, &default);
-        if best.as_ref().is_none_or(|(best_order, best_is_legacy, _)| {
-            order < *best_order || (order == *best_order && baseline && !best_is_legacy)
+        if best.as_ref().is_none_or(|(best_order, best_is_default, _)| {
+            order < *best_order || (order == *best_order && baseline && !best_is_default)
         }) {
             best = Some((order, baseline, route));
         }

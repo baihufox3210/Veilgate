@@ -45,7 +45,6 @@ veilgate serve
 veilgate list-users
 veilgate reset-password <username> [--password <new>]
 veilgate make-admin <username>
-veilgate check-routing [--limit N]
 veilgate diagnose-analysis <message>... [--no-system-prompt] [--always-ask]
 veilgate evaluate [--iterations N]
 ```
@@ -53,8 +52,11 @@ veilgate evaluate [--iterations N]
 ## Configuration
 
 All settings are environment variables; see `.env.example` for the common ones
-(Docker compose passes `.env` in). Several providers and routing rules:
-`ROUTING_CONFIG=routing.yaml` (see `routing.example.yaml`).
+(Docker compose passes `.env` in). Configure provider defaults and measured Auto
+profiles with `ROUTING_CONFIG=routing.yaml` (see `routing.example.yaml`).
+Auto uses the local default when no measured profile qualifies. Provider selection
+and privacy settings apply to manual and automatic requests. See
+[the benchmark and profile format](benchmarks/README.md).
 
 ## Layout
 

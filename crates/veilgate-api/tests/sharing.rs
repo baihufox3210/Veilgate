@@ -20,7 +20,7 @@ fn answered(id: &str, answer: &str) -> Value {
         "content": answer,
         "model": "local-model",
         "provider": "local",
-        "routing": {"complexity": "simple", "personal_data_types": ["email"]},
+        "routing": {"personal_data_types": ["email"]},
     });
     item
 }

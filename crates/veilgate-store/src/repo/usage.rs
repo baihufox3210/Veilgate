@@ -371,7 +371,15 @@ impl Store {
         scope: Scope<'_>,
     ) -> Result<Vec<Map<String, Value>>> {
         let mut query = format!(
-            "SELECT requests.*, feedback.rating FROM requests \
+            "SELECT requests.id, requests.created_at, requests.api_key_id, requests.user_id, \
+             requests.status, requests.error, requests.provider, requests.provider_name, \
+             requests.model, requests.rule, requests.analysis_source, requests.personal_data_types, \
+             requests.redacted_values, requests.fallback_from, requests.prompt_tokens, \
+             requests.completion_tokens, requests.analysis_ms, requests.generation_ms, requests.total_ms, \
+             requests.cost_usd, requests.baseline_cost_usd, requests.price_source, \
+             requests.price_model, requests.price_match, requests.baseline_source, \
+             requests.baseline_model, requests.injection_signals, requests.output_redactions, \
+             feedback.rating FROM requests \
              LEFT JOIN feedback ON feedback.request_id = requests.id WHERE {}",
             scope_sql("requests.")
         );
@@ -392,8 +400,6 @@ impl Store {
             .iter()
             .map(|row| {
                 let mut item = row_to_map(row);
-                item.remove("task_type");
-                item.remove("complexity");
                 let types = parse_list(item.get("personal_data_types"));
                 let signals = parse_list(item.get("injection_signals"));
                 item.insert("personal_data_types".into(), types);

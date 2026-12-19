@@ -507,7 +507,7 @@ async fn evidence_routing_uses_quality_profiles_and_keeps_policy_and_manual_prio
         }))
     }).await;
     let analysis = json!({
-        "contains_personal_data": false, "complexity": "simple", "task_type": "general",
+        "contains_personal_data": false, "task_type": "general",
         "reason": "mock", "semantic_intent": "compare"
     });
     Mock::given(method("POST"))

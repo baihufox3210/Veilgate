@@ -1123,6 +1123,7 @@ fn default_principal() -> Principal {
         user_id: None,
         username: None,
         is_admin: false,
+        redact_off: Vec::new(),
     }
 }
 
