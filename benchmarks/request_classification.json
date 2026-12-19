@@ -223,6 +223,46 @@
       "id": "spanish-explanation",
       "messages": [{"role": "user", "content": "¿Por qué cambia el color del cielo al atardecer?"}],
       "expected": {"intent": "explain", "operation": null, "secondary_intents": [], "disposition": "ready"}
+    },
+    {
+      "id": "comparison-topics-zh",
+      "messages": [{"role": "user", "content": "比較改版前後翻譯、擷取與摘要功能的差異"}],
+      "expected": {"intent": "compare", "secondary_intents": [], "operation": null, "requirements": []}
+    },
+    {
+      "id": "compound-sequence-zh",
+      "messages": [{"role": "user", "content": "摘要後翻譯成英文"}],
+      "expected": {"intent": "summarize", "secondary_intents": ["translate"], "operation": null}
+    },
+    {
+      "id": "explanation-with-operation-topic-en",
+      "messages": [{"role": "user", "content": "Explain how to check status and cancel a subscription."}],
+      "expected": {"intent": "explain", "secondary_intents": [], "operation": null}
+    },
+    {
+      "id": "explanation-with-separate-command-en",
+      "messages": [{"role": "user", "content": "Explain the cancellation policy; cancel my subscription."}],
+      "expected": {"intent": "explain", "secondary_intents": [], "operation": "mutation"}
+    },
+    {
+      "id": "inch-mark-reference-en",
+      "messages": [{"role": "user", "content": "Rewrite the 2\" pipe section of your previous answer."}],
+      "expected": {"intent": "rewrite", "context": "missing_reference", "disposition": "needs_clarification"}
+    },
+    {
+      "id": "missing-attachment-with-time-en",
+      "messages": [{"role": "user", "content": "Summarize the attached file from the 09:30 meeting."}],
+      "expected": {"intent": "summarize", "attachment_reference": "missing", "disposition": "needs_clarification"}
+    },
+    {
+      "id": "stacked-politeness-en",
+      "messages": [{"role": "user", "content": "Could you please, translate this."}],
+      "expected": {"intent": "translate", "disposition": "ready"}
+    },
+    {
+      "id": "polite-question-zh",
+      "messages": [{"role": "user", "content": "請問什麼是 API？"}],
+      "expected": {"intent": "explain", "disposition": "ready"}
     }
   ]
 }

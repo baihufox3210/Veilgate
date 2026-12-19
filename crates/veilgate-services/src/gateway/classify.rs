@@ -89,6 +89,7 @@ const CONNECTORS: &[&str] = &[
     "並且", "並", "然後", "接著", "再", "後", "，", "、", "；", " and then ", " then ", " and ", ", ",
     "; ",
 ];
+const EXPLICIT_CONNECTORS: &[&str] = &["；", "; "];
 
 const ANSWER_REFERENCES: &[&str] = &[
     "上一則回答",
@@ -191,21 +192,35 @@ fn contains_any(text: &str, phrases: &[&str]) -> bool {
     phrases.iter().any(|phrase| text.contains(phrase))
 }
 
-fn strip_polite(text: &str) -> &str {
-    let text = text.trim_start();
-    let text = ["please ", "could you ", "can you ", "would you ", "por favor ", "¿puedes ", "puedes "]
-        .iter()
-        .find_map(|prefix| text.strip_prefix(prefix))
-        .unwrap_or(text);
-    text.strip_prefix("請幫我")
-        .or_else(|| text.strip_prefix("幫我"))
-        .or_else(|| text.strip_prefix("請"))
-        .unwrap_or(text)
-        .trim_start()
+fn strip_polite(mut text: &str) -> &str {
+    loop {
+        text = text.trim_start_matches(|ch: char| ch.is_whitespace() || matches!(ch, '¿' | ',' | '，'));
+        let remainder = ["please", "could you", "can you", "would you", "por favor", "puedes"]
+            .iter()
+            .find_map(|prefix| {
+                text.strip_prefix(prefix).filter(|rest| {
+                    rest.starts_with(|ch: char| ch.is_whitespace() || matches!(ch, ',' | '，'))
+                })
+            })
+            .or_else(|| {
+                ["請幫我", "幫我", "請問", "請"]
+                    .iter()
+                    .find_map(|prefix| text.strip_prefix(prefix))
+            });
+        match remainder {
+            Some(rest) => text = rest,
+            None => return text,
+        }
+    }
 }
 
-fn clauses(text: &str) -> Vec<&str> {
-    let mut starts: Vec<usize> = CONNECTORS
+fn clauses(text: &str, primary: Intent) -> Vec<&str> {
+    let connectors = if matches!(primary, Intent::Explain | Intent::Compare) {
+        EXPLICIT_CONNECTORS
+    } else {
+        CONNECTORS
+    };
+    let mut starts: Vec<usize> = connectors
         .iter()
         .flat_map(|connector| {
             text.match_indices(*connector)
@@ -230,7 +245,7 @@ fn starts_with_action(text: &str, english: &[&str], chinese: &[&str]) -> bool {
 }
 
 fn intent(text: &str) -> Intent {
-    let text = strip_polite(text.trim_start_matches('¿'));
+    let text = strip_polite(text);
     for (kind, english, chinese) in [
         (
             Intent::Summarize,
@@ -280,7 +295,7 @@ fn intent(text: &str) -> Intent {
 
 fn secondary_intents(instruction: &str, primary: Intent) -> Vec<Intent> {
     let mut found = Vec::new();
-    for kind in clauses(instruction).into_iter().map(intent) {
+    for kind in clauses(instruction, primary).into_iter().map(intent) {
         if kind != Intent::Unknown && kind != primary && !found.contains(&kind) {
             found.push(kind);
         }
@@ -292,7 +307,7 @@ fn operation(instruction: &str, intent: Intent, anchor: Option<Anchor>) -> Optio
     if anchor == Some(Anchor::Answer) {
         return None;
     }
-    let clauses = clauses(instruction);
+    let clauses = clauses(instruction, intent);
     let any = |english: &[&str], chinese: &[&str]| {
         clauses
             .iter()
@@ -310,23 +325,27 @@ fn operation(instruction: &str, intent: Intent, anchor: Option<Anchor>) -> Optio
 // Quoted material is content. Mask these characters before matching references
 // or clause connectors so a quote cannot become a reason to interrupt a request.
 fn unquoted_instruction(text: &str) -> String {
-    let mut close = None;
-    text.chars().map(|ch| {
-        if let Some(expected) = close {
-            if ch == expected {
-                close = None;
-            }
-            return ' ';
-        }
-        close = match ch {
-            '"' | '`' => Some(ch),
-            '「' => Some('」'),
-            '『' => Some('』'),
-            '“' => Some('”'),
-            _ => None,
+    let mut result = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((start, open)) = rest.char_indices().find(|(_, ch)| {
+        matches!(ch, '"' | '`' | '「' | '『' | '“')
+    }) {
+        let close = match open {
+            '「' => '」',
+            '『' => '』',
+            '“' => '”',
+            _ => open,
         };
-        if close.is_some() { ' ' } else { ch }
-    }).collect()
+        let after = &rest[start + open.len_utf8()..];
+        let Some(end) = after.find(close) else {
+            break;
+        };
+        result.push_str(&rest[..start]);
+        result.push(' ');
+        rest = &after[end + close.len_utf8()..];
+    }
+    result.push_str(rest);
+    result
 }
 
 fn attachment_reference(
@@ -338,9 +357,14 @@ fn attachment_reference(
         return None;
     }
     let inline = text.lines().filter(|line| !line.trim().is_empty()).nth(1).is_some()
-        || instruction
-            .split_once([':', '：'])
-            .is_some_and(|(_, rest)| !rest.trim().is_empty());
+        || instruction.match_indices([':', '：']).any(|(index, separator)| {
+            let before = &instruction[..index];
+            let after = &instruction[index + separator.len()..];
+            let numeric = separator == ":"
+                && before.as_bytes().last().is_some_and(u8::is_ascii_digit)
+                && after.as_bytes().first().is_some_and(u8::is_ascii_digit);
+            !numeric && !after.trim().is_empty()
+        });
     Some(if attached {
         AttachmentReference::Attached
     } else if inline {
