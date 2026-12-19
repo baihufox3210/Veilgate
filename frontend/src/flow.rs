@@ -83,9 +83,9 @@ fn PrivacyLens(view: PrivacyView) -> Element {
     }
     let placeholders: Vec<String> = view.masked.iter().map(|m| m.placeholder.clone()).collect();
     rsx! {
-        div { class: "privacy-lens", "aria-label": "What the model saw",
-            LensColumn { label: "YOU WROTE · STAYS ON THIS MACHINE", text: view.prompt.clone(), needles: values.clone(), mark: "value" }
-            LensColumn { label: "THE MODEL SAW", text: sent, needles: placeholders, mark: "placeholder" }
+        div { class: "privacy-lens", "aria-label": "Privacy preview",
+            LensColumn { label: "YOUR INPUT", text: view.prompt.clone(), needles: values.clone(), mark: "value" }
+            LensColumn { label: "PREVIEW RECONSTRUCTED FROM THIS REQUEST’S REDACTIONS", text: sent, needles: placeholders, mark: "placeholder" }
             LensColumn { label: "YOU GOT · RESTORED HERE", text: view.reply.clone(), needles: values, mark: "value" }
         }
     }

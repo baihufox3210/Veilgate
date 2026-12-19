@@ -135,3 +135,90 @@ async fn every_request_is_audited_in_a_chain_that_verifies() {
     assert_eq!(verify["ok"], true, "{verify}");
     assert_eq!(verify["entries"], 3, "{verify}");
 }
+
+#[tokio::test]
+async fn ticket_preview_matches_mock_provider_requests() {
+    const PROMPT: &str =
+        "Design a billing system with sharding to handle the ticket for alex@example.com today.";
+    const HISTORY: &str = "Previous contact: previous@example.net (closed).";
+    for (history, fallback) in [(false, false), (true, false), (false, true)] {
+        let stack = Stack::start().await;
+        mount_analysis(&stack.local, "complex").await;
+        mount_answer(&stack.local, "Billing ticket for [EMAIL_1]").await;
+        if fallback {
+            mount_status(&stack.cloud, 500, json!({"error": {"message": "down"}})).await;
+        } else {
+            mount_answer(
+                &stack.cloud,
+                if history {
+                    "Billing ticket for [EMAIL_2]"
+                } else {
+                    "Billing ticket for [EMAIL_1]"
+                },
+            )
+            .await;
+        }
+
+        let mut messages = vec![];
+        if history {
+            messages.extend([
+                json!({"role": "user", "content": HISTORY}),
+                json!({"role": "assistant", "content": "Contact updated."}),
+            ]);
+        }
+        messages.push(json!({"role": "user", "content": PROMPT}));
+        let response = stack
+            .http
+            .post(stack.url("/v1/veilgate/chat"))
+            .json(&json!({"messages": messages}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        let body: Value = response.json().await.unwrap();
+        assert_eq!(body["provider"], if fallback { "local" } else { "cloud" });
+        assert_eq!(
+            body["routing"]["fallback_from"],
+            if fallback {
+                json!("cloud")
+            } else {
+                Value::Null
+            }
+        );
+        assert_eq!(body["content"], "Billing ticket for alex@example.com");
+        // This fixture has one redaction in the latest user message, so the UI's
+        // segment-based reconstruction reduces to a single string replacement.
+        let redactions = body["routing"]["redactions"].as_array().unwrap();
+        let item = redactions
+            .iter()
+            .find(|item| item["value"] == "alex@example.com")
+            .unwrap();
+        let preview = PROMPT.replace("alex@example.com", item["placeholder"].as_str().unwrap());
+
+        let cloud = received(&stack.cloud).await;
+        let local = generations(&stack.local).await;
+        assert_eq!(cloud.len(), 1);
+        assert_eq!(local.len(), usize::from(fallback));
+        let actual_cloud_request = cloud[0].to_string();
+        for value in ["alex@example.com", "previous@example.net"] {
+            assert!(
+                !actual_cloud_request.contains(value),
+                "{actual_cloud_request}"
+            );
+        }
+        if history {
+            assert!(actual_cloud_request.contains("Previous contact: [EMAIL_1] (closed)."));
+        }
+        for (provider, requests) in [("cloud", cloud), ("local", local)] {
+            for request in requests {
+                let messages = request["messages"].as_array().unwrap();
+                let content = &messages.iter().rfind(|m| m["role"] == "user").unwrap()["content"];
+                // Cloud-to-local fallback reuses the prepared, redacted messages.
+                assert_eq!(content.as_str().unwrap(), preview, "{provider}: {request}");
+                println!(
+                    "history={history}, fallback={fallback}, provider={provider}\nreconstructed preview: {preview}\nupstream content: {content}"
+                );
+            }
+        }
+    }
+}
