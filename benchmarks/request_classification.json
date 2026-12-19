@@ -263,6 +263,25 @@
       "id": "polite-question-zh",
       "messages": [{"role": "user", "content": "請問什麼是 API？"}],
       "expected": {"intent": "explain", "disposition": "ready"}
+    },
+    {
+      "id": "directive-after-background-zh",
+      "messages": [{"role": "user", "content": "這裡有兩個方案：本地推論和雲端服務。\n請比較兩者在成本、延遲和維運上的差異。"}],
+      "expected": {"intent": "compare", "context": "standalone", "disposition": "ready"}
+    },
+    {
+      "id": "polite-summary-zh",
+      "messages": [{"role": "user", "content": "你可以把下面的客訴整理成三個重點嗎？\n客戶說已扣款兩次，尚未收到退款。"}],
+      "expected": {"intent": "summarize", "context": "standalone", "disposition": "ready"}
+    },
+    {
+      "id": "numbered-answer-reference-zh",
+      "messages": [
+        {"role": "user", "content": "請列出這個方案的限制。"},
+        {"role": "assistant", "content": "第一是成本。第二是使用門檻。"},
+        {"role": "user", "content": "第二點再講清楚一點。"}
+      ],
+      "expected": {"intent": "explain", "context": "previous_answer", "reference_turn_index": 1, "disposition": "ready"}
     }
   ]
 }

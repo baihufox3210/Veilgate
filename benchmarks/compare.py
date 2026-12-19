@@ -232,7 +232,41 @@ def replay_baselines(rows):
     }
 
 
-def measured_profiles(rows):
+def routing_quality(rows):
+    """Check the final Auto model against forced runs with a passing answer."""
+    trials = {}
+    for row in rows:
+        trials.setdefault((row["case"], row["repeat"]), {})[row["mode"]] = row
+
+    eligible = matched = passed = 0
+    for modes in trials.values():
+        passing_models = {
+            (row.get("provider_name"), row.get("configured_model"))
+            for mode in MODES[:2]
+            if (row := modes.get(mode))
+            and row["outcome"] == "success"
+            and row.get("quality_fields") == len(FIELDS)
+            and not row.get("fallback_from")
+            and row.get("provider_name")
+            and row.get("configured_model")
+        }
+        if not passing_models:
+            continue
+        eligible += 1
+        auto = modes.get("auto") or {}
+        match = (auto.get("provider_name"), auto.get("configured_model")) in passing_models
+        matched += match and auto.get("outcome") == "success"
+        passed += auto.get("outcome") == "success" and auto.get("quality_fields") == len(FIELDS)
+    return {
+        "total_trials": len(trials),
+        "trials_with_passing_candidate": eligible,
+        "auto_selected_passing_candidate": matched,
+        "auto_selected_passing_candidate_rate": matched / eligible if eligible else None,
+        "auto_answers_passing_rubric_on_eligible_trials": passed,
+    }
+
+
+def measured_profiles(rows, *, require_all_fields=False):
     """Produce scoped profile candidates for review, never activate them."""
     groups = {}
     for row in rows:
@@ -263,7 +297,11 @@ def measured_profiles(rows):
             "model": model,
             "intent": intent,
             "samples": len({row["case"] for row in observed}),
-            "quality": sum(row["quality_fields"] for row in observed) / (len(observed) * len(FIELDS)),
+            "quality": (
+                sum(row["quality_fields"] == len(FIELDS) for row in observed) / len(observed)
+                if require_all_fields
+                else sum(row["quality_fields"] for row in observed) / (len(observed) * len(FIELDS))
+            ),
             "generation_cost_usd": sum(costs) / len(costs),
             "first_text_p95_ms": percentile(observed, "first_text_ms", .95),
             "max_context_chars": max(row["classification"]["context_chars"] for row in observed),
@@ -336,7 +374,9 @@ def main():
         "local_generation_usd_per_hour": args.local_generation_usd_per_hour,
         "summary": summarize(rows),
         "offline_replay": replay_baselines(rows),
+        "routing_quality": routing_quality(rows),
         "measured_profile_candidates": measured_profiles(rows),
+        "evidence_profile_candidates": measured_profiles(rows, require_all_fields=True),
         "requests": rows,
     }
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")

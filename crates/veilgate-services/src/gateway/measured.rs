@@ -1,25 +1,32 @@
-use veilgate_config::routing::Target;
+use veilgate_config::routing::{MeasuredStrategy, Target};
 use veilgate_core::model::Locality;
 use veilgate_routing::{Route, RuleEngine, Selection};
 
-use super::{ChatRequest, Context, Disposition, RequestClassification};
+use super::{ChatRequest, Context, Disposition, Intent, RequestClassification};
 
-/// The legacy route bounds which destinations the measured selector may use.
-/// In particular, only that exact cloud model may receive the request.
 pub(super) fn select(
     engine: &RuleEngine,
     request: &ChatRequest,
     classification: &RequestClassification,
-    legacy: Route,
+    mut legacy: Route,
+    cloud_allowed: bool,
 ) -> Route {
     let Some(config) = engine.config().measured_auto.as_ref() else {
         return legacy;
     };
-    if request.provider_selection != Selection::Auto
-        || request.model.is_some()
-        || (legacy.locality() == Locality::Local && legacy.rule.is_some())
-        || matches!(classification.intent, super::Intent::Explain | super::Intent::Create | super::Intent::Compare)
-        || classification.context != Context::Standalone
+    if request.provider_selection != Selection::Auto || request.model.is_some() {
+        return legacy;
+    }
+    let evidence = config.strategy == MeasuredStrategy::Evidence;
+    if evidence {
+        legacy.rule = Some("auto.evidence_default".into());
+        legacy.reason = "No measured model matched this request; used the configured local default.".into();
+    } else if (legacy.locality() == Locality::Local && legacy.rule.is_some())
+        || matches!(classification.intent, Intent::Explain | Intent::Create | Intent::Compare)
+    {
+        return legacy;
+    }
+    if classification.context != Context::Standalone
         || classification.disposition != Disposition::Ready
         || !classification.requirements.is_empty()
         || !classification.secondary_intents.is_empty()
@@ -50,7 +57,9 @@ pub(super) fn select(
         }) else {
             continue;
         };
-        if route.locality() == Locality::Cloud && !same_model(&route, &legacy) {
+        if route.locality() == Locality::Cloud
+            && (!cloud_allowed || (!evidence && !same_model(&route, &legacy)))
+        {
             continue;
         }
         let order = (
@@ -66,9 +75,9 @@ pub(super) fn select(
     }
 
     match best {
-        Some((_, false, mut route)) => {
+        Some((_, baseline, mut route)) if evidence || !baseline => {
             route.reason = "Lowest measured generation cost among available models meeting quality and first-text latency targets.".into();
-            route.rule = Some("auto.measured".into());
+            route.rule = Some(if evidence { "auto.evidence" } else { "auto.measured" }.into());
             route
         }
         _ => legacy,

@@ -168,11 +168,7 @@ pub fn apply_event(mut entry: LogEntry, event: &Value) -> LogEntry {
             entry.lines.push(line(
                 Tone::Info,
                 "analyze",
-                format!(
-                    "difficulty {} · task {} · analysis by {source}",
-                    field(event, "complexity"),
-                    field(event, "task_type")
-                ),
+                format!("privacy analysis by {source}"),
             ));
             if let Some(classification) = event.get("classification") {
                 let intent = match field(classification, "intent").as_str() {

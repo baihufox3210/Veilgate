@@ -152,10 +152,26 @@ pub struct MeasuredRoute {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MeasuredAuto {
+    #[serde(default, skip_serializing_if = "MeasuredStrategy::is_legacy")]
+    pub strategy: MeasuredStrategy,
     pub min_samples: u64,
     pub min_quality: f64,
     pub max_first_text_p95_ms: f64,
     pub profiles: Vec<MeasuredRoute>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MeasuredStrategy {
+    #[default]
+    LegacyBounded,
+    Evidence,
+}
+
+impl MeasuredStrategy {
+    fn is_legacy(&self) -> bool {
+        *self == Self::LegacyBounded
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -247,6 +263,9 @@ impl RoutingConfig {
         }
 
         if let Some(auto) = &self.measured_auto {
+            if auto.strategy == MeasuredStrategy::Evidence && !self.rules.is_empty() {
+                return Err(invalid("measured_auto: evidence strategy requires an empty rules list"));
+            }
             if auto.min_samples == 0
                 || !(0.0..=1.0).contains(&auto.min_quality)
                 || !auto.max_first_text_p95_ms.is_finite()
@@ -260,6 +279,20 @@ impl RoutingConfig {
                 let model = self.provider(&profile.provider)
                     .and_then(|provider| provider.model(&profile.model))
                     .ok_or_else(|| invalid("measured_auto: unknown profile provider or model"))?;
+                if auto.strategy == MeasuredStrategy::Evidence
+                    && self.provider(&profile.provider).is_some_and(|p| p.locality == Locality::Cloud)
+                    && self.defaults.cloud.as_ref().and_then(|target| self.resolve(target))
+                        .is_none_or(|(provider, default)| {
+                            provider.name != profile.provider || default.id != model.id
+                        })
+                {
+                    return Err(invalid("measured_auto: evidence cloud profiles must use defaults.cloud"));
+                }
+                if auto.strategy == MeasuredStrategy::Evidence
+                    && !matches!(profile.intent.as_str(), "summarize" | "translate" | "rewrite" | "extract" | "explain" | "create" | "compare")
+                {
+                    return Err(invalid("measured_auto: unsupported intent for evidence strategy"));
+                }
                 if profile.intent.is_empty()
                     || profile.samples == 0
                     || profile.max_context_chars == 0

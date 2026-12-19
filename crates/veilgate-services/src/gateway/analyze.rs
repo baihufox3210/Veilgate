@@ -1,6 +1,7 @@
 use std::time::Instant;
 
 use futures_util::future::join;
+use veilgate_config::routing::MeasuredStrategy;
 use veilgate_config::settings::AnalysisMode;
 use veilgate_core::error::GatewayError;
 use veilgate_core::usage::TokenUsage;
@@ -69,8 +70,13 @@ impl GatewayService {
         let mut quick = merge(&rule_analysis(&latest), &all_rules);
         quick.complexity = assessment.complexity;
         quick.reason = assessment.reason.clone();
+        let use_evidence = request.provider_selection == veilgate_routing::Selection::Auto
+            && request.model.is_none()
+            && self.engine.config().measured_auto.as_ref()
+                .is_some_and(|auto| auto.strategy == MeasuredStrategy::Evidence);
         if mode == AnalysisMode::Rules
             || (mode == AnalysisMode::Hybrid
+                && !use_evidence
                 && assessment.certain
                 && self.route(request, &quick)?.locality() == veilgate_core::model::Locality::Local)
         {

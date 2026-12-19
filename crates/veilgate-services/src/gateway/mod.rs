@@ -615,9 +615,7 @@ impl GatewayService {
                 prepared.route.rule = Some(rule.clone());
             }
             let cloud_blocked = force_local.is_some()
-                || !redactable(&analysis)
-                || self.engine.config().privacy.never_cloud.iter()
-                    .any(|kind| analysis.personal_data_types.contains(kind));
+                || !self.cloud_allowed(&analysis);
             let candidates = classify::assess_candidates(
                 &self.engine, &request, &classification, cloud_blocked,
             );
@@ -970,7 +968,7 @@ impl GatewayService {
                 ..prepared.clone()
             }));
         }
-        if prepared.route.rule.as_deref() == Some("auto.measured") {
+        if matches!(prepared.route.rule.as_deref(), Some("auto.measured" | "auto.evidence" | "auto.evidence_default")) {
             return Ok(None);
         }
         let Some(mut route) = self.engine.default_route(Locality::Cloud) else {
@@ -1072,7 +1070,9 @@ impl GatewayService {
                 rule: Some("privacy.unredactable".into()),
             };
         }
-        let route = measured::select(&self.engine, request, classification, route);
+        let route = measured::select(
+            &self.engine, request, classification, route, self.cloud_allowed(analysis),
+        );
         let provider = self.provider_for(&route)?;
         let mut vault = RedactionVault::new(
             &analysis.personal_data_values,
@@ -1088,6 +1088,12 @@ impl GatewayService {
             vault: Arc::new(Mutex::new(vault)),
             redact_off: redact_off.to_vec(),
         })
+    }
+
+    fn cloud_allowed(&self, analysis: &RequestAnalysis) -> bool {
+        redactable(analysis)
+            && !self.engine.config().privacy.never_cloud.iter()
+                .any(|kind| analysis.personal_data_types.contains(kind))
     }
 
     fn redacted_messages(

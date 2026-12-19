@@ -203,7 +203,7 @@ fn strip_polite(mut text: &str) -> &str {
                 })
             })
             .or_else(|| {
-                ["請幫我", "幫我", "請問", "請"]
+                ["你可以幫我", "能不能幫我", "可以幫我", "請幫我", "你可以", "能不能", "幫我", "請問", "请帮我", "请问", "請", "请"]
                     .iter()
                     .find_map(|prefix| text.strip_prefix(prefix))
             });
@@ -245,14 +245,20 @@ fn starts_with_action(text: &str, english: &[&str], chinese: &[&str]) -> bool {
 }
 
 fn intent(text: &str) -> Intent {
+    if numbered_answer_revision(text) {
+        return Intent::Explain;
+    }
     let text = strip_polite(text);
+    if text.starts_with(['把', '將', '将']) && contains_any(text, &["整理成", "整理為", "整理为"]) {
+        return Intent::Summarize;
+    }
     for (kind, english, chinese) in [
         (
             Intent::Summarize,
             &["summarize", "summarise", "write a summary", "haz un resumen"][..],
-            &["摘要", "總結", "整理重點"][..],
+            &["摘要", "總結", "总结", "整理重點", "整理重点", "整理成"][..],
         ),
-        (Intent::Translate, &["translate", "traduce", "traducir"][..], &["翻譯", "譯成"][..]),
+        (Intent::Translate, &["translate", "traduce", "traducir"][..], &["翻譯", "翻译", "譯成", "翻成"][..]),
         (
             Intent::Rewrite,
             &["rewrite", "rephrase", "proofread"][..],
@@ -271,13 +277,13 @@ fn intent(text: &str) -> Intent {
         (
             Intent::Compare,
             &["compare", "what is the difference between", "compara", "cuál es la diferencia"][..],
-            &["比較", "對比"][..],
+            &["比較", "比较", "對比", "对比"][..],
         ),
         (
             Intent::Explain,
             &["explain", "what is", "what are", "why", "how does", "how do", "explica",
               "explícame", "qué es", "qué son", "por qué", "cómo funciona"][..],
-            &["解釋", "說明", "什麼是", "甚麼是", "何謂", "為什麼", "為何"][..],
+            &["解釋", "解释", "說明", "说明", "什麼是", "什么是", "甚麼是", "何謂", "為什麼", "为什么", "為何"][..],
         ),
         (
             Intent::Create,
@@ -416,13 +422,24 @@ fn is_continuation(text: &str) -> bool {
 fn anchor(instruction: &str) -> Option<Anchor> {
     if is_continuation(instruction) {
         Some(Anchor::Continuation)
-    } else if contains_any(instruction, ANSWER_REFERENCES) {
+    } else if contains_any(instruction, ANSWER_REFERENCES) || numbered_answer_revision(instruction) {
         Some(Anchor::Answer)
     } else if contains_any(instruction, USER_REFERENCES) {
         Some(Anchor::UserMessage)
     } else {
         None
     }
+}
+
+fn numbered_answer_revision(instruction: &str) -> bool {
+    strip_polite(instruction).strip_prefix('第').is_some_and(|tail| {
+        let item = tail.trim_start_matches(|ch: char| {
+            ch.is_ascii_digit() || "一二三四五六七八九十".contains(ch)
+        });
+        item.len() < tail.len()
+            && item.starts_with(['點', '点', '項', '项', '段', '步'])
+            && contains_any(item, &["再講", "再讲", "再說", "再说", "再解釋", "再解释", "詳細一點", "详细一点"])
+    })
 }
 
 fn context(anchor: Option<Anchor>, history: &[ChatMessage]) -> (Context, Option<usize>) {
@@ -467,13 +484,21 @@ pub fn classify(request: &ChatRequest) -> RequestClassification {
     let history = last_user.map_or(&[][..], |index| &request.messages[..index]);
     let current = super::helpers::message_texts(latest);
     let text = current.join("\n");
-    let instruction = text
-        .lines()
-        .find(|line| !line.trim().is_empty())
-        .unwrap_or_default()
-        .trim()
-        .to_lowercase();
-    let instruction = unquoted_instruction(&instruction);
+    let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+    let first = unquoted_instruction(&lines.next().unwrap_or_default().to_lowercase());
+    let instruction = if intent(&first) == Intent::Unknown
+        && anchor(&first).is_none()
+        && operation(&first, Intent::Unknown, None).is_none()
+        && !contains_any(&first, ATTACHMENT_REFERENCES)
+    {
+        lines.last().map(str::to_lowercase)
+            .filter(|line| line.trim_start().len() != strip_polite(line).len())
+            .map(|line| unquoted_instruction(&line))
+            .filter(|line| intent(line) != Intent::Unknown)
+            .unwrap_or(first)
+    } else {
+        first
+    };
     let intent = intent(&instruction);
     let secondary_intents = secondary_intents(&instruction, intent);
     let anchor = anchor(&instruction);
@@ -525,7 +550,7 @@ pub fn classify(request: &ChatRequest) -> RequestClassification {
         Disposition::Ready
     };
     RequestClassification {
-        version: 3,
+        version: 4,
         intent,
         context,
         reference_turn_index,

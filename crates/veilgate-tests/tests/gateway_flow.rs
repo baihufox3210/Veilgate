@@ -322,7 +322,7 @@ async fn shadow_classification_is_consistent_and_does_not_change_routing() {
         for (field, expected) in case["expected"].as_object().unwrap() {
             assert_eq!(&classification[field], expected, "{}: {field}", case["id"]);
         }
-        assert_eq!(classification["version"], 3);
+        assert_eq!(classification["version"], 4);
         assert!(
             classification["context_chars"].as_u64().unwrap()
                 >= classification["current_user_chars"].as_u64().unwrap()
@@ -501,6 +501,51 @@ async fn measured_auto_selects_the_cheaper_qualifying_model_without_overriding_m
         }
     }
     assert_eq!(received(&stack.cloud).await.len(), 1);
+}
+
+#[tokio::test]
+async fn evidence_routing_uses_quality_profiles_and_keeps_policy_and_manual_priority() {
+    let stack = Stack::with_routing(&[("ANALYSIS_MODE", "rules")], |local, cloud| {
+        Some(json!({
+            "providers": [
+                {"name": "local", "locality": "local", "base_url": format!("{}/v1", local.uri()),
+                 "models": [{"id": "qwen"}]},
+                {"name": "cloud", "locality": "cloud", "base_url": format!("{}/v1", cloud.uri()),
+                 "api_key": "cloud-secret", "models": [{"id": "pro"}]}
+            ],
+            "defaults": {"local": {"provider": "local"}, "cloud": {"provider": "cloud"}},
+            "analysis": {"provider": "local"},
+            "privacy": {"never_cloud": ["email"]},
+            "measured_auto": {
+                "strategy": "evidence", "min_samples": 3, "min_quality": 0.9, "max_first_text_p95_ms": 500,
+                "profiles": [
+                    {"intent": "compare", "provider": "local", "model": "qwen", "samples": 4,
+                     "quality": 0.75, "generation_cost_usd": 0.01, "first_text_p95_ms": 250, "max_context_chars": 2000},
+                    {"intent": "compare", "provider": "cloud", "model": "pro", "samples": 4,
+                     "quality": 1.0, "generation_cost_usd": 0.02, "first_text_p95_ms": 200, "max_context_chars": 2000}
+                ]
+            }
+        }))
+    }).await;
+    mount_answer(&stack.local, "Local response").await;
+    mount_answer(&stack.cloud, "Cloud response").await;
+
+    for (model, prompt, expected, rule) in [
+        ("veilgate-auto", "Compare apples and pears.", "cloud", Some("auto.evidence")),
+        ("veilgate-auto", "Compare plans for agent@example.com.", "local", Some("auto.evidence_default")),
+        ("veilgate-auto", "Translate the following sentence.", "local", Some("auto.evidence_default")),
+        ("veilgate-local", "Compare apples and pears.", "local", None),
+    ] {
+        let response = stack.chat(None, json!({
+            "model": model, "messages": [{"role": "user", "content": prompt}]
+        })).await;
+        assert_eq!(response.status(), 200, "{prompt}");
+        assert_eq!(response.headers()["x-veilgate-provider"], expected, "{prompt}");
+        let body: Value = response.json().await.unwrap();
+        assert_eq!(body["veilgate"]["routing"]["rule"].as_str(), rule, "{prompt}");
+    }
+    let requests = received(&stack.cloud).await;
+    assert_eq!(requests.len(), 1);
 }
 
 #[tokio::test]
