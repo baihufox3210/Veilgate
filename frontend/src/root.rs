@@ -93,6 +93,12 @@ pub fn Root() -> Element {
     });
 
     let update_session = Callback::new(move |next: Option<Session>| {
+        let token_changed =
+            session.peek().as_ref().map(|s| &s.token) != next.as_ref().map(|s| &s.token);
+        if token_changed {
+            deleting_account.set(false);
+            delete_error.set(String::new());
+        }
         api::save_session(next.as_ref());
         session.set(next.clone());
         if next.is_some() {
@@ -303,8 +309,10 @@ pub fn Root() -> Element {
                         Some(confirmation.to_string()),
                         Some(current.token.clone()),
                     ).await;
-                    deleting_account.set(false);
                     let same_session = session.peek().as_ref().is_some_and(|s| s.token == current.token);
+                    if same_session {
+                        deleting_account.set(false);
+                    }
                     match reply {
                         Ok(reply) if reply.ok() => {
                             crate::store::forget_local_history(Some(&current.user));
