@@ -3,7 +3,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use veilgate_core::message::ChatMessage;
-use veilgate_core::model::{Complexity, Locality, TaskType};
+use veilgate_core::model::{Locality};
 use veilgate_core::usage::TokenUsage;
 use veilgate_routing::Selection;
 use veilgate_tools::Toolset;
@@ -86,8 +86,6 @@ pub struct RoutingInfo {
     pub classification: super::RequestClassification,
     pub classification_ms: f64,
     pub candidate_assessments: Vec<super::CandidateAssessment>,
-    pub complexity: Complexity,
-    pub task_type: TaskType,
     pub contains_personal_data: bool,
     pub personal_data_types: Vec<String>,
     pub provider: Locality,

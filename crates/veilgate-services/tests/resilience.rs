@@ -4,10 +4,10 @@ use std::sync::{Arc, Mutex};
 
 use common::*;
 use futures_util::StreamExt;
-use veilgate_config::settings::{AnalysisMode, OutputPiiAction};
+use veilgate_config::settings::OutputPiiAction;
 use veilgate_core::error::GatewayError;
 use veilgate_core::message::ChatMessage;
-use veilgate_core::model::{Complexity, Locality};
+use veilgate_core::model::Locality;
 use veilgate_providers::ProviderError;
 use veilgate_routing::Selection;
 use veilgate_services::gateway::{ChatRequest, GatewayEvent, GatewayService};
@@ -24,14 +24,10 @@ fn status_error(code: u16) -> ProviderError {
     }
 }
 
-fn complex_request(selection: Selection, content: &str) -> ChatRequest {
+fn selected_request(selection: Selection, content: &str) -> ChatRequest {
     let mut request = ChatRequest::new(vec![ChatMessage::text("user", content)]);
     request.provider_selection = selection;
     request
-}
-
-fn complex_analyzer() -> Arc<FakeAnalyzer> {
-    FakeAnalyzer::new(analysis(false, Complexity::Complex))
 }
 
 async fn collect(
@@ -50,7 +46,8 @@ fn cloud_outage_falls_back_to_local() {
         }));
         let cloud = FakeProvider::failing(connection_error());
         let rig = make_service(Options {
-            analyzer: Some(FakeAnalyzer::new(analysis(true, Complexity::Complex))),
+            analyzer: Some(FakeAnalyzer::new(analysis(true))),
+            measured_intent: Some("explain"),
             local: Some(local.clone()),
             cloud: Some(cloud.clone()),
             ..Options::default()
@@ -59,7 +56,7 @@ fn cloud_outage_falls_back_to_local() {
         let response = rig
             .service
             .chat(
-                complex_request(Selection::Auto, "alex@example.com"),
+                selected_request(Selection::Auto, "Explain this for alex@example.com."),
                 None,
                 None,
             )
@@ -72,7 +69,7 @@ fn cloud_outage_falls_back_to_local() {
         let sent = local.messages(0);
         assert_eq!(
             sent.as_array().unwrap().last().unwrap()["content"],
-            "[EMAIL_1]"
+            "Explain this for [EMAIL_1]."
         );
         assert_eq!(cloud.calls().len(), 1);
     });
@@ -84,14 +81,14 @@ fn fallback_is_reported_as_an_event() {
         let local = FakeProvider::new();
         local.set_chunks(vec![text_chunk("ok")]);
         let rig = make_service(Options {
-            analyzer: Some(complex_analyzer()),
+            measured_intent: Some("explain"),
             local: Some(local),
             cloud: Some(FakeProvider::failing(status_error(503))),
             ..Options::default()
         })
         .await;
         let events: Vec<GatewayEvent> =
-            collect(&rig.service, complex_request(Selection::Auto, "solve this"))
+            collect(&rig.service, selected_request(Selection::Auto, "Explain this."))
                 .await
                 .into_iter()
                 .map(|e| e.unwrap())
@@ -118,7 +115,7 @@ fn explicit_cloud_selection_does_not_fall_back() {
         .await;
         let error = rig
             .service
-            .chat(complex_request(Selection::Cloud, "solve this"), None, None)
+            .chat(selected_request(Selection::Cloud, "solve this"), None, None)
             .await
             .unwrap_err();
         assert!(matches!(error, GatewayError::ProviderOutage { .. }));
@@ -130,14 +127,14 @@ fn explicit_cloud_selection_does_not_fall_back() {
 fn rejected_requests_do_not_fall_back() {
     run(async {
         let rig = make_service(Options {
-            analyzer: Some(complex_analyzer()),
+            measured_intent: Some("explain"),
             cloud: Some(FakeProvider::failing(status_error(400))),
             ..Options::default()
         })
         .await;
         let error = rig
             .service
-            .chat(complex_request(Selection::Auto, "solve this"), None, None)
+            .chat(selected_request(Selection::Auto, "Explain this."), None, None)
             .await
             .unwrap_err();
         assert!(
@@ -151,7 +148,7 @@ fn rejected_requests_do_not_fall_back() {
 fn fallback_to_local_can_be_disabled() {
     run(async {
         let rig = make_service(Options {
-            analyzer: Some(complex_analyzer()),
+            measured_intent: Some("explain"),
             cloud: Some(FakeProvider::failing(connection_error())),
             tweak: Box::new(|s| s.fallback_to_local = false),
             ..Options::default()
@@ -159,7 +156,7 @@ fn fallback_to_local_can_be_disabled() {
         .await;
         let error = rig
             .service
-            .chat(complex_request(Selection::Auto, "solve this"), None, None)
+            .chat(selected_request(Selection::Auto, "Explain this."), None, None)
             .await
             .unwrap_err();
         assert!(matches!(error, GatewayError::ProviderOutage { .. }));
@@ -168,59 +165,15 @@ fn fallback_to_local_can_be_disabled() {
 }
 
 #[test]
-fn local_to_cloud_fallback_is_opt_in_and_never_carries_personal_data() {
-    for (enabled, has_personal_data, falls_back) in [
-        (false, false, false),
-        (true, true, false),
-        (true, false, true),
-    ] {
-        run(async move {
-            let rig = make_service(Options {
-                analyzer: Some(FakeAnalyzer::new(analysis(
-                    has_personal_data,
-                    Complexity::Simple,
-                ))),
-                local: Some(FakeProvider::failing(connection_error())),
-                tweak: Box::new(move |s| s.fallback_to_cloud = enabled),
-                ..Options::default()
-            })
-            .await;
-            let request = ChatRequest::new(vec![ChatMessage::text("user", "hi")]);
-            let outcome = rig.service.chat(request, None, None).await;
-            if falls_back {
-                assert_eq!(outcome.unwrap().provider, Locality::Cloud);
-            } else {
-                assert!(matches!(
-                    outcome.unwrap_err(),
-                    GatewayError::ProviderOutage { .. }
-                ));
-                assert!(rig.cloud.calls().is_empty());
-            }
-        });
-    }
-}
-
-#[test]
-fn local_to_cloud_fallback_needs_model_analysis() {
+fn unmatched_local_failure_does_not_send_the_request_to_cloud() {
     run(async {
         let rig = make_service(Options {
             local: Some(FakeProvider::failing(connection_error())),
-            tweak: Box::new(|s| {
-                s.fallback_to_cloud = true;
-                s.analysis_mode = AnalysisMode::Hybrid;
-            }),
+            measured_intent: Some("explain"),
             ..Options::default()
-        })
-        .await;
-        let error = rig
-            .service
-            .chat(
-                ChatRequest::new(vec![ChatMessage::text("user", "hi")]),
-                None,
-                None,
-            )
-            .await
-            .unwrap_err();
+        }).await;
+        let error = rig.service.chat(selected_request(Selection::Auto, "hello"), None, None)
+            .await.unwrap_err();
         assert!(matches!(error, GatewayError::ProviderOutage { .. }));
         assert!(rig.cloud.calls().is_empty());
     });
@@ -230,7 +183,7 @@ fn local_to_cloud_fallback_needs_model_analysis() {
 fn open_circuit_skips_the_provider_entirely() {
     run(async {
         let rig = make_service(Options {
-            analyzer: Some(complex_analyzer()),
+            measured_intent: Some("explain"),
             cloud: Some(FakeProvider::failing(connection_error())),
             tweak: Box::new(|s| s.circuit_failure_threshold = 2),
             ..Options::default()
@@ -238,7 +191,7 @@ fn open_circuit_skips_the_provider_entirely() {
         .await;
         for _ in 0..3 {
             rig.service
-                .chat(complex_request(Selection::Auto, "solve this"), None, None)
+                .chat(selected_request(Selection::Auto, "Explain this."), None, None)
                 .await
                 .unwrap();
         }
@@ -265,13 +218,13 @@ fn open_circuit_without_fallback_reports_unavailable() {
         .await;
         let first = rig
             .service
-            .chat(complex_request(Selection::Cloud, "solve this"), None, None)
+            .chat(selected_request(Selection::Cloud, "solve this"), None, None)
             .await
             .unwrap_err();
         assert!(matches!(first, GatewayError::ProviderOutage { .. }));
         let second = rig
             .service
-            .chat(complex_request(Selection::Cloud, "solve this"), None, None)
+            .chat(selected_request(Selection::Cloud, "solve this"), None, None)
             .await
             .unwrap_err();
         assert!(
@@ -289,12 +242,12 @@ fn no_fallback_after_text_reached_the_client() {
             calls: Mutex::new(0),
         });
         let rig = make_service(Options {
-            analyzer: Some(complex_analyzer()),
+            measured_intent: Some("explain"),
             cloud_dyn: Some(failing),
             ..Options::default()
         })
         .await;
-        let items = collect(&rig.service, complex_request(Selection::Auto, "solve this")).await;
+        let items = collect(&rig.service, selected_request(Selection::Auto, "Explain this.")).await;
         let error = items.into_iter().find_map(|i| i.err()).expect("an error");
         assert!(matches!(error, GatewayError::ProviderOutage { .. }));
         assert!(rig.local.calls().is_empty());
@@ -311,7 +264,7 @@ fn text_held_back_by_the_output_guard_is_dropped_on_fallback() {
             calls: Mutex::new(0),
         });
         let rig = make_service(Options {
-            analyzer: Some(complex_analyzer()),
+            measured_intent: Some("explain"),
             local: Some(local),
             cloud_dyn: Some(failing),
             tweak: Box::new(|s| s.output_pii_action = OutputPiiAction::Redact),
@@ -319,7 +272,7 @@ fn text_held_back_by_the_output_guard_is_dropped_on_fallback() {
         })
         .await;
         let events: Vec<GatewayEvent> =
-            collect(&rig.service, complex_request(Selection::Auto, "solve this"))
+            collect(&rig.service, selected_request(Selection::Auto, "Explain this."))
                 .await
                 .into_iter()
                 .map(|e| e.unwrap())

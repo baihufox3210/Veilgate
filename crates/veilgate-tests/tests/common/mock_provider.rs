@@ -11,12 +11,11 @@ pub fn completion(content: &str) -> Value {
     })
 }
 
-pub fn analysis(complexity: &str) -> Value {
+pub fn analysis() -> Value {
     completion(
         &json!({
-            "complexity": complexity, "task_type": "general",
             "contains_personal_data": false, "personal_data_types": [],
-            "personal_data_values": [], "reason": "mock",
+            "personal_data_values": [],
         })
         .to_string(),
     )
@@ -35,11 +34,11 @@ pub fn sse(parts: &[&str]) -> String {
     body + &format!("data: {last}\n\ndata: [DONE]\n\n")
 }
 
-pub async fn mount_analysis(server: &MockServer, complexity: &str) {
+pub async fn mount_analysis(server: &MockServer) {
     Mock::given(method("POST"))
         .and(path("/v1/chat/completions"))
         .and(body_string_contains("personal_data_values"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(analysis(complexity)))
+        .respond_with(ResponseTemplate::new(200).set_body_json(analysis()))
         .with_priority(1)
         .mount(server)
         .await;

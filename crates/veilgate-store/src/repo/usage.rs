@@ -25,8 +25,6 @@ pub struct UsageRecord {
     pub provider_name: Option<String>,
     pub model: Option<String>,
     pub rule: Option<String>,
-    pub task_type: Option<String>,
-    pub complexity: Option<String>,
     pub analysis_source: Option<String>,
     pub personal_data_types: Vec<String>,
     pub redacted_values: i64,
@@ -60,8 +58,6 @@ impl UsageRecord {
             provider_name: None,
             model: None,
             rule: None,
-            task_type: None,
-            complexity: None,
             analysis_source: None,
             personal_data_types: Vec::new(),
             redacted_values: 0,
@@ -117,13 +113,13 @@ impl Store {
     pub async fn record(&self, record: &UsageRecord) -> Result<()> {
         sqlx::query(
             "INSERT OR REPLACE INTO requests (id, created_at, api_key_id, user_id, status, \
-             error, provider, provider_name, model, rule, task_type, complexity, \
+             error, provider, provider_name, model, rule, \
              analysis_source, personal_data_types, redacted_values, fallback_from, \
              prompt_tokens, completion_tokens, analysis_ms, generation_ms, total_ms, \
              cost_usd, baseline_cost_usd, price_source, price_model, price_match, \
              baseline_source, baseline_model, injection_signals, output_redactions) \
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, \
-             ?, ?, ?, ?, ?, ?, ?)",
+             ?, ?, ?, ?, ?)",
         )
         .bind(&record.id)
         .bind(record.created_at)
@@ -135,8 +131,6 @@ impl Store {
         .bind(&record.provider_name)
         .bind(&record.model)
         .bind(&record.rule)
-        .bind(&record.task_type)
-        .bind(&record.complexity)
         .bind(&record.analysis_source)
         .bind(json_list(&record.personal_data_types))
         .bind(record.redacted_values)
@@ -398,6 +392,8 @@ impl Store {
             .iter()
             .map(|row| {
                 let mut item = row_to_map(row);
+                item.remove("task_type");
+                item.remove("complexity");
                 let types = parse_list(item.get("personal_data_types"));
                 let signals = parse_list(item.get("injection_signals"));
                 item.insert("personal_data_types".into(), types);

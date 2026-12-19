@@ -35,7 +35,7 @@ async fn stream(stack: &Stack, text: &str) -> reqwest::Response {
 #[tokio::test]
 async fn the_answer_streams_as_chunks_and_ends_with_done() {
     let stack = Stack::start().await;
-    mount_analysis(&stack.local, "simple").await;
+    mount_analysis(&stack.local).await;
     mount_stream(&stack.local, &["Hel", "lo ", "world"]).await;
 
     let response = stream(&stack, "hi").await;
@@ -64,7 +64,7 @@ async fn the_answer_streams_as_chunks_and_ends_with_done() {
 #[tokio::test]
 async fn placeholders_split_across_chunks_are_restored_before_the_client_sees_them() {
     let stack = Stack::start().await;
-    mount_analysis(&stack.local, "simple").await;
+    mount_analysis(&stack.local).await;
     mount_stream(&stack.local, &["Mail [EM", "AIL_", "1] now"]).await;
 
     let response = stream(&stack, "write to alex@example.com").await;
@@ -82,7 +82,7 @@ async fn placeholders_split_across_chunks_are_restored_before_the_client_sees_th
 #[tokio::test]
 async fn the_model_is_asked_to_stream() {
     let stack = Stack::start().await;
-    mount_analysis(&stack.local, "simple").await;
+    mount_analysis(&stack.local).await;
     mount_stream(&stack.local, &["ok"]).await;
 
     stream(&stack, "hi").await.text().await.unwrap();
@@ -93,7 +93,7 @@ async fn the_model_is_asked_to_stream() {
 #[tokio::test]
 async fn a_failure_before_the_first_chunk_is_a_normal_error_response() {
     let stack = Stack::start().await;
-    mount_analysis(&stack.local, "simple").await;
+    mount_analysis(&stack.local).await;
     mount_status(&stack.local, 400, json!({"error": {"message": "nope"}})).await;
 
     let response = stream(&stack, "hi").await;
@@ -104,7 +104,7 @@ async fn a_failure_before_the_first_chunk_is_a_normal_error_response() {
 #[tokio::test]
 async fn interrupted_cloud_reasoning_uses_the_local_attempts_preview() {
     let stack = Stack::start().await;
-    mount_analysis(&stack.local, "complex").await;
+    mount_analysis(&stack.local).await;
     mount_interrupted_reasoning(&stack.cloud).await;
     mount_stream(&stack.local, &["Mail [EM", "AIL_1] now"]).await;
 

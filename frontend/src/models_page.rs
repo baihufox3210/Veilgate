@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 
 use dioxus::prelude::*;
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::api;
@@ -32,30 +31,6 @@ struct Extra {
     draft: Draft,
 }
 
-#[derive(Clone, PartialEq, Serialize, Deserialize, Default)]
-struct Condition {
-    #[serde(default)]
-    complexity: Vec<String>,
-    #[serde(default)]
-    task_type: Vec<String>,
-    #[serde(default)]
-    contains_personal_data: Option<bool>,
-    #[serde(default)]
-    min_chars: Option<u64>,
-    #[serde(default)]
-    max_chars: Option<u64>,
-}
-
-#[derive(Clone, PartialEq, Serialize, Deserialize, Default)]
-struct Rule {
-    #[serde(default)]
-    name: String,
-    #[serde(default)]
-    when: Condition,
-    #[serde(default)]
-    target: String,
-}
-
 #[derive(Clone, PartialEq, Default)]
 struct Form {
     loaded: bool,
@@ -63,12 +38,10 @@ struct Form {
     local: Draft,
     cloud: Draft,
     extras: Vec<Extra>,
-    rules: Vec<Rule>,
     order: Vec<String>,
     open: Vec<String>,
     cloud_enabled: bool,
     analysis_mode: String,
-    cloud_from: String,
 }
 
 #[derive(Clone, PartialEq, Default)]
@@ -77,16 +50,6 @@ struct ProbeState {
     ok: Option<bool>,
     message: String,
 }
-
-const COMPLEXITY: [&str; 3] = ["simple", "moderate", "complex"];
-const TASK_TYPES: [&str; 6] = [
-    "general",
-    "coding",
-    "reasoning",
-    "summarization",
-    "translation",
-    "other",
-];
 
 fn str_of(value: &Value, key: &str) -> String {
     value
@@ -147,7 +110,6 @@ fn apply(form: &mut Form, response: &Value) {
                 .collect()
         })
         .unwrap_or_default();
-    form.rules = serde_json::from_value(config["rules"].clone()).unwrap_or_default();
     form.order = config["order"]
         .as_array()
         .map(|a| a.iter().map(text_of).collect())
@@ -156,10 +118,6 @@ fn apply(form: &mut Form, response: &Value) {
     form.analysis_mode = config["analysis_mode"]
         .as_str()
         .unwrap_or("hybrid")
-        .to_string();
-    form.cloud_from = config["cloud_from"]
-        .as_str()
-        .unwrap_or("moderate")
         .to_string();
 }
 
@@ -299,73 +257,6 @@ fn ConnectionFields(
 }
 
 #[component]
-fn RuleEditor(
-    rule: Rule,
-    targets: Vec<(String, String)>,
-    on_change: EventHandler<Rule>,
-    on_move: EventHandler<i32>,
-    on_remove: EventHandler<()>,
-    first: bool,
-    last: bool,
-) -> Element {
-    let r = rule.clone();
-    let personal = match rule.when.contains_personal_data {
-        None => "any",
-        Some(true) => "yes",
-        Some(false) => "no",
-    };
-    let update = Callback::new(move |change: Box<dyn Fn(&mut Rule)>| {
-        let mut next = r.clone();
-        change(&mut next);
-        on_change.call(next);
-    });
-    let number = |value: String| value.parse::<u64>().ok();
-    rsx! {
-        div { class: "rule-card",
-            div { class: "rule-head",
-                input { value: "{rule.name}", oninput: move |e| { let v = e.value(); update.call(Box::new(move |x| x.name = v.clone())) }, placeholder: "Rule name, e.g. Code to the code model", "aria-label": "Rule name", maxlength: "60" }
-                button { r#type: "button", class: "icon-button", onclick: move |_| on_move.call(-1), disabled: first, "aria-label": "Move up", title: "Move up", "↑" }
-                button { r#type: "button", class: "icon-button", onclick: move |_| on_move.call(1), disabled: last, "aria-label": "Move down", title: "Move down", "↓" }
-                button { r#type: "button", class: "text-action danger", onclick: move |_| on_remove.call(()), "Remove" }
-            }
-            div { class: "rule-row", span { "Difficulty" }
-                div { class: "chips",
-                    for value in COMPLEXITY {
-                        button { r#type: "button", key: "{value}", class: if rule.when.complexity.iter().any(|v| v == value) { "selected" } else { "" }, onclick: move |_| update.call(Box::new(move |x| x.when.complexity = toggled(&x.when.complexity, value))), "{value}" }
-                    }
-                }
-            }
-            div { class: "rule-row", span { "Task" }
-                div { class: "chips",
-                    for value in TASK_TYPES {
-                        button { r#type: "button", key: "{value}", class: if rule.when.task_type.iter().any(|v| v == value) { "selected" } else { "" }, onclick: move |_| update.call(Box::new(move |x| x.when.task_type = toggled(&x.when.task_type, value))), "{value}" }
-                    }
-                }
-            }
-            div { class: "rule-row", span { "Personal data" }
-                select { value: "{personal}", "aria-label": "Personal data",
-                    onchange: move |e| { let v = e.value(); update.call(Box::new(move |x| x.when.contains_personal_data = match v.as_str() { "yes" => Some(true), "no" => Some(false), _ => None })) },
-                    option { value: "any", selected: personal == "any", "Any" }
-                    option { value: "yes", selected: personal == "yes", "Contains personal data" }
-                    option { value: "no", selected: personal == "no", "No personal data" }
-                }
-            }
-            div { class: "rule-row", span { "Length" }
-                span { class: "field-row",
-                    input { r#type: "number", min: "0", value: "{rule.when.min_chars.map(|v| v.to_string()).unwrap_or_default()}", placeholder: "Min characters", "aria-label": "Minimum characters", oninput: move |e| { let v = number(e.value()); update.call(Box::new(move |x| x.when.min_chars = v)) } }
-                    input { r#type: "number", min: "0", value: "{rule.when.max_chars.map(|v| v.to_string()).unwrap_or_default()}", placeholder: "Max characters", "aria-label": "Maximum characters", oninput: move |e| { let v = number(e.value()); update.call(Box::new(move |x| x.when.max_chars = v)) } }
-                }
-            }
-            div { class: "rule-row", span { "Send to" }
-                select { value: "{rule.target}", "aria-label": "Send to", onchange: move |e| { let v = e.value(); update.call(Box::new(move |x| x.target = v.clone())) },
-                    for (id, label) in targets.iter() { option { key: "{id}", value: "{id}", selected: *id == rule.target, "{label}" } }
-                }
-            }
-        }
-    }
-}
-
-#[component]
 pub fn ModelsPage(on_saved: EventHandler<()>) -> Element {
     let mut form = use_signal(Form::default);
     let mut load_error = use_signal(String::new);
@@ -400,22 +291,6 @@ pub fn ModelsPage(on_saved: EventHandler<()>) -> Element {
         .cloned()
         .collect();
     ordered.extend(ids.iter().filter(|n| !current.order.contains(n)).cloned());
-    let targets: Vec<(String, String)> = [
-        ("local".to_string(), "Local model".to_string()),
-        ("cloud".to_string(), "Cloud model".to_string()),
-    ]
-    .into_iter()
-    .chain(current.extras.iter().map(|e| {
-        (
-            e.id.clone(),
-            if e.name.is_empty() {
-                "Unnamed model".to_string()
-            } else {
-                e.name.clone()
-            },
-        )
-    }))
-    .collect();
 
     let mut probe_for = move |target: String, kind: &'static str| {
         let draft = {
@@ -520,22 +395,10 @@ pub fn ModelsPage(on_saved: EventHandler<()>) -> Element {
                     item
                 })
                 .collect();
-            let rules: Vec<Rule> = f
-                .rules
-                .iter()
-                .map(|r| Rule {
-                    name: if r.name.trim().is_empty() {
-                        "Rule".into()
-                    } else {
-                        r.name.trim().to_string()
-                    },
-                    ..r.clone()
-                })
-                .collect();
             let body = json!({
                 "local": connection(&f.local, "local"), "cloud": connection(&f.cloud, "cloud"),
-                "cloud_enabled": f.cloud_enabled, "analysis_mode": f.analysis_mode, "cloud_from": f.cloud_from,
-                "extra": extras, "rules": rules, "order": ordered,
+                "cloud_enabled": f.cloud_enabled, "analysis_mode": f.analysis_mode,
+                "extra": extras, "order": ordered,
             });
             match api::call_json::<Value>("PUT", "/v1/veilgate/models", Some(body)).await {
                 Ok(response) => {
@@ -558,13 +421,6 @@ pub fn ModelsPage(on_saved: EventHandler<()>) -> Element {
     } else {
         None
     };
-    let rules_hint = if current.rules.len() == 1 {
-        "1 rule".to_string()
-    } else {
-        format!("{} rules", current.rules.len())
-    };
-    let rule_count = current.rules.len();
-
     rsx! {
         fieldset { class: "models-page", disabled: read_only,
             if let Some(note) = note { p { class: "models-note", "{note}" } }
@@ -626,7 +482,7 @@ pub fn ModelsPage(on_saved: EventHandler<()>) -> Element {
                                                     }
                                                 }
                                                 button { r#type: "button", class: "text-action danger",
-                                                    onclick: { let id = extra.id.clone(); move |_| { let mut f = form.write(); f.extras.retain(|x| x.id != id); f.rules.retain(|r| r.target != id); } }, "Remove" }
+                                                    onclick: { let id = extra.id.clone(); move |_| { let mut f = form.write(); f.extras.retain(|x| x.id != id); } }, "Remove" }
                                             }
                                         }
                                         ConnectionFields {
@@ -661,48 +517,15 @@ pub fn ModelsPage(on_saved: EventHandler<()>) -> Element {
                     f.open.push(id);
                 }, "+ Add a model" }
             }
-            Fold { title: "Routing rules", hint: rules_hint,
-                div { class: "rule-list",
-                    for (index, rule) in current.rules.iter().enumerate() {
-                        RuleEditor {
-                            key: "{index}",
-                            rule: rule.clone(),
-                            targets: targets.clone(),
-                            first: index == 0,
-                            last: index + 1 == rule_count,
-                            on_change: move |next| form.write().rules[index] = next,
-                            on_move: move |step: i32| {
-                                let mut f = form.write();
-                                let to = index as i32 + step;
-                                if to >= 0 && (to as usize) < f.rules.len() { f.rules.swap(index, to as usize); }
-                            },
-                            on_remove: move |_| { form.write().rules.remove(index); },
-                        }
-                    }
-                }
-                button { r#type: "button", class: "cancel-button add-rule", onclick: move |_| form.write().rules.push(Rule { target: "local".into(), ..Default::default() }), "+ Add a rule" }
-            }
-            Fold { title: "Difficulty check", hint: if current.analysis_mode == "hybrid" { "Fast" } else { "Thorough" },
-                div { class: "mode-options", role: "radiogroup", "aria-label": "How requests are judged",
+            Fold { title: "Request analysis", hint: if current.analysis_mode == "hybrid" { "Fast" } else { "Thorough" },
+                div { class: "mode-options", role: "radiogroup", "aria-label": "How requests are analyzed",
                     label { class: if current.analysis_mode == "hybrid" { "selected" } else { "" },
                         input { r#type: "radio", name: "analysis-mode", checked: current.analysis_mode == "hybrid", onchange: move |_| form.write().analysis_mode = "hybrid".into() }
-                        span { b { "Fast" } small { "Rules settle clear cases on their own, such as small talk, definitions, short rewrites or explicit design and debugging work. The local model judges everything else, so a word like “design” alone never decides." } }
+                        span { b { "Fast" } small { "Uses built-in privacy rules for local-only requests when Auto has no measured profiles." } }
                     }
                     label { class: if current.analysis_mode == "llm" { "selected" } else { "" },
                         input { r#type: "radio", name: "analysis-mode", checked: current.analysis_mode == "llm", onchange: move |_| form.write().analysis_mode = "llm".into() }
-                        span { b { "Thorough" } small { "The local model judges every request’s difficulty and task first. Catches short hard questions and makes task-based rules reliable, at the cost of one extra local call each time." } }
-                    }
-                }
-            }
-            Fold { title: "What goes to the cloud", hint: if current.cloud_from == "moderate" { "Moderate and complex" } else { "Complex only" },
-                div { class: "mode-options", role: "radiogroup", "aria-label": "Which requests go to the cloud",
-                    label { class: if current.cloud_from == "moderate" { "selected" } else { "" },
-                        input { r#type: "radio", name: "cloud-from", checked: current.cloud_from == "moderate", onchange: move |_| form.write().cloud_from = "moderate".into() }
-                        span { b { "Moderate and complex" } small { "Explanations and multi-step tasks. Better answers, more cloud use." } }
-                    }
-                    label { class: if current.cloud_from == "complex" { "selected" } else { "" },
-                        input { r#type: "radio", name: "cloud-from", checked: current.cloud_from == "complex", onchange: move |_| form.write().cloud_from = "complex".into() }
-                        span { b { "Complex only" } small { "Design, proofs, debugging. Cheaper, suits a capable local model." } }
+                        span { b { "Thorough" } small { "Uses the local analysis model to check every request for personal data." } }
                     }
                 }
             }

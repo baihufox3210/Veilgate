@@ -1,9 +1,7 @@
-use anyhow::{Result, bail};
-use futures_util::{StreamExt, stream};
+use anyhow::Result;
 use serde_json::{Value, json};
 use veilgate_api::AppState;
 use veilgate_config::settings::AnalysisMode;
-use veilgate_core::model::Complexity;
 use veilgate_services::gateway::ChatRequest;
 
 use super::serve::{init_tracing, load_settings};
@@ -19,96 +17,10 @@ async fn state(always_ask: bool) -> Result<AppState> {
         .map_err(|e| anyhow::anyhow!("{e}"))
 }
 
-fn name<T: serde::Serialize>(value: &T) -> String {
-    serde_json::to_value(value)
-        .ok()
-        .and_then(|v| v.as_str().map(String::from))
-        .unwrap_or_default()
-}
-
 fn request(messages: Vec<Value>, trusted: usize) -> Result<ChatRequest> {
     Ok(serde_json::from_value(
         json!({"messages": messages, "trusted_messages": trusted}),
     )?)
-}
-
-pub async fn check_routing(limit: Option<usize>) -> Result<()> {
-    let state = state(false).await?;
-    let gateway = state.gateway().await.map_err(|e| anyhow::anyhow!(e))?;
-    let mut cases: Vec<Value> = serde_json::from_str(veilgate_privacy::complexity::CASES_JSON)?;
-    if let Some(limit) = limit {
-        cases.truncate(limit);
-    }
-    let total = cases.len();
-    if total == 0 {
-        bail!("There are no requests to check.");
-    }
-    let results: Vec<_> = stream::iter(cases.into_iter().enumerate())
-        .map(|(number, case)| {
-            let gateway = gateway.clone();
-            async move {
-                let text = case["text"].as_str().unwrap_or_default().to_string();
-                let mut messages = Vec::new();
-                if let Some(previous) = case["previous"].as_str().filter(|p| !p.is_empty()) {
-                    messages.push(json!({"role": "user", "content": previous}));
-                    messages.push(json!({"role": "assistant", "content": "…"}));
-                }
-                messages.push(json!({"role": "user", "content": text}));
-                let joined = messages
-                    .iter()
-                    .filter(|m| m["role"] == "user")
-                    .filter_map(|m| m["content"].as_str())
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                let outcome = match request(messages, 0) {
-                    Ok(request) => gateway
-                        .analyze(&request, &joined)
-                        .await
-                        .map(|(analysis, _, source)| (analysis.complexity, source))
-                        .map_err(|e| e.to_string()),
-                    Err(e) => Err(e.to_string()),
-                };
-                if (number + 1) % 25 == 0 {
-                    eprintln!("  {}/{total}", number + 1);
-                }
-                (case, outcome)
-            }
-        })
-        .buffer_unordered(4)
-        .collect()
-        .await;
-
-    let mut sources: std::collections::BTreeMap<&str, usize> = Default::default();
-    let mut wrong = Vec::new();
-    for (case, outcome) in &results {
-        let label = case["label"].as_str().unwrap_or_default();
-        match outcome {
-            Ok((complexity, source)) => {
-                *sources.entry(source).or_default() += 1;
-                if (*complexity == Complexity::Simple) != (label == "simple") {
-                    wrong.push((*source, name(complexity), label, case));
-                }
-            }
-            Err(message) => bail!("The analysis failed: {message}"),
-        }
-    }
-    let right = total - wrong.len();
-    println!(
-        "{right}/{total} right ({:.1}%)",
-        right as f64 * 100.0 / total as f64
-    );
-    let decided: Vec<String> = sources.iter().map(|(k, v)| format!("{k} {v}")).collect();
-    println!("decided by: {}", decided.join(", "));
-    for (source, got, label, case) in wrong {
-        let text: String = case["text"]
-            .as_str()
-            .unwrap_or_default()
-            .chars()
-            .take(100)
-            .collect();
-        println!("  [{source}] got {got}, expected {label}: {text:?}");
-    }
-    Ok(())
 }
 
 pub async fn diagnose_analysis(
@@ -150,9 +62,8 @@ pub async fn diagnose_analysis(
                     format!("{:?}", analysis.personal_data_types)
                 };
                 println!(
-                    "\n   RESULT ({millis:.0} ms, by {source}): difficulty={} task={} personal_data={types}",
-                    name(&analysis.complexity),
-                    name(&analysis.task_type),
+                    "\n   RESULT ({millis:.0} ms, by {source}): personal_data={types}, semantic_intent={}",
+                    analysis.semantic_intent.as_deref().unwrap_or("unknown"),
                 );
             }
             Err(error) => {

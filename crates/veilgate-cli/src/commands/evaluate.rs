@@ -3,8 +3,6 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use serde::Deserialize;
-use veilgate_core::model::Complexity;
-use veilgate_privacy::complexity::{CASES_JSON, assess_complexity};
 use veilgate_privacy::pii::{
     EVAL_CASES_JSON, FindOptions, find_personal_data, redact_personal_data,
 };
@@ -19,13 +17,6 @@ struct Entity {
 struct PiiCase {
     text: String,
     entities: Vec<Entity>,
-}
-
-#[derive(Deserialize)]
-struct RoutingCase {
-    text: String,
-    previous: Option<String>,
-    label: Complexity,
 }
 
 #[derive(Default)]
@@ -141,81 +132,27 @@ fn evaluate_pii(cases: &[PiiCase]) {
     }
 }
 
-fn evaluate_routing(cases: &[RoutingCase]) {
-    let mut exact = 0;
-    let mut confusion = [[0; 2]; 2];
-    let mut certain = 0;
-    let mut certain_right = 0;
-    for case in cases {
-        let result = assess_complexity(&case.text, case.previous.as_deref());
-        let expected = usize::from(case.label != Complexity::Simple);
-        let predicted = usize::from(result.complexity != Complexity::Simple);
-        confusion[expected][predicted] += 1;
-        exact += usize::from(result.complexity == case.label);
-        if result.certain {
-            certain += 1;
-            certain_right += usize::from(expected == predicted);
-        }
-    }
-    let [[local_local, local_cloud], [cloud_local, cloud_cloud]] = confusion;
-    println!();
-    println!(
-        "Local or cloud routing, rules only ({} labelled requests)",
-        cases.len()
-    );
-    println!(
-        "  right model (local vs cloud)   {}",
-        percent(local_local + cloud_cloud, cases.len())
-    );
-    println!(
-        "  exact difficulty              {}",
-        percent(exact, cases.len())
-    );
-    println!(
-        "  decided without a model       {} (right {})",
-        percent(certain, cases.len()),
-        percent(certain_right, certain)
-    );
-    println!(
-        "  kept on the local model       {}",
-        percent(local_local + cloud_local, cases.len())
-    );
-    println!("  Label / prediction             local    cloud");
-    println!("  local                       {local_local:>7}  {local_cloud:>7}");
-    println!("  cloud                       {cloud_local:>7}  {cloud_cloud:>7}");
-}
-
-fn evaluate_speed(pii: &[PiiCase], routing: &[RoutingCase], iterations: usize) {
+fn evaluate_speed(pii: &[PiiCase], iterations: usize) {
     let mut redaction = Vec::new();
-    let mut analysis = Vec::new();
     for _ in 0..iterations.max(1) {
         for case in pii {
             let start = Instant::now();
             std::hint::black_box(redact_personal_data(&case.text, &[]));
             redaction.push(start.elapsed());
         }
-        for case in routing {
-            let start = Instant::now();
-            std::hint::black_box(assess_complexity(&case.text, case.previous.as_deref()));
-            analysis.push(start.elapsed());
-        }
     }
     println!();
     println!("Standalone function timings ({} rounds)", iterations.max(1));
     println!("  redaction                     {}", timing(redaction));
-    println!("  rule analysis                 {}", timing(analysis));
 }
 
 pub fn run(iterations: usize) -> Result<()> {
     let pii: Vec<PiiCase> = serde_json::from_str(EVAL_CASES_JSON)?;
-    let routing: Vec<RoutingCase> = serde_json::from_str(CASES_JSON)?;
-    println!("Embedded PII and complexity fixtures from this build.");
+    println!("Embedded PII fixtures from this build.");
     println!("PII detection matches type and value with default finder options.");
-    println!("Routing maps Simple to local and other labels to cloud.");
     println!("Timings exclude the gateway, redaction vault and providers.");
     evaluate_pii(&pii);
-    evaluate_routing(&routing);
-    evaluate_speed(&pii, &routing, iterations);
+    evaluate_speed(&pii, iterations);
     Ok(())
 }
 

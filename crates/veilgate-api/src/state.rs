@@ -8,7 +8,6 @@ use veilgate_config::routing::{RoutingConfig, load_routing_config};
 use veilgate_config::settings::{AnalysisMode, Settings};
 use veilgate_core::model::Locality;
 use veilgate_privacy::pii::set_custom_finder;
-use veilgate_privacy::policy::RoutingPolicy;
 use veilgate_privacy::rules::custom::{PrivacySettings, rules_finder};
 use veilgate_providers::{ClientConfig, OpenAiCompatibleProvider, Provider};
 use veilgate_services::analyzer::RequestAnalyzer;
@@ -194,7 +193,6 @@ impl AppState {
             )),
             local_provider: local,
             cloud_provider: None,
-            policy: RoutingPolicy::new(false),
             routing: None,
             providers: None,
             usage_store: self.store.clone(),
@@ -252,7 +250,6 @@ impl AppState {
             local_provider: local,
             cloud_provider: None,
             analyzer: Arc::new(analyzer),
-            policy: RoutingPolicy::new(true),
             routing: Some(routing),
             providers: Some(providers),
             usage_store: self.store.clone(),

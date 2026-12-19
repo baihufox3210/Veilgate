@@ -9,8 +9,6 @@ use serde_json::{Value, json};
 use veilgate_config::routing::RoutingConfig;
 use veilgate_config::settings::{AnalysisMode, OutputPiiAction, Settings};
 use veilgate_core::message::ChatMessage;
-use veilgate_core::model::Complexity;
-use veilgate_privacy::policy::RoutingPolicy;
 use veilgate_providers::{Provider, ProviderError};
 use veilgate_services::gateway::{ChatRequest, GatewayParts, GatewayService};
 use veilgate_store::Store;
@@ -36,7 +34,7 @@ fn failed_requests_are_recorded_with_the_error_type() {
         let env = Env::build(
             Options {
                 local: Some(local),
-                analyzer: Some(FakeAnalyzer::new(analysis(false, Complexity::Simple))),
+                analyzer: Some(FakeAnalyzer::new(analysis(false))),
                 cloud_api_key: "",
                 cloud_enabled: false,
                 ..Options::default()
@@ -69,8 +67,7 @@ fn local_answers_save_against_the_cloud_baseline() {
             ],
             "defaults": {"local": {"provider": "ollama"}, "cloud": {"provider": "gemini"}},
             "analysis": {"provider": "ollama"},
-            "rules": [],
-        }))
+            }))
         .unwrap();
         let mut providers: HashMap<String, Arc<dyn Provider>> = HashMap::new();
         providers.insert("ollama".into(), local.clone());
@@ -83,7 +80,6 @@ fn local_answers_save_against_the_cloud_baseline() {
             local_provider: local,
             cloud_provider: None,
             analyzer: FakeAnalyzer::simple(),
-            policy: RoutingPolicy::new(true),
             routing: Some(routing),
             providers: Some(providers),
             usage_store: Some(store.clone()),
@@ -112,7 +108,7 @@ fn requests_closed_mid_stream_are_recorded_as_cancelled() {
         let env = Env::build(
             Options {
                 local: Some(local),
-                analyzer: Some(FakeAnalyzer::new(analysis(false, Complexity::Simple))),
+                analyzer: Some(FakeAnalyzer::new(analysis(false))),
                 cloud_api_key: "",
                 cloud_enabled: false,
                 tweak: Box::new(|s| s.output_pii_action = OutputPiiAction::Off),

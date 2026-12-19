@@ -8,7 +8,7 @@ use common::{Env, FakeAnalyzer, FakeProvider, Options, analysis, make_service, r
 use serde_json::{Map, Value, json};
 use veilgate_api::error::http_error_for;
 use veilgate_core::error::GatewayError;
-use veilgate_core::model::{Complexity, Locality};
+use veilgate_core::model::Locality;
 use veilgate_providers::{
     ChatCompletion, ChatRequest as ProviderRequest, ChunkStream, Provider, ProviderError,
 };
@@ -217,7 +217,7 @@ fn ready_reuses_a_recent_provider_check() {
         let rig = make_service(Options {
             local_dyn: Some(counting.clone()),
             cloud_api_key: "",
-            analyzer: Some(FakeAnalyzer::new(analysis(false, Complexity::Simple))),
+            analyzer: Some(FakeAnalyzer::new(analysis(false))),
             ..Options::default()
         })
         .await;

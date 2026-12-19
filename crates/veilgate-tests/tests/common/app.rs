@@ -18,6 +18,26 @@ impl Stack {
         Self::with(&[]).await
     }
 
+    pub async fn measured_cloud() -> Self {
+        Self::with_routing(&[], |local, cloud| Some(serde_json::json!({
+            "providers": [
+                {"name": "local", "locality": "local", "base_url": format!("{}/v1", local.uri()),
+                 "models": [{"id": "qwen"}]},
+                {"name": "cloud", "locality": "cloud", "base_url": format!("{}/v1", cloud.uri()),
+                 "api_key": "cloud-secret", "models": [{"id": "pro"}]}
+            ],
+            "defaults": {"local": {"provider": "local"}, "cloud": {"provider": "cloud"}},
+            "analysis": {"provider": "local"},
+            "measured_auto": {
+                "min_samples": 3, "min_quality": 0.9, "max_first_text_p95_ms": 500,
+                "profiles": [
+                    {"intent": "create", "provider": "cloud", "model": "pro", "samples": 4,
+                     "quality": 1.0, "generation_cost_usd": 0.02, "first_text_p95_ms": 200, "max_context_chars": 2000}
+                ]
+            }
+        }))).await
+    }
+
     pub async fn with(extra: &[(&str, &str)]) -> Self {
         Self::with_routing(extra, |_, _| None).await
     }

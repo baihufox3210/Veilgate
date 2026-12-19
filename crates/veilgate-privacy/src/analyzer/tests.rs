@@ -1,5 +1,4 @@
 use serde_json::json;
-use veilgate_core::model::{Complexity, TaskType};
 
 use super::*;
 
@@ -11,9 +10,7 @@ fn analyzer_marks_regex_detected_pii_even_when_model_misses_it() {
     let reply = json!({
         "contains_personal_data": false,
         "personal_data_types": ["name"],
-        "complexity": "simple",
-        "task_type": "general",
-        "reason": "A simple request.",
+
     })
     .to_string();
 
@@ -37,9 +34,7 @@ fn analyzer_preserves_model_analysis_when_no_patterns_match() {
         "contains_personal_data": false,
         "personal_data_types": [],
         "personal_data_values": [],
-        "complexity": "moderate",
-        "task_type": "reasoning",
-        "reason": "Requires several steps.",
+
         "usage": null,
     });
 
@@ -65,11 +60,8 @@ fn the_analysis_is_found_after_thinking_text_and_around_fences() {
     ];
     for reply in replies {
         let result = parse_analysis(&reply, None, "hello", None).unwrap();
-        assert_eq!(
-            (result.complexity, result.task_type),
-            (Complexity::Simple, TaskType::General),
-            "{reply:?}"
-        );
+
+        assert!(!result.contains_personal_data);
     }
 }
 
@@ -82,8 +74,7 @@ fn the_analysis_falls_back_to_a_separate_reasoning_field() {
         None,
     )
     .unwrap();
-
-    assert_eq!(result.complexity, Complexity::Simple);
+    assert!(!result.contains_personal_data);
 }
 
 #[test]
@@ -101,7 +92,7 @@ fn a_reply_without_an_analysis_is_still_an_error() {
 fn values_reported_by_the_model_must_appear_in_the_input() {
     let reply = json!({
         "contains_personal_data": false, "personal_data_values": [" 王小明 ", "不在輸入裡", ""],
-        "complexity": "simple", "task_type": "general", "reason": "r",
+
     })
     .to_string();
 

@@ -54,7 +54,7 @@ async fn post(stack: &Stack, token: &str, path: &str, body: Value) -> reqwest::R
 async fn an_agent_runs_an_mcp_tool_and_the_model_gets_its_result() {
     let url = serve_demo().await;
     let stack = Stack::with(&[("TOOL_ALLOWED_HOSTS", "127.0.0.1,localhost")]).await;
-    mount_analysis(&stack.local, "simple").await;
+    mount_analysis(&stack.local).await;
     Mock::given(method("POST"))
         .and(path("/v1/chat/completions"))
         .and(body_string_contains("\"role\":\"tool\""))
@@ -183,7 +183,7 @@ async fn failed_generation_after_a_ticket_update_does_not_replay_the_update() {
         .expect(1)
         .mount(&service)
         .await;
-    mount_analysis(&stack.local, "complex").await;
+    mount_analysis(&stack.local).await;
     mount_answer(&stack.local, "Must not replay").await;
     Mock::given(method("POST"))
         .and(path("/v1/chat/completions"))

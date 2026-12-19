@@ -1,11 +1,9 @@
 use std::time::Instant;
 
 use futures_util::future::join;
-use veilgate_config::routing::MeasuredStrategy;
 use veilgate_config::settings::AnalysisMode;
 use veilgate_core::error::GatewayError;
 use veilgate_core::usage::TokenUsage;
-use veilgate_privacy::complexity::assess_complexity;
 use veilgate_privacy::rules::rule_analysis;
 use veilgate_privacy::schemas::RequestAnalysis;
 
@@ -43,44 +41,23 @@ impl GatewayService {
         let started = Instant::now();
         let ms = |started: Instant| started.elapsed().as_secs_f64() * 1000.0;
         let mode = self.settings.analysis_mode;
-        let user = user_texts(&request.messages);
-        let message = user.last().cloned().unwrap_or_default();
-        let previous = if user.len() > 1 {
-            Some(user[user.len() - 2].clone())
-        } else {
-            None
-        };
-        let assessment = assess_complexity(&message, previous.as_deref());
-        let mut latest = message.clone();
-        if assessment.follow_up
-            && !assessment.certain
-            && let Some(previous) = &previous
-        {
-            latest = format!("{previous}\n\n{message}");
-        }
+        let latest = user_texts(&request.messages).pop().unwrap_or_default();
         let trusted = request.trusted_messages.min(request.messages.len());
-        let mut texts: Vec<String> = analysis_texts(&request.messages[trusted..])
-            .into_iter()
-            .filter(|text| *text != message || latest == message)
-            .collect();
+        let mut texts = analysis_texts(&request.messages[trusted..]);
         texts.push(latest.clone());
         let texts = dedup(texts);
 
-        let all_rules: Vec<RequestAnalysis> = texts.iter().map(|t| rule_analysis(t)).collect();
-        let mut quick = merge(&rule_analysis(&latest), &all_rules);
-        quick.complexity = assessment.complexity;
-        quick.reason = assessment.reason.clone();
-        let use_evidence = request.provider_selection != veilgate_routing::Selection::Cloud
-            && request.model.is_none()
-            && self.engine.config().measured_auto.as_ref()
-                .is_some_and(|auto| auto.strategy == MeasuredStrategy::Evidence);
+        let engine = self.engine.config();
+        let use_evidence = engine.measured_auto.is_some();
         if mode == AnalysisMode::Rules
             || (mode == AnalysisMode::Hybrid
                 && !use_evidence
-                && assessment.certain
-                && self.route(request, &quick)?.locality() == veilgate_core::model::Locality::Local)
+                && request.model.is_none()
+                && (engine.defaults.cloud.is_none()
+                    || request.provider_selection == veilgate_routing::Selection::Local))
         {
-            return Ok((quick, ms(started), "rules"));
+            let rules: Vec<_> = texts.iter().map(|text| rule_analysis(text)).collect();
+            return Ok((merge(&rules[0], &rules), ms(started), "rules"));
         }
 
         let mut results = Results::default();
@@ -140,12 +117,6 @@ impl GatewayService {
             locked(&self.analysis_cache).put(
                 semantic_cache_key.as_deref().unwrap_or(&latest), fresh[0].clone(),
             );
-            if latest != message {
-                let share = share_of_batch(&message, &fresh[0]);
-                if !(fresh[0].contains_personal_data && fresh[0].personal_data_values.is_empty()) {
-                    locked(&self.analysis_cache).put(&message, share);
-                }
-            }
         }
         if !older.is_empty() {
             let batch = fresh.last().cloned().unwrap_or_else(|| fresh[0].clone());
@@ -175,10 +146,6 @@ impl GatewayService {
                 total_tokens: usages.iter().map(|u| u.total_tokens).sum(),
             })
         };
-        if assessment.certain {
-            analysis.complexity = assessment.complexity;
-            analysis.reason = assessment.reason.clone();
-        }
         Ok((analysis, ms(started), source))
     }
 }

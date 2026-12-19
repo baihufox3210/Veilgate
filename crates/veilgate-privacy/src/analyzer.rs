@@ -11,7 +11,7 @@ pub fn extract_json_object(text: &str) -> Option<serde_json::Map<String, Value>>
     for (start, _) in text.match_indices('{') {
         let mut values = serde_json::Deserializer::from_str(&text[start..]).into_iter::<Value>();
         if let Some(Ok(Value::Object(map))) = values.next()
-            && map.contains_key("complexity")
+            && map.contains_key("contains_personal_data")
         {
             return Some(map);
         }

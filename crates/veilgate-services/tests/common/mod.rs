@@ -6,8 +6,7 @@ use futures_util::stream;
 use serde_json::{Map, Value, json};
 use veilgate_config::settings::{AnalysisMode, Settings};
 use veilgate_core::error::GatewayError;
-use veilgate_core::model::{Complexity, Locality, TaskType};
-use veilgate_privacy::policy::RoutingPolicy;
+use veilgate_core::model::Locality;
 use veilgate_privacy::schemas::RequestAnalysis;
 use veilgate_providers::{
     ChatCompletion, ChatCompletionChunk, ChatRequest as ProviderRequest, ChunkStream, Provider,
@@ -124,7 +123,7 @@ pub fn usage_chunk(completion_tokens: u64) -> Value {
     })
 }
 
-pub fn analysis(contains_personal_data: bool, complexity: Complexity) -> RequestAnalysis {
+pub fn analysis(contains_personal_data: bool) -> RequestAnalysis {
     RequestAnalysis {
         contains_personal_data,
         personal_data_types: if contains_personal_data {
@@ -133,10 +132,7 @@ pub fn analysis(contains_personal_data: bool, complexity: Complexity) -> Request
             vec![]
         },
         personal_data_values: vec![],
-        complexity,
-        task_type: TaskType::General,
         semantic_intent: None,
-        reason: "Test analysis.".into(),
         usage: None,
     }
 }
@@ -158,8 +154,7 @@ impl FakeAnalyzer {
 
     pub fn simple() -> Arc<Self> {
         Self::new(RequestAnalysis {
-            reason: "Simple general request.".into(),
-            ..analysis(false, Complexity::Simple)
+            ..analysis(false)
         })
     }
 
@@ -193,6 +188,7 @@ pub struct Rig {
 pub struct Options {
     pub local_model: &'static str,
     pub cloud_model: &'static str,
+    pub measured_intent: Option<&'static str>,
     pub cloud_api_key: &'static str,
     pub local: Option<Arc<FakeProvider>>,
     pub cloud: Option<Arc<FakeProvider>>,
@@ -207,6 +203,7 @@ impl Default for Options {
         Self {
             local_model: "local-default",
             cloud_model: "cloud-default",
+            measured_intent: None,
             cloud_api_key: "cloud-key",
             local: None,
             cloud: None,
@@ -231,18 +228,41 @@ pub async fn make_service(options: Options) -> Rig {
         ..Settings::default()
     };
     (options.tweak)(&mut settings);
-    let service = GatewayService::new(GatewayParts {
-        settings,
-        local_provider: local.clone(),
-        cloud_provider: if options.cloud_api_key.is_empty() {
+    let cloud_provider: Option<Arc<dyn Provider>> =
+        if !options.cloud_enabled || options.cloud_api_key.is_empty() {
             None
         } else {
             Some(options.cloud_dyn.unwrap_or_else(|| cloud.clone()))
-        },
+        };
+    let local_provider: Arc<dyn Provider> = local.clone();
+    let routing = options.measured_intent.map(|intent| {
+        use veilgate_config::routing::{MeasuredAuto, MeasuredRoute, config_from_settings};
+        let mut routing = config_from_settings(&settings, cloud_provider.is_some());
+        routing.measured_auto = Some(MeasuredAuto {
+            min_samples: 1, min_quality: 0.9, max_first_text_p95_ms: 500.0,
+            profiles: vec![MeasuredRoute {
+                provider: "cloud".into(), model: settings.cloud_model.clone(),
+                intent: intent.into(), samples: 10, quality: 1.0,
+                generation_cost_usd: 0.01, first_text_p95_ms: 100.0,
+                max_context_chars: 10_000,
+            }],
+        });
+        routing
+    });
+    let providers = routing.as_ref().map(|_| {
+        let mut map = std::collections::HashMap::from([("local".into(), local_provider.clone())]);
+        if let Some(cloud) = &cloud_provider {
+            map.insert("cloud".into(), cloud.clone());
+        }
+        map
+    });
+    let service = GatewayService::new(GatewayParts {
+        settings,
+        local_provider,
+        cloud_provider,
         analyzer: analyzer.clone(),
-        policy: RoutingPolicy::new(options.cloud_enabled),
-        routing: None,
-        providers: None,
+        routing,
+        providers,
         usage_store: None,
     })
     .await;

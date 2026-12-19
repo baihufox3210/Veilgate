@@ -6,7 +6,6 @@ use common::{
     Env, FailsMidStream, FakeAnalyzer, FakeProvider, Options, Reply, analysis, run, text_chunk,
 };
 use serde_json::{Value, json};
-use veilgate_core::model::Complexity;
 
 fn events(reply: &Reply) -> Vec<Value> {
     reply
@@ -20,7 +19,7 @@ fn events(reply: &Reply) -> Vec<Value> {
 async fn stream(options: Options) -> Reply {
     let env = Env::build(
         Options {
-            analyzer: Some(FakeAnalyzer::new(analysis(false, Complexity::Simple))),
+            analyzer: Some(FakeAnalyzer::new(analysis(false))),
             cloud_api_key: "",
             cloud_enabled: false,
             ..options

@@ -2,9 +2,9 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-use veilgate_core::model::{Complexity, Locality, Reasoning};
+use veilgate_core::model::{Locality, Reasoning};
 
-use crate::settings::{CloudFrom, ConfigError, Settings, invalid};
+use crate::settings::{ConfigError, Settings, invalid};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -97,30 +97,6 @@ impl Target {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct Condition {
-    #[serde(default)]
-    pub complexity: Option<Vec<Complexity>>,
-    #[serde(default)]
-    pub task_type: Option<Vec<String>>,
-    #[serde(default)]
-    pub contains_personal_data: Option<bool>,
-    #[serde(default)]
-    pub personal_data_types: Option<Vec<String>>,
-    #[serde(default)]
-    pub min_chars: Option<u64>,
-    #[serde(default)]
-    pub max_chars: Option<u64>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Rule {
-    pub name: String,
-    #[serde(default)]
-    pub when: Condition,
-    pub route: Target,
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Defaults {
     pub local: Target,
@@ -151,38 +127,22 @@ pub struct MeasuredRoute {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MeasuredAuto {
-    #[serde(default, skip_serializing_if = "MeasuredStrategy::is_legacy")]
-    pub strategy: MeasuredStrategy,
     pub min_samples: u64,
     pub min_quality: f64,
     pub max_first_text_p95_ms: f64,
     pub profiles: Vec<MeasuredRoute>,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum MeasuredStrategy {
-    #[default]
-    LegacyBounded,
-    Evidence,
-}
-
-impl MeasuredStrategy {
-    fn is_legacy(&self) -> bool {
-        *self == Self::LegacyBounded
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RoutingConfig {
     pub providers: Vec<ProviderConfig>,
     pub defaults: Defaults,
     pub analysis: Target,
     #[serde(default)]
     pub privacy: PrivacyConfig,
-    #[serde(default)]
-    pub rules: Vec<Rule>,
     #[serde(default = "default_true")]
     pub show_thinking: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -240,11 +200,6 @@ impl RoutingConfig {
             ("defaults.local".into(), &self.defaults.local),
             ("analysis".into(), &self.analysis),
         ];
-        targets.extend(
-            self.rules
-                .iter()
-                .map(|r| (format!("rules[{}]", r.name), &r.route)),
-        );
         if let Some(cloud) = &self.defaults.cloud {
             targets.push(("defaults.cloud".into(), cloud));
         }
@@ -263,9 +218,6 @@ impl RoutingConfig {
         }
 
         if let Some(auto) = &self.measured_auto {
-            if auto.strategy == MeasuredStrategy::Evidence && !self.rules.is_empty() {
-                return Err(invalid("measured_auto: evidence strategy requires an empty rules list"));
-            }
             if auto.min_samples == 0
                 || !(0.0..=1.0).contains(&auto.min_quality)
                 || !auto.max_first_text_p95_ms.is_finite()
@@ -279,8 +231,7 @@ impl RoutingConfig {
                 let model = self.provider(&profile.provider)
                     .and_then(|provider| provider.model(&profile.model))
                     .ok_or_else(|| invalid("measured_auto: unknown profile provider or model"))?;
-                if auto.strategy == MeasuredStrategy::Evidence
-                    && self.provider(&profile.provider).is_some_and(|p| p.locality == Locality::Cloud)
+                if self.provider(&profile.provider).is_some_and(|p| p.locality == Locality::Cloud)
                     && self.defaults.cloud.as_ref().and_then(|target| self.resolve(target))
                         .is_none_or(|(provider, default)| {
                             provider.name != profile.provider || default.id != model.id
@@ -288,8 +239,7 @@ impl RoutingConfig {
                 {
                     return Err(invalid("measured_auto: evidence cloud profiles must use defaults.cloud"));
                 }
-                if auto.strategy == MeasuredStrategy::Evidence
-                    && !matches!(profile.intent.as_str(), "summarize" | "translate" | "rewrite" | "extract" | "explain" | "create" | "compare")
+                if !matches!(profile.intent.as_str(), "summarize" | "translate" | "rewrite" | "extract" | "explain" | "create" | "compare")
                 {
                     return Err(invalid("measured_auto: unsupported intent for evidence strategy"));
                 }
@@ -359,27 +309,6 @@ pub fn load_routing_config(path: impl AsRef<Path>) -> Result<RoutingConfig, Conf
     RoutingConfig::from_yaml(&text)
 }
 
-pub fn cloud_rule(cloud_from: CloudFrom, cloud: Target) -> Rule {
-    match cloud_from {
-        CloudFrom::Complex => Rule {
-            name: "complex-to-cloud".into(),
-            when: Condition {
-                complexity: Some(vec![Complexity::Complex]),
-                ..Condition::default()
-            },
-            route: cloud,
-        },
-        CloudFrom::Moderate => Rule {
-            name: "moderate-or-complex-to-cloud".into(),
-            when: Condition {
-                complexity: Some(vec![Complexity::Moderate, Complexity::Complex]),
-                ..Condition::default()
-            },
-            route: cloud,
-        },
-    }
-}
-
 fn non_empty(text: &str) -> Option<String> {
     (!text.is_empty()).then(|| text.to_string())
 }
@@ -401,7 +330,6 @@ pub fn config_from_settings(settings: &Settings, cloud_enabled: bool) -> Routing
             non_empty(&settings.local_model_alias),
         )],
     }];
-    let mut rules = Vec::new();
     let mut cloud = None;
     if cloud_enabled && !settings.cloud_model.is_empty() {
         providers.push(ProviderConfig {
@@ -416,7 +344,6 @@ pub fn config_from_settings(settings: &Settings, cloud_enabled: bool) -> Routing
             )],
         });
         let target = Target::provider("cloud");
-        rules.push(cloud_rule(settings.cloud_from, target.clone()));
         cloud = Some(target);
     }
     RoutingConfig {
@@ -427,7 +354,6 @@ pub fn config_from_settings(settings: &Settings, cloud_enabled: bool) -> Routing
         },
         analysis: Target::provider("local"),
         privacy: PrivacyConfig::default(),
-        rules,
         show_thinking: true,
         measured_auto: None,
     }
@@ -448,11 +374,6 @@ mod tests {
             "defaults": {"local": {"provider": "ollama"}, "cloud": {"provider": "gemini"}},
             "analysis": {"provider": "ollama"},
             "privacy": {"never_cloud": ["taiwan_id"]},
-            "rules": [
-                {"name": "code", "when": {"task_type": ["coding"], "complexity": ["complex"]},
-                 "route": {"provider": "gemini", "model": "pro"}},
-                {"name": "long", "when": {"min_chars": 100}, "route": {"provider": "gemini"}},
-            ],
         })
     }
 
@@ -468,7 +389,6 @@ mod tests {
     fn example_file_is_valid() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../routing.example.yaml");
         let loaded = load_routing_config(path).unwrap();
-        assert_eq!(loaded.rules[0].name, "hard-coding-to-pro");
         assert_eq!(
             loaded.find_model("gemini-2.5-pro").unwrap().0.name,
             "gemini"
@@ -487,11 +407,11 @@ mod tests {
                 "defaults.local must use",
             ),
             (
-                json!({"rules": [{"name": "x", "route": {"provider": "nope"}}]}),
-                "unknown provider 'nope'",
+                json!({"rules": []}),
+                "unknown field `rules`",
             ),
             (
-                json!({"rules": [{"name": "x", "route": {"provider": "gemini", "model": "ultra"}}]}),
+                json!({"defaults": {"local": {"provider": "ollama", "model": "ultra"}}}),
                 "has no model 'ultra'",
             ),
         ];
@@ -515,11 +435,9 @@ mod tests {
         let mut vars = std::collections::HashMap::new();
         vars.insert("LOCAL_MODEL".to_string(), "qwen".to_string());
         vars.insert("CLOUD_MODEL".to_string(), "gpt".to_string());
-        vars.insert("CLOUD_FROM".to_string(), "complex".to_string());
         let settings = Settings::from_map(&vars).unwrap();
         let config = config_from_settings(&settings, true);
         config.validate().unwrap();
-        assert_eq!(config.rules[0].name, "complex-to-cloud");
         assert_eq!(config.providers[0].resolved_api_key(), "local");
         assert_eq!(config.providers[1].resolved_api_key(), "");
         assert!(

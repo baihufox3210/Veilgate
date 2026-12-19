@@ -157,8 +157,6 @@ pub fn audit_detail(record: &UsageRecord) -> Map<String, Value> {
     put("provider_name", json!(record.provider_name));
     put("model", json!(record.model));
     put("rule", json!(record.rule));
-    put("task_type", json!(record.task_type));
-    put("complexity", json!(record.complexity));
     put("analysis_source", json!(record.analysis_source));
     put("personal_data_types", json!(record.personal_data_types));
     put("redacted_values", json!(record.redacted_values));

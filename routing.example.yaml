@@ -1,6 +1,6 @@
 # Example routing configuration. Point ROUTING_CONFIG at a copy of this file.
 # Without ROUTING_CONFIG, LOCAL_* / CLOUD_* define one local and one cloud
-# provider and moderate or complex requests go to the cloud.
+# provider. Auto uses local unless measured_auto qualifies a model.
 
 providers:
   - name: ollama
@@ -11,7 +11,7 @@ providers:
       - id: qwen2.5:7b
         alias: house-model     # optional public name shown instead of the id
         # For a model that thinks before it answers (Qwen3 ...). Nothing is sent
-        # unless a level is given; the difficulty check always asks for "off".
+        # unless a level is given; the privacy analysis always asks for "off".
         # reasoning:
         #   level: off             # default | off | low | medium | high
         #   style: no_think        # optional: the way to try first (chat_template,
@@ -43,17 +43,3 @@ privacy:
   # Requests containing any of these never leave this machine, even when a
   # rule or the user asks for the cloud.
   never_cloud: [taiwan_id, taiwan_resident_certificate, credit_card, private_key, password]
-
-# First matching rule wins; unmatched requests use defaults.local.
-rules:
-  - name: hard-coding-to-pro
-    when: {task_type: [coding], complexity: [complex]}
-    route: {provider: gemini, model: gemini-2.5-pro}
-
-  - name: translation-stays-local
-    when: {task_type: [translation]}
-    route: {provider: ollama}
-
-  - name: moderate-or-complex-to-cloud
-    when: {complexity: [moderate, complex]}
-    route: {provider: gemini}

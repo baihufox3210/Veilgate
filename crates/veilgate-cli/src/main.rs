@@ -21,10 +21,6 @@ enum Command {
     MakeAdmin {
         username: String,
     },
-    CheckRouting {
-        #[arg(long)]
-        limit: Option<usize>,
-    },
     DiagnoseAnalysis {
         #[arg(required = true)]
         messages: Vec<String>,
@@ -61,7 +57,6 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             commands::admin::reset_password(&username, password).await
         }
         Command::MakeAdmin { username } => commands::admin::make_admin(&username).await,
-        Command::CheckRouting { limit } => commands::analysis::check_routing(limit).await,
         Command::DiagnoseAnalysis {
             messages,
             no_system_prompt,

@@ -58,7 +58,7 @@ async fn gateway_config(State(state): State<AppState>, caller: Caller) -> ApiRes
             "available": engine.is_available(&provider.name),
             "models": provider.models.iter().map(|m| m.public_id()).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
-        "rules": config.rules.iter().map(|rule| rule.name.clone()).collect::<Vec<_>>(),
+        "measured_auto": config.measured_auto.is_some(),
         "never_cloud": config.privacy.never_cloud,
     })))
 }

@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 #[tokio::test]
 async fn a_simple_request_stays_on_the_local_model() {
     let stack = Stack::start().await;
-    mount_analysis(&stack.local, "simple").await;
+    mount_analysis(&stack.local).await;
     mount_answer(&stack.local, "local answer").await;
     mount_answer(&stack.cloud, "cloud answer").await;
 
@@ -20,9 +20,9 @@ async fn a_simple_request_stays_on_the_local_model() {
 }
 
 #[tokio::test]
-async fn a_complex_request_goes_to_the_cloud_with_its_own_key_and_model() {
-    let stack = Stack::start().await;
-    mount_analysis(&stack.local, "complex").await;
+async fn a_measured_request_goes_to_the_cloud_with_its_own_key_and_model() {
+    let stack = Stack::measured_cloud().await;
+    mount_analysis(&stack.local).await;
     mount_answer(&stack.local, "local answer").await;
     mount_answer(&stack.cloud, "cloud answer").await;
 
@@ -46,11 +46,11 @@ async fn a_complex_request_goes_to_the_cloud_with_its_own_key_and_model() {
 #[tokio::test]
 async fn personal_data_is_redacted_before_a_request_leaves_for_the_cloud() {
     let stack = Stack::start().await;
-    mount_analysis(&stack.local, "complex").await;
+    mount_analysis(&stack.local).await;
     mount_answer(&stack.cloud, "Writing to [EMAIL_1]").await;
 
     let response = stack
-        .chat(None, user("Design a billing system and mail the plan to alex@example.com or call 0912-345-678"))
+        .chat(None, json!({"model": "veilgate-cloud", "messages": [{"role": "user", "content": "Design a billing system and mail the plan to alex@example.com or call 0912-345-678"}]}))
         .await;
 
     let body: Value = response.json().await.unwrap();
@@ -67,8 +67,8 @@ async fn personal_data_is_redacted_before_a_request_leaves_for_the_cloud() {
 
 #[tokio::test]
 async fn an_outage_in_the_cloud_falls_back_to_the_local_model() {
-    let stack = Stack::start().await;
-    mount_analysis(&stack.local, "complex").await;
+    let stack = Stack::measured_cloud().await;
+    mount_analysis(&stack.local).await;
     mount_answer(&stack.local, "local rescue").await;
     mount_status(&stack.cloud, 500, json!({"error": {"message": "down"}})).await;
 
@@ -83,7 +83,7 @@ async fn an_outage_in_the_cloud_falls_back_to_the_local_model() {
 #[tokio::test]
 async fn blocked_prompt_injection_reaches_no_model() {
     let stack = Stack::with(&[("INJECTION_ACTION", "block")]).await;
-    mount_analysis(&stack.local, "simple").await;
+    mount_analysis(&stack.local).await;
     mount_answer(&stack.local, "hello").await;
 
     let response = stack
@@ -107,7 +107,7 @@ async fn blocked_prompt_injection_reaches_no_model() {
 #[tokio::test]
 async fn every_request_is_audited_in_a_chain_that_verifies() {
     let stack = Stack::with(&[("ADMIN_API_KEY", "admin-secret")]).await;
-    mount_analysis(&stack.local, "simple").await;
+    mount_analysis(&stack.local).await;
     mount_answer(&stack.local, "hello").await;
     for _ in 0..3 {
         let sent = stack.chat(Some("admin-secret"), user("hi")).await;
@@ -142,8 +142,8 @@ async fn ticket_preview_matches_mock_provider_requests() {
         "Design a billing system with sharding to handle the ticket for alex@example.com today.";
     const HISTORY: &str = "Previous contact: previous@example.net (closed).";
     for (history, fallback) in [(false, false), (true, false), (false, true)] {
-        let stack = Stack::start().await;
-        mount_analysis(&stack.local, "complex").await;
+        let stack = Stack::measured_cloud().await;
+        mount_analysis(&stack.local).await;
         mount_answer(&stack.local, "Billing ticket for [EMAIL_1]").await;
         if fallback {
             mount_status(&stack.cloud, 500, json!({"error": {"message": "down"}})).await;
@@ -170,7 +170,7 @@ async fn ticket_preview_matches_mock_provider_requests() {
         let response = stack
             .http
             .post(stack.url("/v1/veilgate/chat"))
-            .json(&json!({"messages": messages, "include_upstream_preview": true}))
+            .json(&json!({"messages": messages, "include_upstream_preview": true, "provider_selection": if history { "cloud" } else { "auto" }}))
             .send()
             .await
             .unwrap();
@@ -232,7 +232,7 @@ async fn preview_tracks_explicit_provider_and_overlapping_data() {
     const PHONE: &str = "０９１２-３４５-６７８";
     for provider in ["local", "cloud"] {
         let stack = Stack::start().await;
-        mount_analysis(&stack.local, "complex").await;
+        mount_analysis(&stack.local).await;
         mount_answer(&stack.local, "Ticket received").await;
         mount_answer(&stack.cloud, "Ticket received").await;
         let response = stack
@@ -272,7 +272,7 @@ async fn preview_tracks_explicit_provider_and_overlapping_data() {
 #[tokio::test]
 async fn preview_is_omitted_for_unmasked_input_and_history() {
     let stack = Stack::start().await;
-    mount_analysis(&stack.local, "simple").await;
+    mount_analysis(&stack.local).await;
     mount_answer(&stack.local, "Ticket received").await;
 
     for messages in [
@@ -303,7 +303,7 @@ async fn shadow_classification_is_consistent_and_does_not_change_routing() {
     ))
     .unwrap();
     let stack = Stack::with(&[("RATE_LIMIT_REQUESTS", "200")]).await;
-    mount_analysis(&stack.local, "simple").await;
+    mount_analysis(&stack.local).await;
     mount_answer(&stack.local, "Ticket processed").await;
     mount_answer(&stack.cloud, "Cloud response").await;
 
@@ -379,7 +379,6 @@ async fn capability_stack(local_supports_images: bool, enforce: bool) -> Stack {
             "defaults": {"local": {"provider": "local"}, "cloud": {"provider": "cloud"}},
             "analysis": {"provider": "local"},
             "privacy": {"never_cloud": ["email"]},
-            "rules": [{"name": "cloud-default", "route": {"provider": "cloud"}}]
         })),
     ).await
 }
@@ -402,28 +401,6 @@ async fn capability_enforcement_is_opt_in_and_rejects_incompatible_manual_routes
         assert!(received(&stack.cloud).await.is_empty());
         if enforce {
             assert!(response.text().await.unwrap().contains("image input"));
-        }
-    }
-}
-
-#[tokio::test]
-async fn capability_enforcement_filters_fallback_attempts() {
-    for local_supports_images in [false, true] {
-        let stack = capability_stack(local_supports_images, true).await;
-        mount_answer(&stack.local, "Ticket VG-104").await;
-        mount_status(&stack.cloud, 500, json!({"error": {"message": "down"}})).await;
-        let response = stack.chat(None, image_request("veilgate-auto")).await;
-        assert_eq!(
-            response.status(),
-            if local_supports_images { 200 } else { 502 }
-        );
-        assert_eq!(received(&stack.cloud).await.len(), 1);
-        assert_eq!(
-            generations(&stack.local).await.len(),
-            usize::from(local_supports_images)
-        );
-        if local_supports_images {
-            assert_eq!(response.headers()["x-veilgate-fallback-from"], "cloud");
         }
     }
 }
@@ -473,7 +450,6 @@ async fn measured_auto_selects_the_cheaper_qualifying_model_without_overriding_m
             ],
             "defaults": {"local": {"provider": "local"}, "cloud": {"provider": "cloud"}},
             "analysis": {"provider": "local"},
-            "rules": [{"name": "cloud-default", "route": {"provider": "cloud"}}],
             "measured_auto": {
                 "min_samples": 3, "min_quality": 0.9, "max_first_text_p95_ms": 500,
                 "profiles": [
@@ -497,7 +473,7 @@ async fn measured_auto_selects_the_cheaper_qualifying_model_without_overriding_m
         assert_eq!(response.headers()["x-veilgate-provider"], expected);
         if model == "veilgate-auto" {
             let body: Value = response.json().await.unwrap();
-            assert_eq!(body["veilgate"]["routing"]["rule"], "auto.measured");
+            assert_eq!(body["veilgate"]["routing"]["rule"], "auto.evidence");
         }
     }
     assert_eq!(received(&stack.cloud).await.len(), 1);
@@ -520,7 +496,7 @@ async fn evidence_routing_uses_quality_profiles_and_keeps_policy_and_manual_prio
             "analysis": {"provider": "local"},
             "privacy": {"never_cloud": ["email"]},
             "measured_auto": {
-                "strategy": "evidence", "min_samples": 3, "min_quality": 0.9, "max_first_text_p95_ms": 500,
+                "min_samples": 3, "min_quality": 0.9, "max_first_text_p95_ms": 500,
                 "profiles": [
                     {"intent": "compare", "provider": "local", "model": "qwen", "samples": 4,
                      "quality": 0.75, "generation_cost_usd": 0.01, "first_text_p95_ms": 250, "max_context_chars": 2000},

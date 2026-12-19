@@ -24,7 +24,6 @@ use veilgate_privacy::guard::{OutputGuard, check_injection};
 use veilgate_privacy::pii::{
     CustomFinder, FindOptions, find_personal_data, has_slow_finders, supported_types,
 };
-use veilgate_privacy::policy::RoutingPolicy;
 use veilgate_privacy::prompts::MEMORY_SYSTEM_PROMPT;
 use veilgate_privacy::redaction::RedactionVault;
 use veilgate_privacy::redaction::placeholder::PLACEHOLDER_INSTRUCTION;
@@ -74,7 +73,6 @@ pub struct GatewayParts {
     pub local_provider: Arc<dyn Provider>,
     pub cloud_provider: Option<Arc<dyn Provider>>,
     pub analyzer: Arc<dyn Analyzer>,
-    pub policy: RoutingPolicy,
     pub routing: Option<RoutingConfig>,
     pub providers: Option<HashMap<String, Arc<dyn Provider>>>,
     pub usage_store: Option<Store>,
@@ -87,7 +85,6 @@ pub(crate) struct PreparedChat {
     pub provider: Arc<dyn Provider>,
     pub messages: Vec<ChatMessage>,
     pub vault: SharedVault,
-    pub redact_off: Vec<String>,
 }
 
 impl PreparedChat {
@@ -220,7 +217,6 @@ impl GatewayService {
             local_provider,
             cloud_provider,
             analyzer,
-            policy,
             routing,
             providers,
             usage_store,
@@ -231,7 +227,7 @@ impl GatewayService {
             None => {
                 let routing = config_from_settings(
                     &settings,
-                    policy.cloud_enabled() && cloud_provider.is_some(),
+                    cloud_provider.is_some(),
                 );
                 let mut map: HashMap<String, Arc<dyn Provider>> = HashMap::new();
                 map.insert("local".into(), local_provider);
@@ -337,7 +333,6 @@ impl GatewayService {
         record.provider = Some("local".into());
         record.provider_name = Some(route.provider.name.clone());
         record.model = Some(model.clone());
-        record.task_type = Some("embedding".into());
         let started = Instant::now();
         match provider.embed(&model, input, options).await {
             Err(error) => {
@@ -589,14 +584,10 @@ impl GatewayService {
                 "classification": classification,
                 "classification_ms": classification_ms,
                 "source": analysis_source,
-                "complexity": analysis.complexity,
-                "task_type": analysis.task_type,
                 "contains_personal_data": analysis.contains_personal_data,
                 "personal_data_types": analysis.personal_data_types,
             }));
             with_record(&record, |r| {
-                r.task_type = Some(serde_json::to_value(analysis.task_type).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default());
-                r.complexity = Some(serde_json::to_value(analysis.complexity).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default());
                 r.analysis_source = Some(analysis_source.to_string());
                 r.personal_data_types = analysis.personal_data_types.clone();
                 r.analysis_ms = analysis_ms;
@@ -638,7 +629,6 @@ impl GatewayService {
                 "rule": prepared.route.rule,
                 "reason": prepared.route.reason,
                 "candidate_assessments": candidates,
-                "complexity": analysis.complexity,
                 "redacted_values": prepared.vault_len(),
                 "redactions": prepared.redactions(),
             }));
@@ -660,7 +650,7 @@ impl GatewayService {
             while let Some(current) = attempt.take() {
                 let prepare_fallback = || {
                     if fallback_from.is_none() {
-                        self.fallback_for(&request, &current, analysis_source).map(|next| {
+                        self.fallback_for(&request, &current).map(|next| {
                             next.filter(|attempt| !self.settings.enforce_model_capabilities
                                 || classification.incompatible_payload(&attempt.route.model).is_none())
                         })
@@ -766,8 +756,6 @@ impl GatewayService {
                 provider: prepared.locality(),
                 upstream_preview: prepared.upstream_preview(&request, &options),
                 routing: RoutingInfo {
-                    complexity: analysis.complexity,
-                    task_type: analysis.task_type,
                     classification,
                     classification_ms,
                     candidate_assessments: candidates,
@@ -950,12 +938,10 @@ impl GatewayService {
         &self,
         request: &ChatRequest,
         prepared: &PreparedChat,
-        analysis_source: &str,
     ) -> Result<Option<PreparedChat>, GatewayError> {
         if request.provider_selection != veilgate_routing::Selection::Auto {
             return Ok(None);
         }
-        let analysis = &prepared.analysis;
         if prepared.locality() == Locality::Cloud {
             let Some(mut route) = self.engine.default_route(Locality::Local) else {
                 return Ok(None);
@@ -971,34 +957,7 @@ impl GatewayService {
                 ..prepared.clone()
             }));
         }
-        if matches!(prepared.route.rule.as_deref(), Some("auto.measured" | "auto.evidence" | "auto.evidence_default")) {
-            return Ok(None);
-        }
-        let Some(mut route) = self.engine.default_route(Locality::Cloud) else {
-            return Ok(None);
-        };
-        if !(self.settings.fallback_to_cloud
-            && self.providers.contains_key(&route.provider.name)
-            && analysis_source != "rules"
-            && !analysis.contains_personal_data)
-        {
-            return Ok(None);
-        }
-        let mut vault = RedactionVault::new(
-            &analysis.personal_data_values,
-            CustomFinder::Installed,
-            &prepared.redact_off,
-        );
-        route.reason = "Local provider unavailable; fell back to the cloud model.".into();
-        let provider = self.provider_for(&route)?;
-        let messages = self.redacted_messages(request, &mut vault);
-        Ok(Some(PreparedChat {
-            route,
-            provider,
-            messages,
-            vault: Arc::new(Mutex::new(vault)),
-            ..prepared.clone()
-        }))
+        Ok(None)
     }
 
     fn provider_for(&self, route: &Route) -> Result<Arc<dyn Provider>, GatewayError> {
@@ -1039,15 +998,10 @@ impl GatewayService {
         request: &ChatRequest,
         analysis: &RequestAnalysis,
     ) -> Result<Route, GatewayError> {
-        let chars: usize = helpers::message_texts(&request.messages)
-            .iter()
-            .map(|t| t.chars().count())
-            .sum();
         self.engine.decide(
             analysis,
             request.provider_selection,
             request.model.as_deref(),
-            chars as u64,
         )
     }
 
@@ -1089,7 +1043,6 @@ impl GatewayService {
             provider,
             messages,
             vault: Arc::new(Mutex::new(vault)),
-            redact_off: redact_off.to_vec(),
         })
     }
 
@@ -1170,7 +1123,6 @@ fn default_principal() -> Principal {
         user_id: None,
         username: None,
         is_admin: false,
-        redact_off: Vec::new(),
     }
 }
 

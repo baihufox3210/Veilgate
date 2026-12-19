@@ -95,8 +95,6 @@ def request_case(base, mode, case, repeat):
                     provider_name=routing.get("provider_name"),
                     model=result["model"],
                     rule=routing.get("rule"),
-                    legacy_task_type=routing.get("task_type"),
-                    legacy_complexity=routing.get("complexity"),
                     fallback_from=routing.get("fallback_from"),
                     quality_fields=quality(result["content"], case["expected"]),
                     generation_usage=(result.get("usage") or {}).get("generation"),
@@ -266,7 +264,7 @@ def routing_quality(rows):
     }
 
 
-def measured_profiles(rows, *, require_all_fields=False):
+def measured_profiles(rows):
     """Produce scoped profile candidates for review, never activate them."""
     groups = {}
     for row in rows:
@@ -297,11 +295,7 @@ def measured_profiles(rows, *, require_all_fields=False):
             "model": model,
             "intent": intent,
             "samples": len({row["case"] for row in observed}),
-            "quality": (
-                sum(row["quality_fields"] == len(FIELDS) for row in observed) / len(observed)
-                if require_all_fields
-                else sum(row["quality_fields"] for row in observed) / (len(observed) * len(FIELDS))
-            ),
+            "quality": sum(row["quality_fields"] == len(FIELDS) for row in observed) / len(observed),
             "generation_cost_usd": sum(costs) / len(costs),
             "first_text_p95_ms": percentile(observed, "first_text_ms", .95),
             "max_context_chars": max(row["classification"]["context_chars"] for row in observed),
@@ -378,8 +372,7 @@ def main():
         "summary": summarize(rows),
         "offline_replay": replay_baselines(rows),
         "routing_quality": routing_quality(rows),
-        "measured_profile_candidates": measured_profiles(rows),
-        "evidence_profile_candidates": measured_profiles(rows, require_all_fields=True),
+        "evidence_profile_candidates": measured_profiles(rows),
         "requests": rows,
     }
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")

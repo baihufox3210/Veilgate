@@ -6,7 +6,7 @@ use futures_util::StreamExt;
 use serde_json::{Value, json};
 use veilgate_config::settings::{InjectionAction, OutputPiiAction};
 use veilgate_core::message::ChatMessage;
-use veilgate_core::model::{Complexity, Locality};
+use veilgate_core::model::Locality;
 use veilgate_services::gateway::{ChatRequest, GatewayEvent};
 use veilgate_store::repo::usage::Scope;
 
@@ -17,7 +17,7 @@ fn user(content: &str) -> ChatRequest {
 }
 
 fn complex() -> std::sync::Arc<FakeAnalyzer> {
-    FakeAnalyzer::new(analysis(false, Complexity::Complex))
+    FakeAnalyzer::new(analysis(false))
 }
 
 async fn collect(env: &Env, request: ChatRequest, stream: bool) -> Vec<GatewayEvent> {

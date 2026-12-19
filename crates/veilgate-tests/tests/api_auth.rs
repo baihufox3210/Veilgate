@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 #[tokio::test]
 async fn the_gateway_key_is_required_and_rejected_requests_reach_no_model() {
     let stack = Stack::with(&[("GATEWAY_API_KEY", "gw-secret")]).await;
-    mount_analysis(&stack.local, "simple").await;
+    mount_analysis(&stack.local).await;
     mount_answer(&stack.local, "hello").await;
 
     assert_eq!(stack.chat(None, user("hi")).await.status(), 401);
@@ -22,7 +22,7 @@ async fn the_gateway_key_is_required_and_rejected_requests_reach_no_model() {
 #[tokio::test]
 async fn keys_made_by_the_admin_work_until_they_are_revoked() {
     let stack = Stack::with(&[("ADMIN_API_KEY", "admin-secret")]).await;
-    mount_analysis(&stack.local, "simple").await;
+    mount_analysis(&stack.local).await;
     mount_answer(&stack.local, "hello").await;
 
     let denied = stack

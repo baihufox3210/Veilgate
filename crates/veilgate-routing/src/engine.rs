@@ -5,8 +5,6 @@ use veilgate_core::GatewayError;
 use veilgate_core::model::Locality;
 use veilgate_privacy::schemas::RequestAnalysis;
 
-use crate::rules::matches;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Selection {
@@ -97,7 +95,6 @@ impl RuleEngine {
         analysis: &RequestAnalysis,
         selection: Selection,
         model: Option<&str>,
-        chars: u64,
     ) -> Result<Route, GatewayError> {
         if let Some(name) = model.filter(|m| !m.is_empty())
             && self.config.find_model(name).is_none()
@@ -106,7 +103,7 @@ impl RuleEngine {
                 "The model '{name}' does not exist"
             )));
         }
-        let route = self.choose(analysis, selection, model, chars)?;
+        let route = self.choose(selection, model)?;
         let mut blocked: Vec<&str> = self
             .config
             .privacy
@@ -130,10 +127,8 @@ impl RuleEngine {
 
     fn choose(
         &self,
-        analysis: &RequestAnalysis,
         selection: Selection,
         model: Option<&str>,
-        chars: u64,
     ) -> Result<Route, GatewayError> {
         if let Some(name) = model.filter(|m| !m.is_empty())
             && let Some((provider, found)) = self.config.find_model(name)
@@ -155,19 +150,6 @@ impl RuleEngine {
                 reason: format!("{label} model selected manually."),
                 ..route
             });
-        }
-
-        for rule in &self.config.rules {
-            if self.available.contains(&rule.route.provider)
-                && matches(&rule.when, analysis, chars)
-                && let Some(route) = self.route_for(
-                    &rule.route,
-                    format!("Matched rule '{}'.", rule.name),
-                    Some(rule.name.clone()),
-                )
-            {
-                return Ok(route);
-            }
         }
 
         let local = self.local_default()?;

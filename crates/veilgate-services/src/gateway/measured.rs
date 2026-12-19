@@ -1,31 +1,24 @@
-use veilgate_config::routing::{MeasuredStrategy, Target};
+use veilgate_config::routing::Target;
 use veilgate_core::model::Locality;
 use veilgate_routing::{Route, RuleEngine, Selection};
 
-use super::{ChatRequest, Context, Disposition, Intent, RequestClassification};
+use super::{ChatRequest, Context, Disposition, RequestClassification};
 
 pub(super) fn select(
     engine: &RuleEngine,
     request: &ChatRequest,
     classification: &RequestClassification,
-    mut legacy: Route,
+    mut default: Route,
     cloud_allowed: bool,
 ) -> Route {
     let Some(config) = engine.config().measured_auto.as_ref() else {
-        return legacy;
+        return default;
     };
     if request.provider_selection != Selection::Auto || request.model.is_some() {
-        return legacy;
+        return default;
     }
-    let evidence = config.strategy == MeasuredStrategy::Evidence;
-    if evidence {
-        legacy.rule = Some("auto.evidence_default".into());
-        legacy.reason = "No measured model matched this request; used the configured local default.".into();
-    } else if (legacy.locality() == Locality::Local && legacy.rule.is_some())
-        || matches!(classification.intent, Intent::Explain | Intent::Create | Intent::Compare)
-    {
-        return legacy;
-    }
+    default.rule = Some("auto.evidence_default".into());
+    default.reason = "No measured model matched this request; used the configured local default.".into();
     if classification.context != Context::Standalone
         || classification.disposition != Disposition::Ready
         || !classification.requirements.is_empty()
@@ -34,10 +27,10 @@ pub(super) fn select(
         || request.messages.iter().filter(|message| message.role == "user").count() != 1
         || request.messages.iter().any(|message| matches!(message.role.as_str(), "assistant" | "tool"))
     {
-        return legacy;
+        return default;
     }
     let Ok(intent) = serde_json::to_value(classification.intent) else {
-        return legacy;
+        return default;
     };
 
     let mut best = None;
@@ -57,16 +50,14 @@ pub(super) fn select(
         }) else {
             continue;
         };
-        if route.locality() == Locality::Cloud
-            && (!cloud_allowed || (!evidence && !same_model(&route, &legacy)))
-        {
+        if route.locality() == Locality::Cloud && !cloud_allowed {
             continue;
         }
         let order = (
             profile.generation_cost_usd,
             profile.first_text_p95_ms,
         );
-        let baseline = same_model(&route, &legacy);
+        let baseline = same_model(&route, &default);
         if best.as_ref().is_none_or(|(best_order, best_is_legacy, _)| {
             order < *best_order || (order == *best_order && baseline && !best_is_legacy)
         }) {
@@ -75,12 +66,12 @@ pub(super) fn select(
     }
 
     match best {
-        Some((_, baseline, mut route)) if evidence || !baseline => {
+        Some((_, _, mut route)) => {
             route.reason = "Lowest measured generation cost among available models meeting quality and first-text latency targets.".into();
-            route.rule = Some(if evidence { "auto.evidence" } else { "auto.measured" }.into());
+            route.rule = Some("auto.evidence".into());
             route
         }
-        _ => legacy,
+        _ => default,
     }
 }
 

@@ -72,9 +72,7 @@ pub struct PrivacyView {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct Routing {
     #[serde(default)]
-    pub complexity: String,
     #[serde(default)]
-    pub task_type: String,
     #[serde(default)]
     pub contains_personal_data: bool,
     #[serde(default)]

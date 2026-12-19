@@ -345,8 +345,6 @@ pub fn ResponsePanel(
                                                     if result.stopped == Some(true) {
                                                         span { class: "fallback-note", "Stopped" }
                                                     } else {
-                                                        span { "Task: {result.routing.task_type}" }
-                                                        span { "Complexity: {result.routing.complexity}" }
                                                     }
                                                     if let Some((rate, tokens)) = token_rate {
                                                         span { class: "token-stat", "{rate} tok/s · {tokens} tokens" }
