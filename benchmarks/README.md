@@ -67,3 +67,15 @@ cargo test -p veilgate-tests --test gateway_flow capability_enforcement
 | Auto | 7／8 | 0 | 1 | 0% | 612／1165 ms | 1042／1594 ms |
 
 共同子集為 `duplicate-charge` 與 `technical-triage`，各組分母為 4 次請求、16 個欄位。評分要求可解析的 JSON，再逐欄核對固定值。零分可能來自格式或欄位不符。Auto 完成的 7 次都由本地回答。雲端實際回答 4 次，合計 1,318 個輸入 token 與 214 個輸出 token，生成價格估算為 US$0.0002388。未輸入本地成本假設，也未取得供應商帳單。這批資料用於檢查量測流程與差異，尚不足以設定正式選模門檻。
+
+### 分類與澄清 benchmark
+
+在隔離的 Gateway 使用模擬上游跑合成案例。程式共用原本的驗證方式，需要時可由環境提供 `VEILGATE_BENCH_KEY`。每筆讀到 `analysis_completed` 或提前錯誤事件便停止讀取，Gateway 和上游仍可能先一步開始生成。
+
+```sh
+python3 benchmarks/classify.py --url http://127.0.0.1:7126 \
+  --deployment 'Gateway 版本與模型設定' --warmup 1 --repeats 3 \
+  --output /tmp/veilgate-classification.json
+```
+
+啟用 `ASK_FOR_MISSING_CONTEXT=true` 的 Gateway 要加上 `--expect-clarification`，此時缺引用的案例驗證提前回傳的 `ClarificationRequired`。其他案例逐欄比對意圖、上下文與能力。輸出包含各案例結果、各欄誤判、分類函式與客戶端等待分析的 p50／p95。提前追問列只計客戶端等待時間。存在失敗時，程式仍寫出報告並回傳非零狀態。生成品質及模型費用仍用 `compare.py` 量測。
