@@ -148,6 +148,17 @@ pub fn error_response(status: u16, message: &str, code: Option<&str>) -> Respons
         .into_response()
 }
 
+fn chat_error_response(error: &veilgate_core::GatewayError) -> Response {
+    use veilgate_core::GatewayError;
+    let (status, message) = http_error_for(error);
+    let code = match error {
+        GatewayError::ClarificationRequired(_) => Some("clarification_required"),
+        GatewayError::UnsupportedModelCapability(_) => Some("unsupported_model_capability"),
+        _ => None,
+    };
+    error_response(status, &message, code)
+}
+
 fn resolve_model(name: &str, engine: &RuleEngine) -> Result<(Selection, Option<String>), Rejected> {
     match name {
         AUTO_MODEL | "auto" => return Ok((Selection::Auto, None)),
@@ -361,8 +372,7 @@ async fn create_chat_completion(
         let response = match gateway.chat(request, Some(options), Some(principal)).await {
             Ok(response) => response,
             Err(error) => {
-                let (status, message) = http_error_for(&error);
-                return Ok(error_response(status, &message, None));
+                return Ok(chat_error_response(&error));
             }
         };
         let mut message = json!({"role": "assistant", "content": response.content});
@@ -398,8 +408,7 @@ async fn create_chat_completion(
             Ok(event) => event,
             Err(error) => {
                 drop(events);
-                let (status, message) = http_error_for(&error);
-                return Ok(error_response(status, &message, None));
+                return Ok(chat_error_response(&error));
             }
         };
         match event.kind.as_str() {

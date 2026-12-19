@@ -244,6 +244,8 @@ def measured_profiles(rows):
             or classification.get("context") != "standalone"
             or classification.get("disposition") != "ready"
             or classification.get("requirements")
+            or classification.get("secondary_intents")
+            or classification.get("operation")
         ):
             continue
         key = (row.get("provider_name"), row.get("configured_model"), classification.get("intent"))
