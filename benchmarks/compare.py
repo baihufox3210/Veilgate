@@ -62,6 +62,12 @@ def request_case(base, mode, case, repeat):
                 event = json.loads(line)
                 if event["type"] == "delta" and event.get("content") and "first_text_ms" not in row:
                     row["first_text_ms"] = (time.monotonic() - started) * 1000
+                if event["type"] == "request_classified":
+                    row["classification"] = event["classification"]
+                    row["classification_ms"] = event["classification_ms"]
+                if event["type"] == "routed":
+                    row["initial_provider"] = event.get("provider")
+                    row["candidate_assessments"] = event.get("candidate_assessments")
                 if event["type"] == "error":
                     row["error"] = event.get("code", "GatewayError")
                     if row["error"] in POLICY_ERRORS:
@@ -83,6 +89,8 @@ def request_case(base, mode, case, repeat):
                     provider_name=routing.get("provider_name"),
                     model=result["model"],
                     rule=routing.get("rule"),
+                    legacy_task_type=routing.get("task_type"),
+                    legacy_complexity=routing.get("complexity"),
                     fallback_from=routing.get("fallback_from"),
                     quality_fields=quality(result["content"], case["expected"]),
                     generation_usage=(result.get("usage") or {}).get("generation"),
@@ -173,6 +181,49 @@ def summarize(rows):
     return {"paired_case_ids": common, "groups": groups}
 
 
+
+def replay_baselines(rows):
+    """Compare successful, policy-allowed forced routes without new provider calls."""
+    pairs = {}
+    for row in rows:
+        if row["mode"] in MODES[:2] and row["outcome"] == "success":
+            pairs.setdefault((row["case"], row["repeat"]), {})[row["mode"]] = row
+
+    def generation_cost(row):
+        if row["provider"] == "local":
+            return row.get("local_generation_assumption_usd")
+        record = row.get("cost_record") or {}
+        usage = row.get("generation_usage") or {}
+        if (
+            record.get("price_source") not in {None, "", "none", "unknown"}
+            and (usage.get("prompt_tokens", 0) or usage.get("completion_tokens", 0))
+        ):
+            return record.get("cost_usd")
+        return None
+
+    selected = {"local_first": [], "lowest_estimated_generation_cost": [], "best_observed_quality": []}
+    for options_by_mode in pairs.values():
+        options = list(options_by_mode.values())
+        quality = max(options, key=lambda row: (row["quality_fields"], row["provider"] == "local"))
+        selected["best_observed_quality"].append(quality)
+        selected["local_first"].append(options_by_mode.get("local", options[0]))
+        costs = [generation_cost(row) for row in options]
+        if all(cost is not None for cost in costs):
+            index = min(range(len(options)), key=lambda index: (costs[index], options[index]["provider"] != "local"))
+            selected["lowest_estimated_generation_cost"].append(options[index])
+
+    return {
+        name: {
+            "covered_pairs": len(chosen),
+            "quality_fields_fraction": (
+                sum(row["quality_fields"] for row in chosen) / (len(chosen) * len(FIELDS))
+                if chosen else None
+            ),
+            "cloud_calls": sum(row["provider"] == "cloud" for row in chosen),
+        }
+        for name, chosen in selected.items()
+    }
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", default="http://127.0.0.1:7126")
@@ -238,6 +289,7 @@ def main():
         "cost_error": cost_error,
         "local_generation_usd_per_hour": args.local_generation_usd_per_hour,
         "summary": summarize(rows),
+        "offline_replay": replay_baselines(rows),
         "requests": rows,
     }
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
