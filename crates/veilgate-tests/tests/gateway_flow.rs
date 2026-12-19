@@ -170,7 +170,7 @@ async fn ticket_preview_matches_mock_provider_requests() {
         let response = stack
             .http
             .post(stack.url("/v1/veilgate/chat"))
-            .json(&json!({"messages": messages}))
+            .json(&json!({"messages": messages, "include_upstream_preview": true}))
             .send()
             .await
             .unwrap();
@@ -215,6 +215,9 @@ async fn ticket_preview_matches_mock_provider_requests() {
                 let content = &messages.iter().rfind(|m| m["role"] == "user").unwrap()["content"];
                 // Cloud-to-local fallback reuses the prepared, redacted messages.
                 assert_eq!(content.as_str().unwrap(), preview, "{provider}: {request}");
+                if body["provider"] == provider {
+                    assert_eq!(&body["upstream_preview"], content);
+                }
                 println!(
                     "history={history}, fallback={fallback}, provider={provider}\nreconstructed preview: {preview}\nupstream content: {content}"
                 );

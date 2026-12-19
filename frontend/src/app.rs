@@ -357,6 +357,7 @@ async fn run_stream(
         "messages": request_messages(&conversation, &turns),
         "provider_selection": (ui.provider_selection)(),
         "temperature": 0.2,
+        "include_upstream_preview": true,
         "conversation_prompt": conversation.prompt.clone().unwrap_or_default(),
     });
     let thinking = (ui.thinking)();
@@ -567,6 +568,7 @@ async fn send_turn(
             let tools = std::mem::take(&mut state.borrow_mut().tools);
             let mut saved = result.clone();
             saved.routing.redactions = None;
+            saved.upstream_preview = None;
             if !tools.is_empty() {
                 saved.tools = Some(tools);
             }
@@ -574,7 +576,9 @@ async fn send_turn(
             ui.provider.set(Some(result.provider()));
             ui.model.set(result.model.clone());
             ui.pii.set(Some(PiiState::from_result(&result)));
-            ui.privacy_view.set(Some(PrivacyView {
+            ui.privacy_view.set(result.upstream_preview.clone().map(|upstream_text| PrivacyView {
+                upstream_text,
+                provider: result.routing.provider_name.clone().unwrap_or_else(|| result.provider.clone()),
                 prompt: user_text.clone(),
                 reply: result.content.clone(),
                 masked: result.routing.redactions.clone().unwrap_or_default(),
@@ -1160,7 +1164,7 @@ pub fn App(
     let last_result = active_conversation
         .as_ref()
         .and_then(|c| c.latest_result().cloned());
-    let _ = last_result;
+
 
     rsx! {
         div { class: "{layout_class}",
@@ -1204,6 +1208,7 @@ pub fn App(
                         provider: (ui.provider)(),
                         provider_selection: (ui.provider_selection)(),
                         model: (ui.model)(),
+                        route_reason: last_result.as_ref().map(|result| result.routing.reason.clone()).unwrap_or_default(),
                         local_model: local_model.clone(),
                         cloud_model: cloud_model.clone(),
                         models_status: status,

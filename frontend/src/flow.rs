@@ -53,7 +53,7 @@ fn segments(text: &str, needles: &[String]) -> Vec<(String, bool)> {
 
 #[component]
 fn LensColumn(
-    label: &'static str,
+    label: String,
     text: String,
     needles: Vec<String>,
     mark: &'static str,
@@ -73,19 +73,11 @@ fn LensColumn(
 #[component]
 fn PrivacyLens(view: PrivacyView) -> Element {
     let values: Vec<String> = view.masked.iter().map(|m| m.value.clone()).collect();
-    let mut sent = String::with_capacity(view.prompt.len());
-    for (part, hit) in segments(&view.prompt, &values) {
-        if let Some(item) = view.masked.iter().find(|item| hit && item.value == part) {
-            sent.push_str(&item.placeholder);
-        } else {
-            sent.push_str(&part);
-        }
-    }
     let placeholders: Vec<String> = view.masked.iter().map(|m| m.placeholder.clone()).collect();
     rsx! {
         div { class: "privacy-lens", "aria-label": "Privacy preview",
             LensColumn { label: "YOUR INPUT", text: view.prompt.clone(), needles: values.clone(), mark: "value" }
-            LensColumn { label: "PREVIEW RECONSTRUCTED FROM THIS REQUEST’S REDACTIONS", text: sent, needles: placeholders, mark: "placeholder" }
+            LensColumn { label: format!("{} · LAST USER MESSAGE SENT", view.provider), text: view.upstream_text.clone(), needles: placeholders, mark: "placeholder" }
             LensColumn { label: "YOU GOT · RESTORED HERE", text: view.reply.clone(), needles: values, mark: "value" }
         }
     }
@@ -140,6 +132,7 @@ pub fn RequestFlow(
     provider: Option<Provider>,
     provider_selection: String,
     model: String,
+    route_reason: String,
     local_model: String,
     cloud_model: String,
     models_status: ModelsStatus,
@@ -274,8 +267,13 @@ pub fn RequestFlow(
                 }
                 span { class: "privacy-lock", "LOCAL CHECK" }
             }
-            if let Some(view) = privacy_view.filter(|v| !v.masked.is_empty()) {
+            if phase == Phase::Complete && !route_reason.is_empty() {
+                p { class: "route-reason", "{route_reason}" }
+            }
+            if let Some(view) = privacy_view {
                 PrivacyLens { view }
+            } else if phase == Phase::Complete {
+                p { "No upstream preview available" }
             }
         }
     }

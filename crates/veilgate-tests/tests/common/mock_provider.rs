@@ -93,3 +93,20 @@ pub async fn generations(server: &MockServer) -> Vec<Value> {
         .filter(|b| !b.to_string().contains("personal_data_values"))
         .collect()
 }
+
+pub async fn mount_interrupted_reasoning(server: &MockServer) {
+    let chunk = json!({
+        "id": "c", "object": "chat.completion.chunk", "model": "upstream",
+        "choices": [{"index": 0, "delta": {"reasoning_content": "Thinking"}}]
+    });
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/event-stream")
+                .set_body_string(format!("data: {chunk}\n\n")),
+        )
+        .with_priority(5)
+        .mount(server)
+        .await;
+}

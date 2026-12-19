@@ -62,6 +62,8 @@ pub struct Redaction {
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct PrivacyView {
+    pub upstream_text: String,
+    pub provider: String,
     pub prompt: String,
     pub reply: String,
     pub masked: Vec<Redaction>,
@@ -137,6 +139,8 @@ pub struct ChatResult {
     pub provider: String,
     #[serde(default)]
     pub routing: Routing,
+    #[serde(default, skip_serializing)]
+    pub upstream_preview: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<Usage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

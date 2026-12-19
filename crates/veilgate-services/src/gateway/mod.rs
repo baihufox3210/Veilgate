@@ -101,6 +101,67 @@ impl PreparedChat {
         locked(&self.vault).len()
     }
 
+    fn upstream_preview(
+        &self,
+        request: &ChatRequest,
+        options: &Map<String, Value>,
+    ) -> Option<String> {
+        // Reasoning negotiation can append a directive within the provider.
+        if !request.include_upstream_preview
+            || self
+                .route
+                .model
+                .reasoning
+                .thinking(request.generation_effort(), false)
+                .is_some()
+            || options.contains_key("messages")
+            || options
+                .get("extra_body")
+                .and_then(Value::as_object)
+                .is_some_and(|body| body.contains_key("messages"))
+            || request
+                .toolset
+                .as_ref()
+                .is_some_and(|tools| !tools.is_empty())
+        {
+            return None;
+        }
+        // Match the final user message on both sides. System merging and
+        // placeholder instructions preserve user messages and their order.
+        let original = request
+            .messages
+            .iter()
+            .enumerate()
+            .rfind(|(_, message)| message.role == "user")?;
+        if original.0 < request.trusted_messages {
+            return None;
+        }
+        let input = original.1.content.as_str()?;
+        let sent = self
+            .messages
+            .iter()
+            .rfind(|message| message.role == "user")?
+            .content
+            .as_str()?;
+        if sent == input {
+            return None;
+        }
+        let vault = locked(&self.vault);
+        if vault
+            .entries()
+            .iter()
+            .any(|entry| sent.contains(&entry.value))
+            || self
+                .analysis
+                .personal_data_values
+                .iter()
+                .any(|value| !value.is_empty() && sent.contains(value))
+        {
+            return None;
+        }
+        Some(sent.to_owned())
+    }
+
     fn redactions(&self) -> Vec<Redaction> {
         locked(&self.vault)
             .entries()
@@ -653,6 +714,7 @@ impl GatewayService {
                 reasoning: Some(result.reasoning).filter(|r| !r.is_empty()),
                 finish_reason: result.finish_reason,
                 provider: prepared.locality(),
+                upstream_preview: prepared.upstream_preview(&request, &options),
                 routing: RoutingInfo {
                     complexity: analysis.complexity,
                     task_type: analysis.task_type,

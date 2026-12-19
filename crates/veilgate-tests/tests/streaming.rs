@@ -100,3 +100,52 @@ async fn a_failure_before_the_first_chunk_is_a_normal_error_response() {
 
     assert_eq!(response.status(), 502);
 }
+
+#[tokio::test]
+async fn interrupted_cloud_reasoning_uses_the_local_attempts_preview() {
+    let stack = Stack::start().await;
+    mount_analysis(&stack.local, "complex").await;
+    mount_interrupted_reasoning(&stack.cloud).await;
+    mount_stream(&stack.local, &["Mail [EM", "AIL_1] now"]).await;
+
+    let response = stack
+        .http
+        .post(stack.url("/v1/veilgate/chat/stream"))
+        .json(&json!({
+            "include_upstream_preview": true,
+            "messages": [{
+                "role": "user",
+                "content": "Design a distributed billing system for alex@example.com today."
+            }]
+        }))
+        .send()
+        .await
+        .unwrap();
+    let body = response.text().await.unwrap();
+    let events: Vec<Value> = body
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert!(
+        events.iter().any(|event| event["type"] == "reset"),
+        "{body}"
+    );
+    let result = &events
+        .iter()
+        .find(|event| event["type"] == "result")
+        .unwrap()["data"];
+    assert_eq!(result["provider"], "local");
+    assert_eq!(result["routing"]["fallback_from"], "cloud");
+    assert_eq!(result["content"], "Mail alex@example.com now");
+
+    let cloud = received(&stack.cloud).await;
+    let local = generations(&stack.local).await;
+    assert_eq!(cloud.len(), 1);
+    assert_eq!(local.len(), 1);
+    assert!(!cloud[0].to_string().contains("alex@example.com"));
+    let messages = local[0]["messages"].as_array().unwrap();
+    assert_eq!(
+        result["upstream_preview"],
+        messages.last().unwrap()["content"]
+    );
+}

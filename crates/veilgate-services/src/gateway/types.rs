@@ -29,6 +29,8 @@ pub struct ChatRequest {
     pub temperature: f64,
     #[serde(default)]
     pub conversation_prompt: String,
+    #[serde(default)]
+    pub include_upstream_preview: bool,
     #[serde(skip)]
     pub trusted_messages: usize,
     #[serde(default)]
@@ -44,6 +46,14 @@ pub struct ChatRequest {
 }
 
 impl ChatRequest {
+    pub(super) fn generation_effort(&self) -> Option<&str> {
+        self.reasoning_effort.as_deref().or_else(|| {
+            self.thinking
+                .as_deref()
+                .map(|value| if value == "off" { "none" } else { value })
+        })
+    }
+
     pub fn new(messages: Vec<ChatMessage>) -> Self {
         Self {
             provider: default_provider(),
@@ -52,6 +62,7 @@ impl ChatRequest {
             messages,
             temperature: default_temperature(),
             conversation_prompt: String::new(),
+            include_upstream_preview: false,
             trusted_messages: 0,
             reasoning_effort: None,
             thinking: None,
@@ -110,6 +121,8 @@ pub struct ChatResponse {
     pub finish_reason: Option<String>,
     pub provider: Locality,
     pub routing: RoutingInfo,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upstream_preview: Option<String>,
     pub usage: Option<UsageStats>,
     pub performance: Option<PerformanceStats>,
 }

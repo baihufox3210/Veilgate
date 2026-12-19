@@ -81,19 +81,14 @@ impl GatewayService {
     ) -> impl Stream<Item = Result<Item, GatewayError>> + Send + '_ {
         try_stream! {
             let reasoning = prepared.route.model.reasoning;
-            let mut effort = request.reasoning_effort.clone();
-            if effort.is_none()
-                && let Some(t) = &request.thinking
-            {
-                effort = Some(if t == "off" { "none".to_string() } else { t.clone() });
-            }
-            let thinking = reasoning.thinking(effort.as_deref(), false);
+            let effort = request.generation_effort();
+            let thinking = reasoning.thinking(effort, false);
             let show = self.engine.config().show_thinking;
             let toolset = request.toolset.clone().filter(|t| !t.is_empty());
 
             if stream && toolset.is_none() {
                 let mut restorer = StreamRestorer::new();
-                let mut filtered = ThinkingFilter::new(reasoning.thinks(effort.as_deref()));
+                let mut filtered = ThinkingFilter::new(reasoning.thinks(effort));
                 let mut parts: Vec<String> = Vec::new();
                 let mut thoughts: Vec<String> = Vec::new();
                 let mut model = prepared.model().to_string();
