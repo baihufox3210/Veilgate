@@ -83,6 +83,9 @@ pub struct Redaction {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct RoutingInfo {
+    pub classification: super::RequestClassification,
+    pub classification_ms: f64,
+    pub candidate_assessments: Vec<super::CandidateAssessment>,
     pub complexity: Complexity,
     pub task_type: TaskType,
     pub contains_personal_data: bool,

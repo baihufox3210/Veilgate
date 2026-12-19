@@ -395,6 +395,7 @@ pub fn to_routing(stored: &StoredModels) -> RoutingConfig {
         input_cost_per_million: 0.0,
         output_cost_per_million: 0.0,
         reasoning: local.base.reasoning,
+        capabilities: None,
     }];
     if !local.analysis_model.is_empty() && local.analysis_model != local.base.model {
         local_models.push(ModelConfig {
@@ -403,6 +404,7 @@ pub fn to_routing(stored: &StoredModels) -> RoutingConfig {
             input_cost_per_million: 0.0,
             output_cost_per_million: 0.0,
             reasoning: local.base.reasoning,
+            capabilities: None,
         });
     }
     let mut providers = vec![ProviderConfig {
@@ -442,6 +444,7 @@ pub fn to_routing(stored: &StoredModels) -> RoutingConfig {
                 input_cost_per_million: extra.cloud.input_cost_per_million,
                 output_cost_per_million: extra.cloud.output_cost_per_million,
                 reasoning: base.reasoning,
+                capabilities: None,
             }],
         });
         targets.push((extra.id.clone(), Target::provider(&extra.provider())));
@@ -460,6 +463,7 @@ pub fn to_routing(stored: &StoredModels) -> RoutingConfig {
                 input_cost_per_million: cloud.input_cost_per_million,
                 output_cost_per_million: cloud.output_cost_per_million,
                 reasoning: cloud.base.reasoning,
+                capabilities: None,
             }],
         });
         let target = Target::provider("cloud");

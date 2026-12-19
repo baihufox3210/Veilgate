@@ -6,6 +6,15 @@ use veilgate_core::model::{Complexity, Locality, Reasoning};
 
 use crate::settings::{CloudFrom, ConfigError, Settings, invalid};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelCapability {
+    Image,
+    Audio,
+    File,
+    Tools,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ModelConfig {
     pub id: String,
@@ -17,6 +26,8 @@ pub struct ModelConfig {
     pub output_cost_per_million: f64,
     #[serde(default)]
     pub reasoning: Reasoning,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capabilities: Option<Vec<ModelCapability>>,
 }
 
 impl ModelConfig {
@@ -27,6 +38,7 @@ impl ModelConfig {
             input_cost_per_million: 0.0,
             output_cost_per_million: 0.0,
             reasoning: Reasoning::default(),
+            capabilities: None,
         }
     }
 

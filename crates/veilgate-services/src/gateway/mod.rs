@@ -1,4 +1,5 @@
 mod analyze;
+mod classify;
 mod generate;
 mod helpers;
 mod types;
@@ -38,6 +39,10 @@ use veilgate_store::repo::usage::{UsageRecord, token_cost};
 use crate::analyzer::Analyzer;
 use crate::pricing::{Price, PriceBook};
 
+pub use classify::{
+    CandidateAssessment, CandidateStatus, Context, Disposition, Intent, RequestClassification,
+    Requirement,
+};
 pub use helpers::{ANALYSIS_BATCH_SEPARATOR, message_texts, user_texts};
 pub use types::{
     ChatRequest, ChatResponse, GatewayEvent, PerformanceStats, Redaction, RoutingInfo, UsageStats,
@@ -560,6 +565,13 @@ impl GatewayService {
             }
 
             yield GatewayEvent::new("analysis_started", json!({"request_id": with_record(&record, |r| r.id.clone())}));
+            let classification_started = Instant::now();
+            let classification = classify::classify(&request);
+            let classification_ms = classification_started.elapsed().as_secs_f64() * 1000.0;
+            yield GatewayEvent::new("request_classified", json!({
+                "classification": classification,
+                "classification_ms": classification_ms,
+            }));
             let (analysis, analysis_ms, analysis_source) = self.analyze(&request, &user_input).await?;
             yield GatewayEvent::new("analysis_completed", json!({
                 "source": analysis_source,
@@ -590,6 +602,13 @@ impl GatewayService {
                 prepared.route.reason = reason.clone();
                 prepared.route.rule = Some(rule.clone());
             }
+            let cloud_blocked = force_local.is_some()
+                || !redactable(&analysis)
+                || self.engine.config().privacy.never_cloud.iter()
+                    .any(|kind| analysis.personal_data_types.contains(kind));
+            let candidates = classify::assess_candidates(
+                &self.engine, &request, &classification, cloud_blocked,
+            );
             with_record(&record, |r| r.redacted_values = prepared.vault_len() as i64);
             note_route(&record, &prepared);
             let output_action = self.settings.output_pii_action;
@@ -605,6 +624,7 @@ impl GatewayService {
                 "model": prepared.public_model(),
                 "rule": prepared.route.rule,
                 "reason": prepared.route.reason,
+                "candidate_assessments": candidates,
                 "complexity": analysis.complexity,
                 "redacted_values": prepared.vault_len(),
                 "redactions": prepared.redactions(),
@@ -723,6 +743,9 @@ impl GatewayService {
                 routing: RoutingInfo {
                     complexity: analysis.complexity,
                     task_type: analysis.task_type,
+                    classification,
+                    classification_ms,
+                    candidate_assessments: candidates,
                     contains_personal_data: analysis.contains_personal_data,
                     personal_data_types: analysis.personal_data_types.clone(),
                     provider: prepared.locality(),

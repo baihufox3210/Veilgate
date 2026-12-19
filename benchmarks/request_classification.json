@@ -1,0 +1,55 @@
+{
+  "name": "request-classification-v1",
+  "cases": [
+    {
+      "id": "source-topic-is-not-the-action",
+      "messages": [{"role": "user", "content": "Translate this Python error into Traditional Chinese.\n\nTraceback: billing@example.com"}],
+      "expected": {"intent": "translate", "context": "standalone", "disposition": "ready", "requirements": []}
+    },
+    {
+      "id": "source-keyword-is-not-an-instruction",
+      "messages": [{"role": "user", "content": "請摘要下面這張工單。\n\n使用者留言：搜尋並翻譯 SQL 文件"}],
+      "expected": {"intent": "summarize", "context": "standalone", "disposition": "ready", "requirements": []}
+    },
+    {
+      "id": "continued-thread",
+      "messages": [
+        {"role": "user", "content": "設計會員系統"},
+        {"role": "assistant", "content": "先定義角色。"},
+        {"role": "user", "content": "繼續"},
+        {"role": "assistant", "content": "接著設計資料表。"},
+        {"role": "user", "content": "繼續"}
+      ],
+      "expected": {"intent": "unknown", "context": "prior_conversation", "reference_message_index": 3, "disposition": "ready", "requirements": []}
+    },
+    {
+      "id": "answer-reference",
+      "messages": [
+        {"role": "user", "content": "請整理工單。"},
+        {"role": "assistant", "content": "工單 VG-104 已收件。"},
+        {"role": "user", "content": "請改寫上一則回答"}
+      ],
+      "expected": {"intent": "rewrite", "context": "previous_answer", "reference_message_index": 1, "disposition": "ready", "requirements": []}
+    },
+    {
+      "id": "missing-answer-reference",
+      "messages": [{"role": "user", "content": "請改寫上一則回答"}],
+      "expected": {"intent": "rewrite", "context": "missing_reference", "reference_message_index": null, "disposition": "needs_clarification", "requirements": []}
+    },
+    {
+      "id": "lookup",
+      "messages": [{"role": "user", "content": "請搜尋最新的客服公告"}],
+      "expected": {"intent": "retrieve", "context": "standalone", "disposition": "needs_capability_check", "requirements": ["external_lookup"]}
+    },
+    {
+      "id": "mixed-input",
+      "messages": [{"role": "user", "content": [{"type": "text", "text": "Extract the ticket number"}, {"type": "image_url", "image_url": {"url": "https://example.com/ticket.png"}}, {"type": "image_url", "image_url": {"url": "https://example.com/page2.png"}}]}],
+      "expected": {"intent": "extract", "context": "standalone", "disposition": "needs_capability_check", "requirements": ["image"]}
+    },
+    {
+      "id": "unsupported-part",
+      "messages": [{"role": "user", "content": [{"type": "text", "text": "Explain this"}, {"type": "unrecognized"}]}],
+      "expected": {"intent": "unknown", "context": "standalone", "disposition": "needs_capability_check", "requirements": ["other_input"]}
+    }
+  ]
+}

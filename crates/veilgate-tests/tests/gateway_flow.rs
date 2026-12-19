@@ -295,3 +295,73 @@ async fn preview_is_omitted_for_unmasked_input_and_history() {
         assert!(body.get("upstream_preview").is_none());
     }
 }
+
+#[tokio::test]
+async fn shadow_classification_is_consistent_and_does_not_change_routing() {
+    let dataset: Value = serde_json::from_str(include_str!(
+        "../../../benchmarks/request_classification.json"
+    ))
+    .unwrap();
+    let stack = Stack::start().await;
+    mount_analysis(&stack.local, "simple").await;
+    mount_answer(&stack.local, "Ticket processed").await;
+    mount_answer(&stack.cloud, "Cloud response").await;
+
+    for case in dataset["cases"].as_array().unwrap() {
+        let body = json!({"messages": case["messages"], "provider_selection": "local"});
+        let response = stack
+            .http
+            .post(stack.url("/v1/veilgate/chat"))
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200, "{}", case["id"]);
+        let native: Value = response.json().await.unwrap();
+        let classification = &native["routing"]["classification"];
+        for (field, expected) in case["expected"].as_object().unwrap() {
+            assert_eq!(&classification[field], expected, "{}: {field}", case["id"]);
+        }
+        assert_eq!(classification["version"], 1);
+        assert!(
+            classification["context_chars"].as_u64().unwrap()
+                >= classification["current_user_chars"].as_u64().unwrap()
+        );
+        assert_eq!(native["provider"], "local");
+
+        let response = stack
+            .http
+            .post(stack.url("/v1/veilgate/chat/stream"))
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        let events = response.text().await.unwrap();
+        let event = events
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .find(|event| event["type"] == "request_classified")
+            .unwrap();
+        assert_eq!(&event["classification"], classification);
+
+        let response = stack
+            .chat(
+                None,
+                json!({"model": "veilgate-local", "messages": case["messages"]}),
+            )
+            .await;
+        assert_eq!(response.status(), 200);
+        let compat: Value = response.json().await.unwrap();
+        assert_eq!(
+            &compat["veilgate"]["routing"]["classification"],
+            classification
+        );
+    }
+
+    assert!(received(&stack.cloud).await.is_empty());
+    let requests = generations(&stack.local).await;
+    assert!(!requests.is_empty());
+    for request in requests {
+        assert!(request.get("classification").is_none());
+    }
+}
