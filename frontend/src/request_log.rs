@@ -181,6 +181,9 @@ pub fn apply_event(mut entry: LogEntry, event: &Value) -> LogEntry {
                     "rewrite" => "rewrite",
                     "extract" => "extraction",
                     "retrieve" => "lookup",
+                    "explain" => "explanation",
+                    "compare" => "comparison",
+                    "create" => "creation",
                     _ => "unclassified intent",
                 };
                 let context = match field(classification, "context").as_str() {

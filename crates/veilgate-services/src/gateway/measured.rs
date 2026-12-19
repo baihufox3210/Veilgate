@@ -18,6 +18,7 @@ pub(super) fn select(
     if request.provider_selection != Selection::Auto
         || request.model.is_some()
         || (legacy.locality() == Locality::Local && legacy.rule.is_some())
+        || matches!(classification.intent, super::Intent::Explain | super::Intent::Create | super::Intent::Compare)
         || classification.context != Context::Standalone
         || classification.disposition != Disposition::Ready
         || !classification.requirements.is_empty()

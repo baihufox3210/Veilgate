@@ -322,7 +322,7 @@ async fn shadow_classification_is_consistent_and_does_not_change_routing() {
         for (field, expected) in case["expected"].as_object().unwrap() {
             assert_eq!(&classification[field], expected, "{}: {field}", case["id"]);
         }
-        assert_eq!(classification["version"], 2);
+        assert_eq!(classification["version"], 3);
         assert!(
             classification["context_chars"].as_u64().unwrap()
                 >= classification["current_user_chars"].as_u64().unwrap()

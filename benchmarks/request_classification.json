@@ -49,7 +49,7 @@
     {
       "id": "unsupported-part",
       "messages": [{"role": "user", "content": [{"type": "text", "text": "Explain this"}, {"type": "unrecognized"}]}],
-      "expected": {"intent": "unknown", "context": "standalone", "disposition": "needs_capability_check", "requirements": ["other_input"]}
+      "expected": {"intent": "explain", "context": "standalone", "disposition": "needs_capability_check", "requirements": ["other_input"]}
     },
     {
       "id": "secondary-intent-zh",
@@ -84,7 +84,7 @@
     {
       "id": "attachment-topic-zh-negative",
       "messages": [{"role": "user", "content": "請說明電子郵件附件大小的限制"}],
-      "expected": {"intent": "unknown", "attachment_reference": null, "context": "standalone", "disposition": "unknown", "requirements": []}
+      "expected": {"intent": "explain", "attachment_reference": null, "context": "standalone", "disposition": "ready", "requirements": []}
     },
     {
       "id": "attachment-missing-en",
@@ -99,7 +99,7 @@
     {
       "id": "attachment-topic-en-negative",
       "messages": [{"role": "user", "content": "Explain how email attachments work."}],
-      "expected": {"intent": "unknown", "attachment_reference": null, "context": "standalone", "disposition": "unknown", "requirements": []}
+      "expected": {"intent": "explain", "attachment_reference": null, "context": "standalone", "disposition": "ready", "requirements": []}
     },
     {
       "id": "continuation-anchor-zh",
@@ -183,7 +183,7 @@
     {
       "id": "operation-topic-zh-negative",
       "messages": [{"role": "user", "content": "請說明取消訂閱的流程"}],
-      "expected": {"intent": "unknown", "operation": null, "context": "standalone", "disposition": "unknown", "requirements": []}
+      "expected": {"intent": "explain", "operation": null, "context": "standalone", "disposition": "ready", "requirements": []}
     },
     {
       "id": "operation-answer-edit-zh-negative",
@@ -207,12 +207,22 @@
     {
       "id": "operation-topic-en-negative",
       "messages": [{"role": "user", "content": "Explain how to cancel a subscription."}],
-      "expected": {"intent": "unknown", "operation": null, "context": "standalone", "disposition": "unknown", "requirements": []}
+      "expected": {"intent": "explain", "operation": null, "context": "standalone", "disposition": "ready", "requirements": []}
     },
     {
       "id": "quoted-attachment-phrase",
       "messages": [{"role": "user", "content": "Translate the sentence \"Summarize the attached file\" into Chinese."}],
       "expected": {"intent": "translate", "attachment_reference": null, "context": "standalone", "disposition": "ready"}
+    },
+    {
+      "id": "polite-comparison",
+      "messages": [{"role": "user", "content": "Could you compare the two database designs?"}],
+      "expected": {"intent": "compare", "operation": null, "secondary_intents": [], "disposition": "ready"}
+    },
+    {
+      "id": "spanish-explanation",
+      "messages": [{"role": "user", "content": "¿Por qué cambia el color del cielo al atardecer?"}],
+      "expected": {"intent": "explain", "operation": null, "secondary_intents": [], "disposition": "ready"}
     }
   ]
 }

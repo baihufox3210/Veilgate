@@ -17,6 +17,9 @@ pub enum Intent {
     Rewrite,
     Extract,
     Retrieve,
+    Explain,
+    Create,
+    Compare,
     Unknown,
 }
 
@@ -190,7 +193,10 @@ fn contains_any(text: &str, phrases: &[&str]) -> bool {
 
 fn strip_polite(text: &str) -> &str {
     let text = text.trim_start();
-    let text = text.strip_prefix("please ").unwrap_or(text);
+    let text = ["please ", "could you ", "can you ", "would you ", "por favor ", "¿puedes ", "puedes "]
+        .iter()
+        .find_map(|prefix| text.strip_prefix(prefix))
+        .unwrap_or(text);
     text.strip_prefix("請幫我")
         .or_else(|| text.strip_prefix("幫我"))
         .or_else(|| text.strip_prefix("請"))
@@ -224,14 +230,14 @@ fn starts_with_action(text: &str, english: &[&str], chinese: &[&str]) -> bool {
 }
 
 fn intent(text: &str) -> Intent {
-    let text = strip_polite(text);
+    let text = strip_polite(text.trim_start_matches('¿'));
     for (kind, english, chinese) in [
         (
             Intent::Summarize,
-            &["summarize", "summarise", "write a summary"][..],
+            &["summarize", "summarise", "write a summary", "resume", "haz un resumen"][..],
             &["摘要", "總結", "整理重點"][..],
         ),
-        (Intent::Translate, &["translate"][..], &["翻譯", "譯成"][..]),
+        (Intent::Translate, &["translate", "traduce", "traducir"][..], &["翻譯", "譯成"][..]),
         (
             Intent::Rewrite,
             &["rewrite", "rephrase", "proofread"][..],
@@ -246,6 +252,23 @@ fn intent(text: &str) -> Intent {
             Intent::Retrieve,
             &["look up", "search for", "find the latest"][..],
             &["查詢", "上網查", "搜尋"][..],
+        ),
+        (
+            Intent::Compare,
+            &["compare", "what is the difference between", "compara", "cuál es la diferencia"][..],
+            &["比較", "對比"][..],
+        ),
+        (
+            Intent::Explain,
+            &["explain", "what is", "what are", "why", "how does", "how do", "explica",
+              "explícame", "qué es", "qué son", "por qué", "cómo funciona"][..],
+            &["解釋", "說明", "什麼是", "甚麼是", "何謂", "為什麼", "為何"][..],
+        ),
+        (
+            Intent::Create,
+            &["write", "draft", "design", "compose", "generate", "escribe", "redacta",
+              "diseña", "genera"][..],
+            &["撰寫", "草擬", "設計", "生成", "寫一"][..],
         ),
     ] {
         if starts_with_action(text, english, chinese) {
@@ -478,7 +501,7 @@ pub fn classify(request: &ChatRequest) -> RequestClassification {
         Disposition::Ready
     };
     RequestClassification {
-        version: 2,
+        version: 3,
         intent,
         context,
         reference_turn_index,
