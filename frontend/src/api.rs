@@ -8,7 +8,7 @@ use crate::util::{
     window,
 };
 
-const SESSION_STORAGE: &str = "veilgate-session";
+pub(crate) const SESSION_STORAGE: &str = "veilgate-session";
 const SSO_BROWSER_STORAGE: &str = "veilgate-sso-browser";
 pub const API_URL: &str = "/api";
 
@@ -107,8 +107,16 @@ pub fn save_session(session: Option<&Session>) {
     }
 }
 
+thread_local! {
+    static TAB_TOKEN: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+pub fn set_tab_session(session: Option<&Session>) {
+    TAB_TOKEN.with(|token| *token.borrow_mut() = session.map(|s| s.token.clone()));
+}
+
 pub fn token() -> Option<String> {
-    load_session().map(|s| s.token)
+    TAB_TOKEN.with(|token| token.borrow().clone())
 }
 
 pub fn signed_out_event() {

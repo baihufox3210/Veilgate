@@ -385,7 +385,8 @@ impl Store {
             }
         });
         let on_focus = self.clone();
-        let refresh = Closure::<dyn FnMut()>::new(move || on_focus.refresh());
+        let refresh_in_scope = Callback::new(move |()| on_focus.refresh());
+        let refresh = Closure::<dyn FnMut()>::new(move || refresh_in_scope.call(()));
         let _ =
             window().add_event_listener_with_callback("focus", refresh.as_ref().unchecked_ref());
         let _ = document()

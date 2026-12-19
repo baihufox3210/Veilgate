@@ -1,3 +1,4 @@
+use dioxus::dioxus_core::use_hook_with_cleanup;
 use dioxus::prelude::*;
 use wasm_bindgen::{closure::Closure, JsCast};
 use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement, HtmlImageElement};
@@ -38,7 +39,7 @@ pub fn AvatarCropper(
     let mut drag = use_signal(|| None::<((f64, f64), (f64, f64))>);
 
     let src = source.clone();
-    use_hook(move || {
+    use_hook_with_cleanup(move || {
         let element = HtmlImageElement::new().expect("image");
         let loaded = element.clone();
         let onload = Closure::<dyn FnMut()>::new(move || {
@@ -56,9 +57,11 @@ pub fn AvatarCropper(
         });
         element.set_onload(Some(onload.as_ref().unchecked_ref()));
         element.set_onerror(Some(onerror.as_ref().unchecked_ref()));
-        onload.forget();
-        onerror.forget();
         element.set_src(&src);
+        std::rc::Rc::new((element, onload, onerror))
+    }, |handlers| {
+        handlers.0.set_onload(None);
+        handlers.0.set_onerror(None);
     });
 
     let change_zoom = move |next: f64| {
