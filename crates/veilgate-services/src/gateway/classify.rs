@@ -234,7 +234,7 @@ fn intent(text: &str) -> Intent {
     for (kind, english, chinese) in [
         (
             Intent::Summarize,
-            &["summarize", "summarise", "write a summary", "resume", "haz un resumen"][..],
+            &["summarize", "summarise", "write a summary", "haz un resumen"][..],
             &["摘要", "總結", "整理重點"][..],
         ),
         (Intent::Translate, &["translate", "traduce", "traducir"][..], &["翻譯", "譯成"][..]),
