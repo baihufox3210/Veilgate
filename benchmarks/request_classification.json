@@ -2,6 +2,50 @@
   "name": "request-classification-v1",
   "cases": [
     {
+      "id": "full-conversation-ticket-history",
+      "messages": [
+        {"role": "user", "content": "工單 VG-528 先記成配送遲到。"},
+        {"role": "assistant", "content": "先等物流查明。"},
+        {"role": "user", "content": "請根據完整對話中最後確認的資訊，產生一個 JSON 物件。\n\n物流確認地址有誤，請以地址問題為準。"}
+      ],
+      "expected": {"context": "prior_conversation", "reference_turn_index": 1, "disposition": "ready", "requirements": []}
+    },
+    {
+      "id": "full-conversation-pasted-inline",
+      "messages": [
+        {"role": "user", "content": "請摘要完整對話。\n\n客戶：帳單已付款。\n客服：已確認付款入帳。"}
+      ],
+      "expected": {"intent": "summarize", "context": "standalone", "reference_turn_index": null, "disposition": "ready", "requirements": []}
+    },
+    {
+      "id": "conversation-source-before-final-action",
+      "messages": [
+        {"role": "user", "content": "退款尚未完成。"},
+        {"role": "assistant", "content": "已記下目前的退款狀態。"},
+        {"role": "user", "content": "請根據整段對話。\n請摘要工單狀態。"}
+      ],
+      "expected": {"intent": "summarize", "context": "prior_conversation", "reference_turn_index": 1, "disposition": "ready", "requirements": []}
+    },
+    {
+      "id": "full-conversation-english",
+      "messages": [
+        {"role": "system", "content": "Answer billing questions."},
+        {"role": "user", "content": "The customer saw a charge twice."},
+        {"role": "assistant", "content": "One entry is pending."},
+        {"role": "user", "content": "Please summarize the entire conversation."}
+      ],
+      "expected": {"intent": "summarize", "context": "prior_conversation", "reference_turn_index": 1, "disposition": "ready", "requirements": []}
+    },
+    {
+      "id": "full-conversation-mention-is-not-a-reference",
+      "messages": [
+        {"role": "user", "content": "請設計會員中心。"},
+        {"role": "assistant", "content": "可以先確認使用者角色。"},
+        {"role": "user", "content": "請解釋「根據完整對話」的英文意思。"}
+      ],
+      "expected": {"intent": "explain", "context": "standalone", "reference_turn_index": null, "disposition": "ready", "requirements": []}
+    },
+    {
       "id": "source-topic-is-not-the-action",
       "messages": [{"role": "user", "content": "Translate this Python error into Traditional Chinese.\n\nTraceback: billing@example.com"}],
       "expected": {"intent": "translate", "context": "standalone", "disposition": "ready", "requirements": []}

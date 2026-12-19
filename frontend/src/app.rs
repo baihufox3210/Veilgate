@@ -73,6 +73,7 @@ struct Ui {
     fallback_from: Signal<Option<Provider>>,
     injection_signals: Signal<Vec<String>>,
     privacy_view: Signal<Option<PrivacyView>>,
+    preview_omitted: Signal<Option<String>>,
     error: Signal<String>,
     view: Signal<View>,
     drawer_open: Signal<bool>,
@@ -561,6 +562,7 @@ async fn send_turn(
     ui.fallback_from.set(None);
     ui.injection_signals.set(Vec::new());
     ui.privacy_view.set(None);
+    ui.preview_omitted.set(None);
     ui.error.set(String::new());
 
     let log_id = random_hex(16);
@@ -640,6 +642,7 @@ async fn send_turn(
             let mut saved = result.clone();
             saved.routing.redactions = None;
             saved.upstream_preview = None;
+            saved.upstream_preview_omitted = None;
             if !tools.is_empty() {
                 saved.tools = Some(tools);
             }
@@ -647,6 +650,7 @@ async fn send_turn(
             ui.provider.set(Some(result.provider()));
             ui.model.set(result.model.clone());
             ui.pii.set(Some(PiiState::from_result(&result)));
+            ui.preview_omitted.set(result.upstream_preview_omitted.clone());
             ui.privacy_view.set(result.upstream_preview.clone().map(|upstream_text| PrivacyView {
                 upstream_text,
                 provider: result.routing.provider_name.clone().unwrap_or_else(|| result.provider.clone()),
@@ -748,6 +752,7 @@ pub fn App(
         fallback_from: use_signal(|| None),
         injection_signals: use_signal(Vec::new),
         privacy_view: use_signal(|| None),
+        preview_omitted: use_signal(|| None),
         error: use_signal(String::new),
         view: use_signal(|| View::Chat),
         drawer_open: use_signal(|| false),
@@ -1302,6 +1307,7 @@ pub fn App(
                         fallback_from: (ui.fallback_from)(),
                         injection_signals: (ui.injection_signals)(),
                         privacy_view: (ui.privacy_view)(),
+                        preview_omitted: (ui.preview_omitted)(),
                     }
                     MonitorPanel { conversations: conversations.clone(), phase, refresh_key: (ui.stats_version)(), log: (ui.request_log)(), on_clear_log: move |_| ui_mut.request_log.set(Vec::new()) }
                 }

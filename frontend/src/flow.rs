@@ -118,6 +118,18 @@ fn FlowBranch(provider: Option<Provider>, animated: bool) -> Element {
     }
 }
 
+fn preview_omitted_text(reason: Option<&str>) -> &'static str {
+    match reason {
+        Some("unchanged") => "Nothing in the last user message needed masking, so it was sent as written.",
+        Some("no_user_text") => "The last message is not user text, so there is no masked preview.",
+        Some("tools") => "Tool definitions were sent with this request, so the masked preview is not shown.",
+        Some("reasoning") => "Reasoning settings may change the upstream message, so the masked preview is not shown.",
+        Some("custom_messages") => "Custom upstream messages replaced the conversation, so the masked preview is not shown.",
+        Some("unsafe") => "The upstream text could still contain personal data, so the preview is hidden.",
+        _ => "No masked preview is available for the last user message.",
+    }
+}
+
 fn source_label(source: &str) -> &'static str {
     match source {
         "llm" => "LOCAL MODEL",
@@ -141,6 +153,7 @@ pub fn RequestFlow(
     fallback_from: Option<Provider>,
     injection_signals: Vec<String>,
     privacy_view: Option<PrivacyView>,
+    preview_omitted: Option<String>,
 ) -> Element {
     let busy = phase.busy();
     let analyzed = matches!(
@@ -274,7 +287,7 @@ pub fn RequestFlow(
                 PrivacyLens { view }
             } else if phase == Phase::Complete {
                 p {
-                    "No masked preview is available for the last user message."
+                    {preview_omitted_text(preview_omitted.as_deref())}
                     if let Some(provider) = provider {
                         " Final provider: {provider.name()}."
                     }

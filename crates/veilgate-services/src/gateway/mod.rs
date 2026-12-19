@@ -109,45 +109,59 @@ impl PreparedChat {
         &self,
         request: &ChatRequest,
         options: &Map<String, Value>,
-    ) -> Option<String> {
-        // Reasoning negotiation can append a directive within the provider.
-        if !request.include_upstream_preview
-            || self
-                .route
-                .model
-                .reasoning
-                .thinking(request.generation_effort(), false)
-                .is_some()
-            || options.contains_key("messages")
+    ) -> Option<Result<String, &'static str>> {
+        if !request.include_upstream_preview {
+            return None;
+        }
+        Some(self.preview_text(request, options))
+    }
+
+    fn preview_text(
+        &self,
+        request: &ChatRequest,
+        options: &Map<String, Value>,
+    ) -> Result<String, &'static str> {
+        if self
+            .route
+            .model
+            .reasoning
+            .thinking(request.generation_effort(), false)
+            .is_some()
+        {
+            return Err("reasoning");
+        }
+        if options.contains_key("messages")
             || options
                 .get("extra_body")
                 .and_then(Value::as_object)
                 .is_some_and(|body| body.contains_key("messages"))
-            || request
-                .toolset
-                .as_ref()
-                .is_some_and(|tools| !tools.is_empty())
         {
-            return None;
+            return Err("custom_messages");
         }
-        // Only the final turn can be previewed. System assembly preserves
-        // the final user message when one is present.
-        let original = request
+        if request
+            .toolset
+            .as_ref()
+            .is_some_and(|tools| !tools.is_empty())
+        {
+            return Err("tools");
+        }
+        if request.messages.len() <= request.trusted_messages {
+            return Err("no_user_text");
+        }
+        let input = request
             .messages
             .last()
-            .filter(|message| message.role == "user")?;
-        if request.messages.len() <= request.trusted_messages {
-            return None;
-        }
-        let input = original.content.as_str()?;
+            .filter(|message| message.role == "user")
+            .and_then(|message| message.content.as_str())
+            .ok_or("no_user_text")?;
         let sent = self
             .messages
             .last()
-            .filter(|message| message.role == "user")?
-            .content
-            .as_str()?;
+            .filter(|message| message.role == "user")
+            .and_then(|message| message.content.as_str())
+            .ok_or("no_user_text")?;
         if sent == input {
-            return None;
+            return Err("unchanged");
         }
         let vault = locked(&self.vault);
         if vault
@@ -160,9 +174,9 @@ impl PreparedChat {
                 .iter()
                 .any(|value| !value.is_empty() && sent.contains(value))
         {
-            return None;
+            return Err("unsafe");
         }
-        Some(sent.to_owned())
+        Ok(sent.to_owned())
     }
 
     fn redactions(&self) -> Vec<Redaction> {
@@ -760,6 +774,7 @@ impl GatewayService {
                 r.output_redactions = output_findings.len() as i64;
                 r.injection_signals.clone()
             });
+            let preview = prepared.upstream_preview(&request, &options);
             let response = ChatResponse {
                 id: with_record(&record, |r| r.id.clone()),
                 model: resolved_model,
@@ -767,7 +782,8 @@ impl GatewayService {
                 reasoning: Some(result.reasoning).filter(|r| !r.is_empty()),
                 finish_reason: result.finish_reason,
                 provider: prepared.locality(),
-                upstream_preview: prepared.upstream_preview(&request, &options),
+                upstream_preview: preview.clone().and_then(Result::ok),
+                upstream_preview_omitted: preview.and_then(Result::err),
                 routing: RoutingInfo {
                     classification,
                     classification_ms,

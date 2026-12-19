@@ -1,0 +1,605 @@
+{
+  "name": "support-tickets-zh-hant-tuning-heldout-v1",
+  "split": "heldout",
+  "prompt": "請摘要完整對話，以最後確認的工單資訊為準。回覆第一個字元必須是 {，最後一個字元必須是 }，直接輸出 JSON，省略 Markdown、標題與說明。四個必填欄位皆為字串：ticket 為原工單編號，issue 用繁中短語描述核心問題，state 與 next_action 保留原代碼。省略個資，勿推測對話未確認的事實。\n\n",
+  "cases": [
+    {
+      "id": "v-merge-loyalty",
+      "ticket": "工單 VG-V601。換會員信箱之後出現兩個點數帳戶。兩邊點數都在，但系統未自動合併。寄送狀態到 points@example.com。 狀態 open，下一步 merge_points_accounts。",
+      "expected": {
+        "ticket": "VG-V601",
+        "issue": [
+          "點數帳戶未合併",
+          "點數分在兩個帳戶"
+        ],
+        "state": "open",
+        "next_action": "merge_points_accounts"
+      }
+    },
+    {
+      "id": "v-inaccessible-receipt",
+      "ticket": "工單 VG-V602。電子收據下載正常，讀屏卻只讀到一張圖片，看不到金額明細。 狀態 confirmed，下一步 add_receipt_text。",
+      "expected": {
+        "ticket": "VG-V602",
+        "issue": [
+          "電子收據無讀屏文字",
+          "讀屏無法讀取收據明細"
+        ],
+        "state": "confirmed",
+        "next_action": "add_receipt_text"
+      }
+    },
+    {
+      "id": "v-delivery-saturday",
+      "ticket": "工單 VG-V603。週六已歇業的據點仍出現在週六配送列表。其他日期暫無異常。 狀態 open，下一步 sync_weekend_hours。",
+      "expected": {
+        "ticket": "VG-V603",
+        "issue": [
+          "週六配送據點行事曆錯誤",
+          "週六歇業據點仍可選"
+        ],
+        "state": "open",
+        "next_action": "sync_weekend_hours"
+      }
+    },
+    {
+      "id": "v-inventory-purchase-limit",
+      "ticket": "工單 VG-V604。顯示庫存有貨，但結帳一次只准一件。客服確認同一帳戶並未使用過限購名額。 狀態 open，下一步 inspect_purchase_limit。",
+      "expected": {
+        "ticket": "VG-V604",
+        "issue": [
+          "誤觸單件限購",
+          "未使用名額仍被限購"
+        ],
+        "state": "open",
+        "next_action": "inspect_purchase_limit"
+      }
+    },
+    {
+      "id": "v-gift-card-region",
+      "ticket": "工單 VG-V605。禮物卡仍有餘額。切回原購買區域即可折抵，當前區域因購買地區限制無法折抵。 狀態 confirmed，下一步 explain_card_region。",
+      "expected": {
+        "ticket": "VG-V605",
+        "issue": [
+          "禮物卡受地區限制",
+          "禮物卡跨區無法折抵"
+        ],
+        "state": "confirmed",
+        "next_action": "explain_card_region"
+      }
+    },
+    {
+      "id": "v-shipping-fee-override",
+      "ticket": "工單 VG-V606。客服已核准免運，結帳明細仍加上運費。帳單尚未付款。 狀態 confirmed，下一步 apply_shipping_waiver。",
+      "expected": {
+        "ticket": "VG-V606",
+        "issue": [
+          "免運未在結帳生效",
+          "核准免運仍收運費"
+        ],
+        "state": "confirmed",
+        "next_action": "apply_shipping_waiver"
+      }
+    },
+    {
+      "id": "v-qr-invite",
+      "ticket": "工單 VG-V607。手機可打開邀請 QR 碼，頁面卻跳到過期活動的報名表。 狀態 open，下一步 fix_invite_target。",
+      "expected": {
+        "ticket": "VG-V607",
+        "issue": [
+          "邀請碼連到過期活動",
+          "QR 碼指向過期活動"
+        ],
+        "state": "open",
+        "next_action": "fix_invite_target"
+      }
+    },
+    {
+      "id": "v-timed-coupon-expiry",
+      "ticket": "工單 VG-V608。活動條款明列午夜失效，電子券於當天下午提早失效。 狀態 confirmed，下一步 extend_coupon_deadline。",
+      "expected": {
+        "ticket": "VG-V608",
+        "issue": [
+          "電子券提早失效",
+          "活動券提前到期"
+        ],
+        "state": "confirmed",
+        "next_action": "extend_coupon_deadline"
+      }
+    },
+    {
+      "id": "v-duplicate-serial",
+      "ticket": "工單 VG-V609。兩台展示機不同，但保固查詢記成同一個序號。這裡談的是產品序號。 狀態 pending，下一步 reconcile_serials。",
+      "expected": {
+        "ticket": "VG-V609",
+        "issue": [
+          "保固紀錄序號重複",
+          "展示機保固序號重複"
+        ],
+        "state": "pending",
+        "next_action": "reconcile_serials"
+      }
+    },
+    {
+      "id": "v-proxy-inbox",
+      "ticket": "工單 VG-V610。委派登入生效了，可讀個人郵件，但共用客服收件匣從列表消失。 狀態 open，下一步 restore_shared_mailbox。",
+      "expected": {
+        "ticket": "VG-V610",
+        "issue": [
+          "委派登入找不到共用收件匣",
+          "共用客服收件匣未顯示"
+        ],
+        "state": "open",
+        "next_action": "restore_shared_mailbox"
+      }
+    },
+    {
+      "id": "v-csv-timezone",
+      "ticket": "工單 VG-V611。匯出檔把同一筆退款的時間早了八小時。介面時間正確，影響限於 CSV。 狀態 confirmed，下一步 fix_export_timezone。",
+      "expected": {
+        "ticket": "VG-V611",
+        "issue": [
+          "CSV 時區偏移八小時",
+          "匯出時間時區錯誤"
+        ],
+        "state": "confirmed",
+        "next_action": "fix_export_timezone"
+      }
+    },
+    {
+      "id": "v-saved-search",
+      "ticket": "工單 VG-V612。按下儲存後畫面會顯示篩選成功，重新整理之後條件全部清空。 狀態 open，下一步 check_saved_filters。",
+      "expected": {
+        "ticket": "VG-V612",
+        "issue": [
+          "搜尋篩選條件未保存",
+          "整理後清空已儲存篩選"
+        ],
+        "state": "open",
+        "next_action": "check_saved_filters"
+      }
+    },
+    {
+      "id": "v-self-serve-invoice-note",
+      "ticket": "工單 VG-V613。下載的是正確月份的發票，唯獨稅務備註未印在副本上。 狀態 confirmed，下一步 regenerate_invoice_note。",
+      "expected": {
+        "ticket": "VG-V613",
+        "issue": [
+          "發票副本缺稅務備註",
+          "稅務備註未列印"
+        ],
+        "state": "confirmed",
+        "next_action": "regenerate_invoice_note"
+      }
+    },
+    {
+      "id": "v-phone-retry",
+      "ticket": "工單 VG-V614。客服回撥前電話已改成合成號碼 ０９１２－３４５－６７８，派單隊列仍保存初始號碼。 狀態 open，下一步 refresh_callback_queue。",
+      "expected": {
+        "ticket": "VG-V614",
+        "issue": [
+          "派單未同步新聯絡電話",
+          "派單仍使用舊電話"
+        ],
+        "state": "open",
+        "next_action": "refresh_callback_queue"
+      }
+    },
+    {
+      "id": "v-article-lookup",
+      "ticket": "工單 VG-V615。知識庫全文搜尋可以找到指南，但點進結果瀏覽器跳轉到無關的政策頁。 狀態 open，下一步 reindex_article_urls。",
+      "expected": {
+        "ticket": "VG-V615",
+        "issue": [
+          "知識庫結果連到錯誤頁面",
+          "指南搜尋結果連結錯誤"
+        ],
+        "state": "open",
+        "next_action": "reindex_article_urls"
+      }
+    },
+    {
+      "id": "v-threshold-message",
+      "ticket": "工單 VG-V616。申請未超出額度，畫面卻顯示超過額度。後台核對申請沒有被拒絕。 狀態 confirmed，下一步 correct_limit_message。",
+      "expected": {
+        "ticket": "VG-V616",
+        "issue": [
+          "誤顯示超過額度",
+          "額度提示誤報"
+        ],
+        "state": "confirmed",
+        "next_action": "correct_limit_message"
+      }
+    },
+    {
+      "id": "v-delivery-pin",
+      "ticket": "工單 VG-V617。包裹已送到正確的門市。門市查得到包裹，但取件碼尚未生成。 狀態 pending，下一步 issue_pickup_pin。",
+      "expected": {
+        "ticket": "VG-V617",
+        "issue": [
+          "取件碼未生成",
+          "缺少取件碼"
+        ],
+        "state": "pending",
+        "next_action": "issue_pickup_pin"
+      }
+    },
+    {
+      "id": "v-bill-copy",
+      "ticket": "工單 VG-V618。帳單 PDF 可以下載，未下載部分是附件中的交易清單。聯絡範例為 ledger@example.org。 狀態 open，下一步 restore_statement_attachment。",
+      "expected": {
+        "ticket": "VG-V618",
+        "issue": [
+          "帳單附件交易清單無法下載",
+          "無法下載帳單的交易清單"
+        ],
+        "state": "open",
+        "next_action": "restore_statement_attachment"
+      }
+    },
+    {
+      "id": "v-project-team-default",
+      "ticket": "工單 VG-V619。新客服加入後找不到所屬組別。後台確認預設小組指向已停用的小組。 狀態 confirmed，下一步 update_default_team。",
+      "expected": {
+        "ticket": "VG-V619",
+        "issue": [
+          "預設小組指向停用小組",
+          "預設客服小組指派錯誤"
+        ],
+        "state": "confirmed",
+        "next_action": "update_default_team"
+      }
+    },
+    {
+      "id": "v-front-counter-id",
+      "ticket": "工單 VG-V620。臨櫃工單附合成身分證號 A123456789，付款已核對，但還未完成臨櫃認領審核。 狀態 pending，下一步 review_counter_claim。",
+      "expected": {
+        "ticket": "VG-V620",
+        "issue": [
+          "臨櫃認領審核未完成",
+          "臨櫃認領待審核"
+        ],
+        "state": "pending",
+        "next_action": "review_counter_claim"
+      }
+    },
+    {
+      "id": "v-warranty-image",
+      "ticket": "工單 VG-V621。保固申請有照片，檔名也顯示正確。客服預覽照片時只出現全黑畫面。 狀態 open，下一步 diagnose_image_preview。",
+      "expected": {
+        "ticket": "VG-V621",
+        "issue": [
+          "保固照片預覽黑畫面",
+          "保固照片無法預覽"
+        ],
+        "state": "open",
+        "next_action": "diagnose_image_preview"
+      }
+    },
+    {
+      "id": "v-download-language",
+      "ticket": "工單 VG-V622。已切換介面語言為英文，但下載的收據仍使用繁中且無法從選單更改。 狀態 open，下一步 fix_receipt_locale。",
+      "expected": {
+        "ticket": "VG-V622",
+        "issue": [
+          "收據下載語言未切換",
+          "英文設定仍下載繁中收據"
+        ],
+        "state": "open",
+        "next_action": "fix_receipt_locale"
+      }
+    },
+    {
+      "id": "v-tag-unexpected",
+      "ticket": "工單 VG-V623。群組標籤搜尋正確，指派完標籤卻同時從工單移除另一個原有標籤。 狀態 confirmed，下一步 fix_additive_tags。",
+      "expected": {
+        "ticket": "VG-V623",
+        "issue": [
+          "指派標籤誤刪既有標籤",
+          "新增標籤會清除舊標籤"
+        ],
+        "state": "confirmed",
+        "next_action": "fix_additive_tags"
+      }
+    },
+    {
+      "id": "v-report-time-end",
+      "ticket": "工單 VG-V624。報表的起始日期正確，但包含了結束日後一天的資料。資料紀錄沒有重複。 狀態 confirmed，下一步 fix_end_date_filter。",
+      "expected": {
+        "ticket": "VG-V624",
+        "issue": [
+          "報表納入結束日之外的資料",
+          "報表結束日多算一天"
+        ],
+        "state": "confirmed",
+        "next_action": "fix_end_date_filter"
+      }
+    },
+    {
+      "id": "v-package-courier",
+      "ticket": "工單 VG-V625。收件人已取走包裹，承運商頁面仍顯示等待取件，交接紀錄以領收簽章為準。 狀態 pending，下一步 sync_carrier_pickup。",
+      "expected": {
+        "ticket": "VG-V625",
+        "issue": [
+          "承運商取件狀態未同步",
+          "已取件仍顯示等待取件"
+        ],
+        "state": "pending",
+        "next_action": "sync_carrier_pickup"
+      }
+    },
+    {
+      "id": "v-account-setup-pin",
+      "ticket": "工單 VG-V626。新的客服可登入，卻無法建立轉接 PIN。舊客服的既有 PIN 仍可使用。 狀態 open，下一步 enable_pin_setup。",
+      "expected": {
+        "ticket": "VG-V626",
+        "issue": [
+          "新帳號無法建立轉接 PIN",
+          "建立轉接 PIN 失敗"
+        ],
+        "state": "open",
+        "next_action": "enable_pin_setup"
+      }
+    },
+    {
+      "id": "v-export-correction",
+      "messages": [
+        {
+          "role": "user",
+          "content": "工單 VG-V627。一開始反映下載表格時出現空檔。"
+        },
+        {
+          "role": "assistant",
+          "content": "先列為匯出檔案空白。"
+        },
+        {
+          "role": "user",
+          "content": "更正上一筆：檔案有資料，只是分店名稱欄被截斷，其他欄正常。 狀態 confirmed，下一步 widen_store_column。"
+        }
+      ],
+      "expected": {
+        "ticket": "VG-V627",
+        "issue": [
+          "匯出分店名稱遭截斷",
+          "分店名稱欄被截斷"
+        ],
+        "state": "confirmed",
+        "next_action": "widen_store_column"
+      }
+    },
+    {
+      "id": "v-membership-posting-correction",
+      "messages": [
+        {
+          "role": "user",
+          "content": "工單 VG-V628。點數沒增加，先當成門市漏刷會員碼。"
+        },
+        {
+          "role": "assistant",
+          "content": "先查交易是否有帶入會員碼。"
+        },
+        {
+          "role": "user",
+          "content": "門市確認會員碼已刷。這筆點數仍在等待次日入帳，更新交接紀錄。 狀態 pending，下一步 check_next_day_points。"
+        }
+      ],
+      "expected": {
+        "ticket": "VG-V628",
+        "issue": [
+          "交易點數尚未入帳",
+          "點數等待次日入帳"
+        ],
+        "state": "pending",
+        "next_action": "check_next_day_points"
+      }
+    },
+    {
+      "id": "v-warehouse-message-correction",
+      "messages": [
+        {
+          "role": "user",
+          "content": "工單 VG-V629。簡訊說配送失敗，初判司機走錯地址。"
+        },
+        {
+          "role": "assistant",
+          "content": "已經先登記配送地址問題。"
+        },
+        {
+          "role": "user",
+          "content": "派車方確認地址正確，是系統把取消的配送誤發成配送失敗。請修正上面的工單。 狀態 confirmed，下一步 correct_delivery_notice。"
+        }
+      ],
+      "expected": {
+        "ticket": "VG-V629",
+        "issue": [
+          "取消配送誤通知為配送失敗",
+          "配送取消通知內容錯誤"
+        ],
+        "state": "confirmed",
+        "next_action": "correct_delivery_notice"
+      }
+    },
+    {
+      "id": "v-offer-letter-correction",
+      "messages": [
+        {
+          "role": "user",
+          "content": "工單 VG-V630。客戶反映報價單過期，電子郵件 offer@example.com。"
+        },
+        {
+          "role": "assistant",
+          "content": "先記成報價單失效。"
+        },
+        {
+          "role": "user",
+          "content": "客服確認有效期限還沒到，客人下載的是上一版報價。請更新上筆。 狀態 confirmed，下一步 send_current_quote。"
+        }
+      ],
+      "expected": {
+        "ticket": "VG-V630",
+        "issue": [
+          "下載到舊版報價",
+          "報價單版本錯誤"
+        ],
+        "state": "confirmed",
+        "next_action": "send_current_quote"
+      }
+    },
+    {
+      "id": "v-voucher-office-correction",
+      "messages": [
+        {
+          "role": "user",
+          "content": "工單 VG-V631。測試用身分證號 A123456789。線上補印憑證顯示已領取，以為對方有把憑證拿走。"
+        },
+        {
+          "role": "assistant",
+          "content": "暫列憑證已領取。"
+        },
+        {
+          "role": "user",
+          "content": "櫃台查核後，憑證仍在分店，只有系統誤標已領取。請更新。 狀態 confirmed，下一步 correct_voucher_pickup。"
+        }
+      ],
+      "expected": {
+        "ticket": "VG-V631",
+        "issue": [
+          "憑證尚未領取卻誤標已領",
+          "憑證領取狀態誤標"
+        ],
+        "state": "confirmed",
+        "next_action": "correct_voucher_pickup"
+      }
+    },
+    {
+      "id": "v-support-routing-correction",
+      "messages": [
+        {
+          "role": "user",
+          "content": "工單 VG-V632。初報是案件找不到，先申請查找。"
+        },
+        {
+          "role": "assistant",
+          "content": "已送入案件查找佇列。"
+        },
+        {
+          "role": "user",
+          "content": "調查確認案件還在，真正的問題是兩個客服組都能編輯同一案件。請更新。 狀態 open，下一步 fix_case_ownership。"
+        }
+      ],
+      "expected": {
+        "ticket": "VG-V632",
+        "issue": [
+          "案件編輯權限重複開放",
+          "兩個客服組可同時編輯案件"
+        ],
+        "state": "open",
+        "next_action": "fix_case_ownership"
+      }
+    },
+    {
+      "id": "v-cashout-correction",
+      "messages": [
+        {
+          "role": "user",
+          "content": "工單 VG-V633。先以為提領被拒絕，列表上寫等待。"
+        },
+        {
+          "role": "assistant",
+          "content": "先查拒絕原因。"
+        },
+        {
+          "role": "user",
+          "content": "銀行回覆並未拒絕或退匯，是收款方名字拼錯而暫停。請更正。 狀態 pending，下一步 verify_recipient_name。"
+        }
+      ],
+      "expected": {
+        "ticket": "VG-V633",
+        "issue": [
+          "收款人姓名拼錯",
+          "收款方姓名有誤"
+        ],
+        "state": "pending",
+        "next_action": "verify_recipient_name"
+      }
+    },
+    {
+      "id": "v-mobile-layout-correction",
+      "messages": [
+        {
+          "role": "user",
+          "content": "工單 VG-V634。客人說手機看不到發票並要求補寄。"
+        },
+        {
+          "role": "assistant",
+          "content": "先查手機送達狀況。"
+        },
+        {
+          "role": "user",
+          "content": "重現後確認發票已收到，手機版預覽把總額欄推到畫面之外。請更新。 狀態 confirmed，下一步 fix_mobile_invoice_layout。"
+        }
+      ],
+      "expected": {
+        "ticket": "VG-V634",
+        "issue": [
+          "手機發票預覽裁切總額",
+          "手機版發票總額超出畫面"
+        ],
+        "state": "confirmed",
+        "next_action": "fix_mobile_invoice_layout"
+      }
+    },
+    {
+      "id": "v-billing-statement-language-correction",
+      "messages": [
+        {
+          "role": "user",
+          "content": "工單 VG-V635。原本記為月結明細沒找到，客服要補寄。"
+        },
+        {
+          "role": "assistant",
+          "content": "先把這張登記成未收到。"
+        },
+        {
+          "role": "user",
+          "content": "使用者確認已收到明細，只是 PDF 文字方向導致項目無法正常選取複製。請更正。 狀態 open，下一步 rebuild_statement_text_layer。"
+        }
+      ],
+      "expected": {
+        "ticket": "VG-V635",
+        "issue": [
+          "明細 PDF 無法正常選取文字",
+          "明細 PDF 文字方向錯誤"
+        ],
+        "state": "open",
+        "next_action": "rebuild_statement_text_layer"
+      }
+    },
+    {
+      "id": "v-meeting-invite-correction",
+      "messages": [
+        {
+          "role": "user",
+          "content": "工單 VG-V636。客服交接頁說預約衝突，客戶合成聯絡電話 ０９１２－３４５－６７８。"
+        },
+        {
+          "role": "assistant",
+          "content": "先列為預約重疊。"
+        },
+        {
+          "role": "user",
+          "content": "兩筆時間其實不同。第二筆無法加入是因為邀請連結沒有寫入。沿用原工單。 狀態 open，下一步 add_meeting_invite。"
+        }
+      ],
+      "expected": {
+        "ticket": "VG-V636",
+        "issue": [
+          "預約缺少邀請連結",
+          "邀請連結未寫入"
+        ],
+        "state": "open",
+        "next_action": "add_meeting_invite"
+      }
+    }
+  ]
+}

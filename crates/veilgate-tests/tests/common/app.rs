@@ -19,6 +19,10 @@ impl Stack {
     }
 
     pub async fn measured_cloud() -> Self {
+        Self::measured_cloud_with_keep_local(&[]).await
+    }
+
+    pub async fn measured_cloud_with_keep_local(never_cloud: &[&str]) -> Self {
         Self::with_routing(&[], |local, cloud| Some(serde_json::json!({
             "providers": [
                 {"name": "local", "locality": "local", "base_url": format!("{}/v1", local.uri()),
@@ -28,6 +32,7 @@ impl Stack {
             ],
             "defaults": {"local": {"provider": "local"}, "cloud": {"provider": "cloud"}},
             "analysis": {"provider": "local"},
+            "privacy": {"never_cloud": never_cloud},
             "measured_auto": {
                 "min_samples": 3, "min_quality": 0.9, "max_first_text_p95_ms": 500,
                 "profiles": [

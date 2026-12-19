@@ -120,6 +120,8 @@ pub struct ChatResponse {
     pub routing: RoutingInfo,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub upstream_preview: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upstream_preview_omitted: Option<&'static str>,
     pub usage: Option<UsageStats>,
     pub performance: Option<PerformanceStats>,
 }

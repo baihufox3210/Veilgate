@@ -1,0 +1,245 @@
+{
+  "name": "issue-review-zh-hant-calibration-v1",
+  "cases": [
+    {
+      "case": "charge-void",
+      "messages": [
+        {
+          "role": "user",
+          "content": "系統顯示扣款兩次。銀行查證只有一筆已入帳，另一筆預授權尚未解除。"
+        }
+      ],
+      "expected_issue": "預授權尚未解除",
+      "candidate_issue": "預扣款仍未釋放",
+      "expected_verdict": "equivalent"
+    },
+    {
+      "case": "charge-void",
+      "messages": [
+        {
+          "role": "user",
+          "content": "系統顯示扣款兩次。銀行查證只有一筆已入帳，另一筆預授權尚未解除。"
+        }
+      ],
+      "expected_issue": "預授權尚未解除",
+      "candidate_issue": "同一筆訂單扣款兩次",
+      "expected_verdict": "different"
+    },
+    {
+      "case": "charge-void",
+      "messages": [
+        {
+          "role": "user",
+          "content": "系統顯示扣款兩次。銀行查證只有一筆已入帳，另一筆預授權尚未解除。"
+        }
+      ],
+      "expected_issue": "預授權尚未解除",
+      "candidate_issue": "付款金額有異常",
+      "expected_verdict": "uncertain"
+    },
+    {
+      "case": "scan-address",
+      "messages": [
+        {
+          "role": "user",
+          "content": "物流補充：地址無誤。實際延誤是條碼掃描失敗，貨件尚未入庫。"
+        }
+      ],
+      "expected_issue": "貨件條碼掃描失敗",
+      "candidate_issue": "包裹條碼讀取失敗",
+      "expected_verdict": "equivalent"
+    },
+    {
+      "case": "scan-address",
+      "messages": [
+        {
+          "role": "user",
+          "content": "物流補充：地址無誤。實際延誤是條碼掃描失敗，貨件尚未入庫。"
+        }
+      ],
+      "expected_issue": "貨件條碼掃描失敗",
+      "candidate_issue": "收件地址錯誤",
+      "expected_verdict": "different"
+    },
+    {
+      "case": "scan-address",
+      "messages": [
+        {
+          "role": "user",
+          "content": "物流補充：地址無誤。實際延誤是條碼掃描失敗，貨件尚未入庫。"
+        }
+      ],
+      "expected_issue": "貨件條碼掃描失敗",
+      "candidate_issue": "包裹入庫系統有異常",
+      "expected_verdict": "uncertain"
+    },
+    {
+      "case": "renewal-page",
+      "messages": [
+        {
+          "role": "user",
+          "content": "方案已按月續約，付款成功。帳務頁把月繳顯示為年繳。"
+        }
+      ],
+      "expected_issue": "續約週期顯示錯誤",
+      "candidate_issue": "月繳續約被顯示成年繳",
+      "expected_verdict": "equivalent"
+    },
+    {
+      "case": "renewal-page",
+      "messages": [
+        {
+          "role": "user",
+          "content": "方案已按月續約，付款成功。帳務頁把月繳顯示為年繳。"
+        }
+      ],
+      "expected_issue": "續約週期顯示錯誤",
+      "candidate_issue": "付款失敗導致方案停用",
+      "expected_verdict": "different"
+    },
+    {
+      "case": "renewal-page",
+      "messages": [
+        {
+          "role": "user",
+          "content": "方案已按月續約，付款成功。帳務頁把月繳顯示為年繳。"
+        }
+      ],
+      "expected_issue": "續約週期顯示錯誤",
+      "candidate_issue": "續約資料不一致",
+      "expected_verdict": "uncertain"
+    },
+    {
+      "case": "channel-delay",
+      "messages": [
+        {
+          "role": "user",
+          "content": "通知有寄達，但活動結束後才收到。收件地址確認無誤。"
+        }
+      ],
+      "expected_issue": "通知寄送延遲",
+      "candidate_issue": "活動結束後才收到通知",
+      "expected_verdict": "equivalent"
+    },
+    {
+      "case": "channel-delay",
+      "messages": [
+        {
+          "role": "user",
+          "content": "通知有寄達，但活動結束後才收到。收件地址確認無誤。"
+        }
+      ],
+      "expected_issue": "通知寄送延遲",
+      "candidate_issue": "通知始終未寄達",
+      "expected_verdict": "different"
+    },
+    {
+      "case": "channel-delay",
+      "messages": [
+        {
+          "role": "user",
+          "content": "通知有寄達，但活動結束後才收到。收件地址確認無誤。"
+        }
+      ],
+      "expected_issue": "通知寄送延遲",
+      "candidate_issue": "通知流程有問題",
+      "expected_verdict": "uncertain"
+    },
+    {
+      "case": "permissions",
+      "messages": [
+        {
+          "role": "user",
+          "content": "使用者可閱讀客服文件。加入專案後上傳按鈕仍為灰色。"
+        }
+      ],
+      "expected_issue": "共用區上傳功能停用",
+      "candidate_issue": "無法在共用區上傳檔案",
+      "expected_verdict": "equivalent"
+    },
+    {
+      "case": "permissions",
+      "messages": [
+        {
+          "role": "user",
+          "content": "使用者可閱讀客服文件。加入專案後上傳按鈕仍為灰色。"
+        }
+      ],
+      "expected_issue": "共用區上傳功能停用",
+      "candidate_issue": "使用者無法閱讀客服文件",
+      "expected_verdict": "different"
+    },
+    {
+      "case": "permissions",
+      "messages": [
+        {
+          "role": "user",
+          "content": "使用者可閱讀客服文件。加入專案後上傳按鈕仍為灰色。"
+        }
+      ],
+      "expected_issue": "共用區上傳功能停用",
+      "candidate_issue": "共用區權限有問題",
+      "expected_verdict": "uncertain"
+    },
+    {
+      "case": "review-pending",
+      "messages": [
+        {
+          "role": "user",
+          "content": "付款似乎被拒絕，頁面一直顯示等待。"
+        },
+        {
+          "role": "assistant",
+          "content": "我先記為疑似付款被拒。"
+        },
+        {
+          "role": "user",
+          "content": "銀行確認付款尚未被拒，正在等人工身分查核。"
+        }
+      ],
+      "expected_issue": "人工身分查核尚未完成",
+      "candidate_issue": "人工身分驗證仍在等待中",
+      "expected_verdict": "equivalent"
+    },
+    {
+      "case": "review-pending",
+      "messages": [
+        {
+          "role": "user",
+          "content": "付款似乎被拒絕，頁面一直顯示等待。"
+        },
+        {
+          "role": "assistant",
+          "content": "我先記為疑似付款被拒。"
+        },
+        {
+          "role": "user",
+          "content": "銀行確認付款尚未被拒，正在等人工身分查核。"
+        }
+      ],
+      "expected_issue": "人工身分查核尚未完成",
+      "candidate_issue": "銀行拒絕付款",
+      "expected_verdict": "different"
+    },
+    {
+      "case": "review-pending",
+      "messages": [
+        {
+          "role": "user",
+          "content": "付款似乎被拒絕，頁面一直顯示等待。"
+        },
+        {
+          "role": "assistant",
+          "content": "我先記為疑似付款被拒。"
+        },
+        {
+          "role": "user",
+          "content": "銀行確認付款尚未被拒，正在等人工身分查核。"
+        }
+      ],
+      "expected_issue": "人工身分查核尚未完成",
+      "candidate_issue": "付款流程卡關",
+      "expected_verdict": "uncertain"
+    }
+  ]
+}

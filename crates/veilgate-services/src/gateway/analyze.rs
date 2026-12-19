@@ -117,7 +117,7 @@ impl GatewayService {
         let use_evidence = engine.measured_auto.is_some();
         let semantic_input = (mode != AnalysisMode::Rules
             && classification.context != Context::MissingReference
-            && (classification.intent == Intent::Unknown || mode == AnalysisMode::Llm || use_evidence))
+            && (classification.intent == Intent::Unknown || mode == AnalysisMode::Llm))
             .then(|| intent_input(request, classification));
         let semantic_cache_key = semantic_input.as_ref().map(|input| {
             format!("semantic-intent:v2\0{}", serde_json::json!([latest, input]))

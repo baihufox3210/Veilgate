@@ -227,6 +227,74 @@ async fn ticket_preview_matches_mock_provider_requests() {
 }
 
 #[tokio::test]
+async fn the_same_billing_ticket_shows_cloud_policy_and_fallback_routes() {
+    let prompt = "Draft a billing support handoff for VG-DEMO-1: the customer reports a duplicate charge. Contact alex@example.com. Next: reconcile.";
+    let masked = prompt.replace("alex@example.com", "[EMAIL_1]");
+    let mock_answer = "VG-DEMO-1: Duplicate charge. Next: reconcile. Contact [EMAIL_1].";
+    let restored = mock_answer.replace("[EMAIL_1]", "alex@example.com");
+    for (scenario, keep_local, outage) in [
+        ("normal", false, false),
+        ("policy", true, false),
+        ("fallback", false, true),
+    ] {
+        let never_cloud: &[&str] = if keep_local { &["email"] } else { &[] };
+        let stack = Stack::measured_cloud_with_keep_local(never_cloud).await;
+        mount_analysis(&stack.local).await;
+        mount_answer(&stack.local, mock_answer).await;
+        if outage {
+            mount_status(&stack.cloud, 500, json!({"error": {"message": "simulated outage"}})).await;
+        } else {
+            mount_answer(&stack.cloud, mock_answer).await;
+        }
+
+        let selection = if keep_local { "cloud" } else { "auto" };
+        let result: Value = stack
+            .http
+            .post(stack.url("/v1/veilgate/chat"))
+            .json(&json!({
+                "provider_selection": selection,
+                "include_upstream_preview": true,
+                "messages": [{"role": "user", "content": prompt}],
+            }))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let provider = if keep_local || outage { "local" } else { "cloud" };
+        let cloud = generations(&stack.cloud).await;
+        let local = generations(&stack.local).await;
+        assert_eq!(cloud.len(), usize::from(!keep_local), "{scenario}");
+        assert_eq!(local.len(), usize::from(keep_local || outage), "{scenario}");
+        assert_eq!(result["provider"], provider, "{scenario}");
+        assert_eq!(result["content"], restored, "{scenario}");
+        assert_eq!(result["upstream_preview"], masked, "{scenario}");
+        let expected_fallback = if outage { json!("cloud") } else { Value::Null };
+        assert_eq!(result["routing"]["fallback_from"], expected_fallback);
+        if keep_local {
+            assert_eq!(result["routing"]["rule"], "privacy.never_cloud");
+        }
+        for request in cloud.iter().chain(&local) {
+            assert!(
+                !request.to_string().contains("alex@example.com"),
+                "{scenario}"
+            );
+            let last_message = request["messages"].as_array().unwrap().last().unwrap();
+            assert_eq!(last_message["content"], masked);
+        }
+        println!("{}", json!({
+            "scenario": scenario, "input": prompt, "preview": result["upstream_preview"],
+            "answer": result["content"], "selection": selection, "provider": provider,
+            "rule": result["routing"]["rule"], "fallback_from": result["routing"]["fallback_from"],
+            "cloud_calls": cloud.len(), "local_calls": local.len(),
+        }));
+    }
+}
+
+#[tokio::test]
 async fn preview_tracks_explicit_provider_and_overlapping_data() {
     const EMAIL: &str = "0912-345-678@example.com";
     const PHONE: &str = "０９１２-３４５-６７８";
@@ -275,12 +343,15 @@ async fn preview_is_omitted_for_unmasked_input_and_history() {
     mount_analysis(&stack.local).await;
     mount_answer(&stack.local, "Ticket received").await;
 
-    for messages in [
-        json!([{"role": "user", "content": "Check ticket status"}]),
-        json!([
-            {"role": "user", "content": "Check the ticket for alex@example.com today"},
-            {"role": "assistant", "content": "Ticket received"}
-        ]),
+    for (messages, reason) in [
+        (json!([{"role": "user", "content": "Check ticket status"}]), "unchanged"),
+        (
+            json!([
+                {"role": "user", "content": "Check the ticket for alex@example.com today"},
+                {"role": "assistant", "content": "Ticket received"}
+            ]),
+            "no_user_text",
+        ),
     ] {
         let response = stack
             .http
@@ -293,6 +364,7 @@ async fn preview_is_omitted_for_unmasked_input_and_history() {
         let body: Value = response.json().await.unwrap();
         assert_eq!(body["provider"], "local");
         assert!(body.get("upstream_preview").is_none());
+        assert_eq!(body["upstream_preview_omitted"], reason);
     }
 }
 
@@ -322,7 +394,7 @@ async fn shadow_classification_is_consistent_and_does_not_change_routing() {
         for (field, expected) in case["expected"].as_object().unwrap() {
             assert_eq!(&classification[field], expected, "{}: {field}", case["id"]);
         }
-        assert_eq!(classification["version"], 5);
+        assert_eq!(classification["version"], 6);
         assert!(
             classification["context_chars"].as_u64().unwrap()
                 >= classification["current_user_chars"].as_u64().unwrap()
@@ -488,7 +560,7 @@ async fn evidence_routing_uses_quality_profiles_and_keeps_policy_and_manual_prio
         Some(json!({
             "providers": [
                 {"name": "local", "locality": "local", "base_url": format!("{}/v1", local.uri()),
-                 "models": [{"id": "qwen"}]},
+                 "models": [{"id": "qwen"}, {"id": "local-structured"}]},
                 {"name": "cloud", "locality": "cloud", "base_url": format!("{}/v1", cloud.uri()),
                  "api_key": "cloud-secret", "models": [{"id": "pro"}]}
             ],
@@ -501,7 +573,11 @@ async fn evidence_routing_uses_quality_profiles_and_keeps_policy_and_manual_prio
                     {"intent": "compare", "provider": "local", "model": "qwen", "samples": 4,
                      "quality": 0.75, "generation_cost_usd": 0.01, "first_text_p95_ms": 250, "max_context_chars": 2000},
                     {"intent": "compare", "provider": "cloud", "model": "pro", "samples": 4,
-                     "quality": 1.0, "generation_cost_usd": 0.02, "first_text_p95_ms": 200, "max_context_chars": 2000}
+                     "quality": 1.0, "generation_cost_usd": 0.02, "first_text_p95_ms": 200, "max_context_chars": 2000},
+                    {"intent": "extract", "provider": "local", "model": "local-structured", "samples": 4,
+                     "quality": 0.95, "generation_cost_usd": 0.01, "first_text_p95_ms": 200, "max_context_chars": 2000},
+                    {"intent": "extract", "provider": "cloud", "model": "pro", "samples": 4,
+                     "quality": 0.96, "generation_cost_usd": 0.005, "first_text_p95_ms": 190, "max_context_chars": 2000}
                 ]
             }
         }))
@@ -517,12 +593,14 @@ async fn evidence_routing_uses_quality_profiles_and_keeps_policy_and_manual_prio
         .with_priority(1)
         .mount(&stack.local)
         .await;
+    mount_analysis(&stack.local).await;
     mount_answer(&stack.local, "Local response").await;
     mount_answer(&stack.cloud, "Cloud response").await;
 
     for (model, prompt, expected, rule) in [
         ("veilgate-auto", "Compare apples and pears.", "cloud", Some("auto.evidence")),
-        ("veilgate-auto", "Compare plans for agent@example.com.", "local", Some("auto.evidence_default")),
+        ("veilgate-auto", "Compare plans for agent@example.com.", "local", Some("privacy.never_cloud")),
+        ("veilgate-auto", "Extract the ticket for agent@example.com.", "local", Some("privacy.never_cloud")),
         ("veilgate-auto", "Translate the following sentence.", "local", Some("auto.evidence_default")),
         ("veilgate-auto", "Apples versus pears?", "local", Some("auto.evidence_default")),
         ("veilgate-local", "Compare apples and pears.", "local", None),
@@ -544,10 +622,20 @@ async fn evidence_routing_uses_quality_profiles_and_keeps_policy_and_manual_prio
             let classification = &body["veilgate"]["routing"]["classification"];
             assert_eq!(classification["intent"], "translate");
             assert_eq!(classification["intent_source"], "rules");
+            assert!(classification.get("model_intent").is_none());
+        }
+        if prompt == "Extract the ticket for agent@example.com." {
+            let requests = generations(&stack.local).await;
+            assert_eq!(requests.last().unwrap()["model"], "local-structured");
         }
     }
     let requests = received(&stack.cloud).await;
     assert_eq!(requests.len(), 1);
+    let semantic_calls: Vec<_> = received(&stack.local).await.into_iter()
+        .filter(|request| request["messages"].to_string().contains("semantic_intent"))
+        .collect();
+    assert_eq!(semantic_calls.len(), 1);
+    assert!(semantic_calls[0]["messages"].to_string().contains("Apples versus pears?"));
 }
 
 #[tokio::test]

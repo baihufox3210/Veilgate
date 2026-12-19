@@ -104,6 +104,12 @@ impl RuleEngine {
             )));
         }
         let route = self.choose(selection, model)?;
+        let auto_can_use_cloud = selection == Selection::Auto
+            && model.is_none_or(str::is_empty)
+            && self.config.defaults.cloud.is_some();
+        if route.locality() == Locality::Local && !auto_can_use_cloud {
+            return Ok(route);
+        }
         let mut blocked: Vec<&str> = self
             .config
             .privacy
@@ -114,15 +120,19 @@ impl RuleEngine {
             .collect();
         blocked.sort_unstable();
         blocked.dedup();
-        if route.locality() == Locality::Cloud && !blocked.is_empty() {
-            let local = self.local_default()?;
-            return Ok(Route {
-                reason: format!("Contains {}; policy keeps it local.", blocked.join(", ")),
-                rule: Some("privacy.never_cloud".into()),
-                ..local
-            });
+        if blocked.is_empty() {
+            return Ok(route);
         }
-        Ok(route)
+        let local = if route.locality() == Locality::Cloud {
+            self.local_default()?
+        } else {
+            route
+        };
+        Ok(Route {
+            reason: format!("Contains {}; policy keeps it local.", blocked.join(", ")),
+            rule: Some("privacy.never_cloud".into()),
+            ..local
+        })
     }
 
     fn choose(

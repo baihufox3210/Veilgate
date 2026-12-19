@@ -66,9 +66,78 @@ python3 benchmarks/compare.py \
 
 初賽上游對照使用同一則合成工單。單輪與雲端 HTTP 500 案例，最新使用者訊息中的郵件變為 `[EMAIL_1]`，本地備援沿用雲端嘗試的遮罩訊息。多輪案例的歷史聯絡郵件變為 `[EMAIL_1]`，最新使用者訊息使用 `[EMAIL_2]`。測試掃描完整模擬雲端請求並檢查兩個原始郵件值皆未出現。逐字對照取最新使用者訊息，佔位符說明與歷史訊息另外由 gateway 組裝。
 
+### 擴充資料與模型嘗試紀錄
+
+[30 張繁中開發工單](support_tickets_zh_hant_tuning.json)沿用原 6 張並新增 24 張。[36 張繁中保留工單](support_tickets_zh_hant_tuning_heldout.json)為全新工單，包含 26 張單輪、10 張多輪，涵蓋肯定與否定、時間、範圍、歷史修正及限定本地政策。兩份資料共用同一提示詞。舊資料集和報告保留供重跑。
+
+開發時以 `--fixture benchmarks/support_tickets_zh_hant_tuning.json` 選模型門檻。凍結提示詞與路由設定後，再以 `--fixture benchmarks/support_tickets_zh_hant_tuning_heldout.json` 驗證。兩組各跑一輪、額外暖機為零時，分別有 90 和 108 次請求。
+
+逐筆結果的 `gateway_analysis_ms` 來自 Gateway 分析事件。`generation_attempts` 依客戶端收到的生成、備援與結束事件記錄上游嘗試，時間包含傳輸與串流開銷。一次 Gateway 嘗試可以包含 provider 內部重試。只有已知的最終生成用量與成本估算會填入該次嘗試，故障嘗試費用未取得時保留缺值。斷路器已開啟、跳過的路由不列為生成嘗試。
+
+**開發集實跑。** 在隔離 release Gateway 使用 `qwen4-abliterated` 與 `claude-haiku-5-5`，Hybrid 分析，合成 ID 限定本地，無重試，一輪且無額外暖機。90 次都得到可解析 JSON，指定雲端有 3 次政策改派。全樣本嚴格可用摘要為本地 14／30、指定雲端 7／30、Auto 14／30。Claude Code 將 38 筆去重的表外描述全判為等價，三組複核後皆為 30／30。27 個共同輪次的客戶端首段 p95 為本地 1.29 秒、指定雲端 3.60 秒、Auto 1.70 秒。先延續既有 Auto 設定進入保留集。
+
+**保留集實跑。** 以 `35c6452` 加上分類第 6 版與政策理由修正的 release binary（SHA-256 `5192323b8547cb481e481402c8ee991bc706dd1c3b0e816a2bef8c99226e3d0b`），沿用開發集凍結的 Auto 設定，上游逾時 35 秒、無重試，36 張工單三組各一輪，共 108 次。指定雲端有 2 次政策改派本地。指定雲端與 Auto 各有 1 次在生成開始前收到 `GatewayError`，留在全樣本分母，無法歸因給生成模型，因此不計入 profile 品質。直接比較保留 32 個共同輪次。
+
+| 模式 | JSON 可解析 | 全樣本嚴格 → 複核可用摘要 | 32 個共同輪次嚴格 → 複核 | 共同輪次首段 p50／p95 | 共同輪次總延遲 p50／p95 |
+|---|---:|---:|---:|---:|---:|
+| 本地 | 36／36 | 1／36 → 31／36 | 0／32 → 27／32 | 0.71／1.21 s | 0.99／1.52 s |
+| 指定雲端 | 35／36 | 1／36 → 33／36 | 0／32 → 30／32 | 2.66／4.07 s | 2.89／4.15 s |
+| Auto | 35／36 | 1／36 → 31／36 | 0／32 → 28／32 | 0.81／1.96 s | 1.08／2.22 s |
+
+Auto 的 35 次回答全由本地完成。其餘三欄在每組成功回答中皆全對，失分集中在 `issue`。開發集整理的同義詞表在全新工單上幾乎沒有命中，嚴格分數只能檢查格式與固定欄位，問題欄需依賴盲評。Claude Code 盲評 79 個去重候選，71 個等價、5 個不確定、3 個不同。3 個不同包含 2 個沿用多輪對話中已被更正的初判、1 個因果錯置；不確定多為描述過泛、缺少核心條件。
+
+共同輪次複核後，兩端皆可用 26、僅本地 1、僅雲端 4、皆不可用 1。指定雲端多交付 3 個可用摘要，首段 p95 為本地的 3.4 倍。多輪更正是雲端主要的優勢來源，但單一保留集與單一模型評審不足以為多輪意圖新增雲端門檻，因此維持現行 Auto。指定雲端 33 次實際生成估算為 US$0.0053026，本地成本未提供。保留集依設計只輸出 `evidence_profile_measurements`，不輸出 routing 候選。
+
+保留集 SHA-256 為 `e0c329527da2e9e612793fc75a019da0095f3d62be5d5be3c049932727fcd8ff`。
+
+### 問題描述盲評
+
+使用合成工單的 run 可加 `--issue-review-output packet.json`。嚴格報告仍按照原同義詞表評分；附包只收集表外的非空 `issue` 字串、原工單對話及問題參考答案，省略 provider、模式、重跑順序和其餘答案欄位。同工單相同的表外摘要只需審一次。
+
+```sh
+python3 benchmarks/compare.py \
+  --fixture benchmarks/support_tickets_zh_hant_review_validation.json \
+  --deployment '填入發行版本、模型及政策設定' --warmup 0 --repeats 1 \
+  --output strict.json --issue-review-output packet.json
+python3 benchmarks/review_issues.py \
+  --report strict.json --packet packet.json --output verdicts.json
+# 填 reviewer，並為每個候選項填 verdict 與簡短理由。
+python3 benchmarks/review_issues.py \
+  --report strict.json --packet packet.json --verdicts verdicts.json --output reviewed.json
+```
+
+等價 (`equivalent`) 要保留最後確認的核心問題、受影響對象及肯定或否定。可接受同義轉述及有根據的補充。問題、對象、時序、因果或重要事實有變標為 `different`；語意過泛或無法確定標為 `uncertain`。每個候選項都須有判定與理由。複核只影響另外輸出的問題欄和可用摘要，其他欄位與嚴格格式要求繼續適用。
+
+使用 [18 個預先標註的校準案例](issue_review_calibration_zh_hant.json)可先檢查評審對同義轉述、錯誤和無法確認這三類的判斷。每類 6 筆。
+
+```sh
+python3 benchmarks/review_issues.py \
+  --calibration benchmarks/issue_review_calibration_zh_hant.json \
+  --packet calibration-packet.json --output calibration-verdicts.json
+# 只提供 calibration-packet.json 給評審，再回填判定。
+python3 benchmarks/review_issues.py \
+  --calibration benchmarks/issue_review_calibration_zh_hant.json \
+  --packet calibration-packet.json --verdicts calibration-verdicts.json \
+  --output calibration-score.json
+```
+
+此次 Claude Code 的單模型盲評接受 6／6 個等價案例，錯誤與不確定案例合計誤接受 0／12。校準集規模小，另需人工複核。
+
+以 [12 張新驗證工單](support_tickets_zh_hant_review_validation.json) 跑三組各一輪，共 36 次。全部可解析，指定雲端有 1 次依政策改派本地，直接比較保留 11 個配對。Claude Code 使用 Opus 5.5 做一次模型身分盲評，19 筆去重候選中有 18 筆等價、1 筆不確定。
+
+| 模式 | 全樣本嚴格可用摘要 | 全樣本語意複核後 | 11 個共同輪次嚴格 → 複核 |
+|---|---:|---:|---:|
+| 本地 | 4／12 | 12／12 | 4／11 → 11／11 |
+| 指定雲端 | 2／12 | 11／12 | 2／11 → 11／11 |
+| Auto | 4／12 | 12／12 | 4／11 → 11／11 |
+
+這次全部候選由單一模型複核，實跑樣本也沒有評為 `different` 的候選。結果用來估計表外同義詞造成的差異，尚不足以校準不同模型的選模門檻。保留 24 張工單的原始評分。驗證工單 SHA-256 為 `0f1eef117ee1f02d228e77a22405dbd0043d84916ed39f2662ad7b3041bd00b0`。
+
 ## 請求分類與候選檢查
 
 `cargo test -p veilgate-tests --test gateway_flow shadow_classification` 會從同一份 [分類案例](request_classification.json) 驗證原生聊天、原生串流和 OpenAI 相容入口。分類包含主意圖、是否需要對話上下文、輸入與工具需求、處理狀態和字數。引用索引從零開始，只計使用者與助手訊息。未知意圖保留為 `unknown`。這版使用明確指令開頭和可辨識的引用線索，分類結果用於比較。
+
+分類第 6 版會辨識「根據完整對話」等整段對話指令。如果請求帶有先前的非信任對話，將標示依賴歷史；對話全部貼在單輪訊息時，仍可直接處理。以繁中開發、保留與盲評驗證集的 42 張工單離線重播，12 張多輪從 `standalone` 改為 `prior_conversation`，30 張單輪維持原分類。這項重播只量規則輸出。
 
 原生串流透過 `analysis_completed` 回傳分類與量測時間。最終回應的 `routing` 包含相同資訊，以及本地與雲端候選的檢查結果。管理者可在自訂路由 YAML 的模型項目填寫 `capabilities: [image, audio, file, tools]`。省略代表未宣告，空陣列代表未支援這四種能力。工具已啟用代表候選模型需要能處理工具呼叫，查詢是否有合適工具會保留待查證。雲端候選即使具有能力也會標為 `needs_egress_check`，仍須檢查實際送出的資料。候選檢查以預設模型或指定模型為範圍，現行選路、資料政策和備援仍由 Gateway 決定。
 
@@ -88,9 +157,9 @@ cargo test -p veilgate-tests --test gateway_flow capability_enforcement
 
 #### 依任務實測選模
 
-在自訂路由 YAML 設定 `measured_auto`，填入 `min_samples`、`min_quality`、`max_first_text_p95_ms` 及 `profiles`。這項策略用主要意圖、上下文、輸入及工具需求界定可用的量測範圍。已知且獨立的單輪文字任務，以符合品質和延遲門檻的最低估算生成成本選模。有效的雲端 profile 只能指向 `defaults.cloud`。手動指定及資料政策仍優先。缺少合格實測時使用本地預設模型，記錄 `auto.evidence_default`；使用 profile 時記錄 `auto.evidence`。
+在自訂路由 YAML 設定 `measured_auto`，填入 `min_samples`、`min_quality`、`max_first_text_p95_ms` 及 `profiles`。這項策略用主要意圖、上下文、輸入及工具需求界定可用的量測範圍。已知且獨立的單輪文字任務，以符合品質和延遲門檻的最低估算生成成本選模。有效的雲端 profile 只能指向 `defaults.cloud`。手動指定及資料政策仍優先。Auto 受限於 `privacy.never_cloud` 時保留政策理由，並可在符合條件的本地模型中選擇。其餘請求缺少合格實測時記錄 `auto.evidence_default`，使用 profile 時記錄 `auto.evidence`。
 
-建立量測紀錄時，工單報告提供 `evidence_profile_candidates`，其中 `quality` 是所有必填欄位都正確的成功生成比例。只用沒有歷史訊息、且分類也判為獨立的工單產生單輪 profile 候選。比對模型版本、樣本範圍，以及另列的失敗與拒絕紀錄，再將合格 profile 放入設定。將獨立保留的測試工單依 [工單 fixture](support_tickets.json) 格式存成另一份檔案，以 `compare.py --fixture …` 執行。報告的 `routing_quality` 以同工單同輪次至少一個強制模式答對的案例為母數，分別計 Auto 選到已知合格模型與 Auto 實際答對的次數。沒有合格候選的案例仍列入全樣本結果。
+建立量測紀錄時，`evidence_profile_measurements` 分開列出可歸因的單輪嘗試、完成、生成失敗、可用摘要及成本與首段延遲覆蓋數。`quality` 以可用摘要除以可歸因的嘗試數，已開始生成但失敗的請求留在分母。政策拒絕、改派及生成前未能歸因的失敗留在營運統計。首段延遲只用可觀測樣本，成本或延遲覆蓋不齊全時不匯出 routing 候選。僅開發集輸出 `evidence_profile_candidates`，且只涵蓋沒有歷史訊息、分類為獨立的工單。報告的 `routing_quality` 以同工單同輪次至少一個強制模式答對的案例為母數，分別計 Auto 選到已知合格模型與 Auto 實際答對的次數。沒有合格候選的案例仍列入全樣本結果。
 
 `replay_summary.py` 可加上 `--labels held-out.jsonl`，以相同案例 ID 比較兩版的主意圖 Macro-F1、意圖混淆矩陣、上下文及需求判定一致率。每列包含 `id` 與 `expected`，後者請標註 `intent`、`context`、`requirements`；可加 `slice: "zh-Hant"` 分列繁中。按完整對話分組再切分資料，將人工標註的驗收集封存。現有 8,000 筆公開回放仍是無標註的覆蓋率比較。
 

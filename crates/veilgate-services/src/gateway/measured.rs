@@ -17,8 +17,12 @@ pub(super) fn select(
     if request.provider_selection != Selection::Auto || request.model.is_some() {
         return default;
     }
-    default.rule = Some("auto.evidence_default".into());
-    default.reason = "No measured model matched this request; used the configured local default.".into();
+    let has_privacy_rule = default.rule.as_deref().is_some_and(|rule| rule.starts_with("privacy."));
+    if !has_privacy_rule {
+        default.rule = Some("auto.evidence_default".into());
+        default.reason =
+            "No measured model matched this request; used the configured local default.".into();
+    }
     if classification.context != Context::Standalone
         || classification.disposition != Disposition::Ready
         || !classification.requirements.is_empty()
@@ -69,8 +73,13 @@ pub(super) fn select(
 
     match best {
         Some((_, _, mut route)) => {
-            route.reason = "Lowest measured generation cost among available models meeting quality and first-text latency targets.".into();
-            route.rule = Some("auto.evidence".into());
+            if has_privacy_rule {
+                route.reason = default.reason;
+                route.rule = default.rule;
+            } else {
+                route.reason = "Lowest measured generation cost among available models meeting quality and first-text latency targets.".into();
+                route.rule = Some("auto.evidence".into());
+            }
             route
         }
         _ => default,

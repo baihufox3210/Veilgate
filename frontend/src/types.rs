@@ -139,6 +139,8 @@ pub struct ChatResult {
     pub routing: Routing,
     #[serde(default, skip_serializing)]
     pub upstream_preview: Option<String>,
+    #[serde(default, skip_serializing)]
+    pub upstream_preview_omitted: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<Usage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -164,6 +164,35 @@ const USER_REFERENCES: &[&str] = &[
     "what i just said",
 ];
 
+const CONVERSATION_SOURCES_CHINESE: &[&str] = &[
+    "根據完整對話",
+    "根據整段對話",
+    "依照完整對話",
+    "依照整段對話",
+    "參考整段對話",
+    "摘要完整對話",
+    "摘要整段對話",
+    "總結整段對話",
+    "整理整段對話",
+    "根据完整对话",
+    "根据整段对话",
+    "依照完整对话",
+    "依照整段对话",
+    "参考整段对话",
+    "摘要完整对话",
+    "摘要整段对话",
+    "总结整段对话",
+    "整理整段对话",
+];
+
+const CONVERSATION_SOURCES_ENGLISH: &[&str] = &[
+    "based on the entire conversation",
+    "based on the full conversation",
+    "summarize the entire conversation",
+    "summarize the full conversation",
+    "extract from the full conversation",
+];
+
 const ATTACHMENT_REFERENCES: &[&str] = &[
     "附件內容",
     "這個附件",
@@ -220,6 +249,7 @@ enum Anchor {
     Continuation,
     Answer,
     UserMessage,
+    WholeConversation,
 }
 
 fn contains_any(text: &str, phrases: &[&str]) -> bool {
@@ -461,7 +491,12 @@ fn anchor(instruction: &str) -> Option<Anchor> {
     } else if contains_any(instruction, USER_REFERENCES) {
         Some(Anchor::UserMessage)
     } else {
-        None
+        starts_with_action(
+            strip_polite(instruction),
+            CONVERSATION_SOURCES_ENGLISH,
+            CONVERSATION_SOURCES_CHINESE,
+        )
+        .then_some(Anchor::WholeConversation)
     }
 }
 
@@ -476,7 +511,11 @@ fn numbered_answer_revision(instruction: &str) -> bool {
     })
 }
 
-fn context(anchor: Option<Anchor>, history: &[ChatMessage]) -> (Context, Option<usize>) {
+fn context(
+    anchor: Option<Anchor>,
+    history: &[ChatMessage],
+    trusted_messages: usize,
+) -> (Context, Option<usize>) {
     let Some(anchor) = anchor else {
         return (Context::Standalone, None);
     };
@@ -486,9 +525,18 @@ fn context(anchor: Option<Anchor>, history: &[ChatMessage]) -> (Context, Option<
         Context::PriorConversation
     };
 
-    let index = history.iter().rposition(|message| {
+    // The full conversation can be pasted into the current message. Only actual
+    // conversation turns outside the trusted prefix make it history-dependent.
+    let offset = if anchor == Anchor::WholeConversation {
+        trusted_messages.min(history.len())
+    } else {
+        0
+    };
+    let index = history[offset..].iter().rposition(|message| {
         let eligible = match anchor {
-            Anchor::Continuation => matches!(message.role.as_str(), "user" | "assistant"),
+            Anchor::Continuation | Anchor::WholeConversation => {
+                matches!(message.role.as_str(), "user" | "assistant")
+            }
             Anchor::Answer => message.role == "assistant",
             Anchor::UserMessage => message.role == "user",
         };
@@ -500,13 +548,21 @@ fn context(anchor: Option<Anchor>, history: &[ChatMessage]) -> (Context, Option<
                         && (message.role == "assistant" || !is_continuation(&text.to_lowercase()))
                 })
     });
-    index.map_or((Context::MissingReference, None), |index| {
-        let turn_index = history[..index]
-            .iter()
-            .filter(|message| matches!(message.role.as_str(), "user" | "assistant"))
-            .count();
-        (reference, Some(turn_index))
-    })
+    let Some(index) = index else {
+        return (
+            if anchor == Anchor::WholeConversation {
+                Context::Standalone
+            } else {
+                Context::MissingReference
+            },
+            None,
+        );
+    };
+    let turn_index = history[..offset + index]
+        .iter()
+        .filter(|message| matches!(message.role.as_str(), "user" | "assistant"))
+        .count();
+    (reference, Some(turn_index))
 }
 
 pub fn classify(request: &ChatRequest) -> RequestClassification {
@@ -520,8 +576,9 @@ pub fn classify(request: &ChatRequest) -> RequestClassification {
     let text = current.join("\n");
     let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
     let first = unquoted_instruction(&lines.next().unwrap_or_default().to_lowercase());
+    let first_anchor = anchor(&first);
     let instruction = if intent(&first) == Intent::Unknown
-        && anchor(&first).is_none()
+        && matches!(first_anchor, None | Some(Anchor::WholeConversation))
         && operation(&first, Intent::Unknown, None).is_none()
         && !contains_any(&first, ATTACHMENT_REFERENCES)
     {
@@ -535,8 +592,9 @@ pub fn classify(request: &ChatRequest) -> RequestClassification {
     };
     let intent = intent(&instruction);
     let secondary_intents = secondary_intents(&instruction, intent);
-    let anchor = anchor(&instruction);
-    let (mut context, reference_turn_index) = context(anchor, history);
+    let anchor = anchor(&instruction)
+        .or(first_anchor.filter(|anchor| *anchor == Anchor::WholeConversation));
+    let (mut context, reference_turn_index) = context(anchor, history, request.trusted_messages);
     let operation = operation(&instruction, intent, anchor);
     let mut requirements = Vec::new();
     let mut attached = false;
@@ -584,7 +642,7 @@ pub fn classify(request: &ChatRequest) -> RequestClassification {
         Disposition::Ready
     };
     RequestClassification {
-        version: 5,
+        version: 6,
         intent,
         intent_source: IntentSource::Rules,
         context,
@@ -814,5 +872,24 @@ mod tests {
             assert_eq!(classification.operation, operation);
             assert_eq!(classification.secondary_intents, secondary);
         }
+    }
+
+    #[test]
+    fn full_conversation_reference_does_not_use_trusted_messages_as_history() {
+        let mut request = ChatRequest::new(vec![
+            ChatMessage::text("user", "Example input from the server."),
+            ChatMessage::text("assistant", "Example output from the server."),
+            ChatMessage::text("assistant", " "),
+            ChatMessage::text("user", "Summarize the full conversation.\n\nUser: Billing was resolved."),
+        ]);
+        request.trusted_messages = 2;
+        let classification = classify(&request);
+        assert_eq!(classification.context, Context::Standalone);
+        assert_eq!(classification.reference_turn_index, None);
+
+        request.messages[2] = ChatMessage::text("assistant", "The customer's billing issue is resolved.");
+        let classification = classify(&request);
+        assert_eq!(classification.context, Context::PriorConversation);
+        assert_eq!(classification.reference_turn_index, Some(2));
     }
 }

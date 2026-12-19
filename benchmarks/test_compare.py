@@ -4,7 +4,10 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from compare import FIELDS, MODES, case_messages, measured_profiles, request_case, score_answer, summarize, validate_cases
+from compare import (
+    FIELDS, MODES, case_messages, measured_profiles, profile_measurements,
+    request_case, score_answer, summarize, validate_cases,
+)
 
 
 EXPECTED = {
@@ -123,10 +126,69 @@ class ComparisonTests(unittest.TestCase):
             "local_generation_assumption_usd": 0.001,
         }
         multiturn = {**standalone, "case": "multiturn", "history_messages": 2, "quality_fields": 0}
-        profiles = measured_profiles([standalone, multiturn])
+        profiles = measured_profiles(profile_measurements([standalone, multiturn]))
         self.assertEqual(len(profiles), 1)
         self.assertEqual(profiles[0]["samples"], 1)
         self.assertEqual(profiles[0]["quality"], 1.0)
+
+    def test_failed_generation_counts_against_its_models_profile(self):
+        case = {"id": "standalone", "expected": EXPECTED, "ticket": "synthetic"}
+        classification = {"context": "standalone", "disposition": "ready", "intent": "extract", "context_chars": 120}
+        events = [
+            {"type": "analysis_completed", "classification": classification, "classification_ms": 1, "analysis_ms": 19},
+            {"type": "generation_started", "provider": "local", "provider_name": "desk", "model": "small"},
+        ]
+        rows = []
+        for repeat in range(10):
+            tail = (
+                [{"type": "delta", "content": "{"}, answer(json.dumps(ANSWER), provider_name="desk")]
+                if repeat < 8 else [{"type": "error", "code": "GatewayError"}]
+            )
+            with patch("compare.http", return_value=stream(*events, *tail)):
+                row = request_case("http://localhost", "local", case, repeat)
+            if repeat < 8:
+                row["local_generation_assumption_usd"] = .001
+            rows.append(row)
+        # A failure before any generation and a policy redirect are operational outcomes.
+        rows.extend([
+            {**rows[-1], "generation_attempts": []},
+            {**rows[0], "outcome": "policy_redirected"},
+        ])
+        measurements = profile_measurements(rows)
+        self.assertEqual(len(measurements), 1)
+        result = measurements[0]
+        self.assertEqual((result["attempts"], result["failed"], result["passed"]), (10, 2, 8))
+        self.assertEqual(result["quality"], .8)
+        self.assertEqual((result["first_text_count"], result["known_cost_attempts"]), (8, 8))
+        self.assertIsNone(result["generation_cost_usd"])
+        self.assertEqual(measured_profiles(measurements), [])
+        self.assertEqual(rows[-3]["gateway_analysis_ms"], 19)
+        self.assertIsNone(rows[-3]["generation_attempts"][0]["estimated_cost_usd"])
+
+    def test_attempt_timing_distinguishes_a_failed_upstream_from_its_fallback(self):
+        case = {"id": "ticket", "expected": EXPECTED, "ticket": "synthetic"}
+        response = stream(
+            {"type": "generation_started", "provider": "cloud", "provider_name": "remote", "model": "pro"},
+            {"type": "fallback", "from": "cloud", "to": "local"},
+            {"type": "generation_started", "provider": "local", "provider_name": "desk", "model": "small"},
+            {"type": "delta", "content": "{"},
+            answer(json.dumps(ANSWER), fallback_from="cloud"),
+        )
+        with patch("compare.http", return_value=response):
+            row = request_case("http://localhost", "auto", case, 0)
+        failed, completed = row["generation_attempts"]
+        self.assertEqual((failed["outcome"], completed["outcome"]), ("failed", "completed"))
+        self.assertIsNone(failed["usage"])
+        self.assertNotIn("first_text_ms", failed)
+        self.assertLessEqual(completed["first_text_ms"], completed["duration_ms"])
+
+    def test_analysis_failure_has_no_generation_attempt(self):
+        case = {"id": "ticket", "expected": EXPECTED, "ticket": "synthetic"}
+        response = stream({"type": "analysis_started"}, {"type": "error", "code": "GatewayError"})
+        with patch("compare.http", return_value=response):
+            row = request_case("http://localhost", "cloud", case, 0)
+        self.assertEqual(row["failure_stage"], "analysis")
+        self.assertEqual(row["generation_attempts"], [])
 
     def test_fixture_splits_are_valid_and_use_the_same_prompt(self):
         root = Path(__file__).parent
@@ -141,6 +203,27 @@ class ComparisonTests(unittest.TestCase):
             {case["id"] for case in dev["cases"]}.isdisjoint(case["id"] for case in heldout["cases"])
         )
         self.assertTrue(any(len(case_messages(case, "")) > 1 for case in heldout["cases"]))
+
+    def test_expanded_tuning_and_holdout_are_disjoint(self):
+        root = Path(__file__).parent
+        original = json.loads((root / "support_tickets_zh_hant_development.json").read_text())
+        tuning = json.loads((root / "support_tickets_zh_hant_tuning.json").read_text())
+        heldout = json.loads((root / "support_tickets_zh_hant_tuning_heldout.json").read_text())
+        self.assertEqual(tuning["cases"][:len(original["cases"])], original["cases"])
+        self.assertEqual((len(tuning["cases"]), len(heldout["cases"])), (30, 36))
+        self.assertEqual((tuning["split"], heldout["split"]), ("development", "heldout"))
+        self.assertEqual(tuning["prompt"], heldout["prompt"])
+        prior = json.loads((root / "support_tickets_zh_hant_heldout.json").read_text())
+        previous_ids = {case["id"] for case in prior["cases"] + tuning["cases"]}
+        self.assertTrue(previous_ids.isdisjoint(case["id"] for case in heldout["cases"]))
+        for fixture in (tuning, heldout):
+            validate_cases(fixture["cases"])
+            self.assertTrue(any("messages" in case for case in fixture["cases"]))
+            for case in fixture["cases"]:
+                messages = case_messages(case, "")
+                self.assertTrue(any(case["expected"]["ticket"] in message["content"] for message in messages))
+                for field in ("state", "next_action"):
+                    self.assertIn(case["expected"][field], messages[-1]["content"], (case["id"], field))
 
 
 if __name__ == "__main__":
