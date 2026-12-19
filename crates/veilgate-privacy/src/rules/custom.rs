@@ -177,7 +177,7 @@ pub fn rules_finder(rules: &[CustomRule]) -> Result<Finder, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pii::{FindOptions, find_personal_data, set_custom_finder, testing};
+    use crate::pii::{FindOptions, find_personal_data, matched_custom_types, set_custom_finder, testing};
 
     fn rule(name: &str, kind: RuleKind, pattern: &str) -> CustomRule {
         CustomRule {
@@ -205,6 +205,26 @@ mod tests {
         let values: Vec<&str> = found.iter().map(|m| m.value.as_str()).collect();
         assert_eq!(values, vec!["falcon", "Blue Sky", "Falcon"]);
         assert!(found.iter().all(|m| m.label == "PROJECT"));
+    }
+
+    #[test]
+    fn routing_preserves_custom_types_that_overlap_builtin_masking_spans() {
+        let _guard = testing::lock();
+        let mut selected = rule("Restricted Contact", RuleKind::Keyword, "support@example.com");
+        selected.keep_local = true;
+        let kind = selected.kind_name();
+        let finder = rules_finder(&[selected.validated().unwrap()]).unwrap();
+        set_custom_finder(Some(finder), [kind.clone()]);
+        let text = "Earlier contact: support@example.com";
+        let masking = find_personal_data(text, &FindOptions::default());
+        let matched = matched_custom_types([text, "latest follow-up"], std::slice::from_ref(&kind));
+        let unrelated = matched_custom_types([text], &["custom:other".into()]);
+        set_custom_finder(None, Vec::new());
+
+        assert_eq!(masking.len(), 1);
+        assert_eq!(masking[0].kind, "email");
+        assert_eq!(matched, [kind].into_iter().collect());
+        assert!(unrelated.is_empty());
     }
 
     #[test]

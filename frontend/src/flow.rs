@@ -273,7 +273,12 @@ pub fn RequestFlow(
             if let Some(view) = privacy_view {
                 PrivacyLens { view }
             } else if phase == Phase::Complete {
-                p { "No upstream preview available" }
+                p {
+                    "No masked preview is available for the last user message."
+                    if let Some(provider) = provider {
+                        " Final provider: {provider.name()}."
+                    }
+                }
             }
         }
     }

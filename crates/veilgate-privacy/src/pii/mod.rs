@@ -221,6 +221,27 @@ pub fn set_custom_finder(finder: Option<Finder>, types: impl IntoIterator<Item =
     reg.custom_types = types.into_iter().collect();
 }
 
+/// Find configured custom types for routing before overlapping masking spans are resolved.
+pub fn matched_custom_types<'a>(
+    texts: impl IntoIterator<Item = &'a str>,
+    selected: &[String],
+) -> HashSet<String> {
+    let finder = {
+        let reg = registry();
+        if !selected.iter().any(|kind| reg.custom_types.contains(kind)) {
+            return HashSet::new();
+        }
+        reg.custom_finder.clone()
+    };
+    let Some(finder) = finder else {
+        return HashSet::new();
+    };
+    texts.into_iter()
+        .flat_map(|text| finder(text))
+        .filter_map(|matched| selected.contains(&matched.kind).then_some(matched.kind))
+        .collect()
+}
+
 pub fn register_finder(finder: Finder, types: impl IntoIterator<Item = String>) {
     let mut reg = registry_mut();
     reg.extra_finders.push(finder);

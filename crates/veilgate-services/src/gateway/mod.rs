@@ -22,7 +22,8 @@ use veilgate_core::model::Locality;
 use veilgate_privacy::cache::AnalysisCache;
 use veilgate_privacy::guard::{OutputGuard, check_injection};
 use veilgate_privacy::pii::{
-    CustomFinder, FindOptions, find_personal_data, has_slow_finders, supported_types,
+    CustomFinder, FindOptions, find_personal_data, has_slow_finders, matched_custom_types,
+    supported_types,
 };
 use veilgate_privacy::prompts::MEMORY_SYSTEM_PROMPT;
 use veilgate_privacy::redaction::RedactionVault;
@@ -529,7 +530,7 @@ impl GatewayService {
         try_stream! {
             let total_started = Instant::now();
             let mut request = request;
-            let user_input = self.validated_user_input(&request)?;
+            self.validated_user_input(&request)?;
             let injection_action = self.settings.injection_action;
             let mut force_local = self.key_restriction(&principal).await;
             if injection_action != InjectionAction::Off {
@@ -576,8 +577,20 @@ impl GatewayService {
                 };
                 Err(GatewayError::ClarificationRequired(question.into()))?;
             }
-            let (analysis, analysis_ms, analysis_source) =
+            let (mut analysis, analysis_ms, analysis_source) =
                 self.analyze_classified(&request, &classification).await?;
+            let keep_local = &self.engine.config().privacy.never_cloud;
+            if !keep_local.is_empty() {
+                let trusted = request.trusted_messages.min(request.messages.len());
+                let texts = helpers::message_texts(&request.messages[trusted..]);
+                let matched = matched_custom_types(texts.iter().map(String::as_str), keep_local);
+                for kind in keep_local {
+                    if matched.contains(kind) && !analysis.personal_data_types.contains(kind) {
+                        analysis.personal_data_types.push(kind.clone());
+                    }
+                }
+                analysis.contains_personal_data |= !matched.is_empty();
+            }
             classification.apply_model_intent(analysis.semantic_intent.as_deref());
             yield GatewayEvent::new("analysis_completed", json!({
                 "classification": classification,

@@ -23,6 +23,7 @@ PROMPT = (
     "inventing facts. Return only the JSON object.\n\n"
 )
 POLICY_ERRORS = {"PolicyViolation", "PrivacyRedaction"}
+TOKEN_FIELDS = ("prompt_tokens", "completion_tokens")
 
 
 def http(base, path, body=None):
@@ -35,28 +36,78 @@ def http(base, path, body=None):
     return urlopen(Request(base.rstrip("/") + path, data=body, headers=headers), timeout=120)
 
 
-def quality(content, expected):
+def score_answer(content, expected):
     try:
         value = json.loads(content)
     except (TypeError, ValueError):
-        return 0
-    if not isinstance(value, dict):
-        return 0
-    return sum(
-        isinstance(value.get(field), str)
-        and value[field].strip().casefold() == expected[field].casefold()
-        for field in FIELDS
-    )
+        return {
+            "json_parsed": False, "field_matches": None,
+            "quality_fields": 0, "usable_summary": False,
+        }
+    matches = {}
+    for field in FIELDS:
+        answer = value.get(field) if isinstance(value, dict) else None
+        accepted = expected[field]
+        if isinstance(accepted, str):
+            accepted = [accepted]
+        matches[field] = isinstance(answer, str) and answer.strip().casefold() in {
+            option.strip().casefold() for option in accepted
+        }
+    return {
+        "json_parsed": True,
+        "field_matches": matches,
+        "quality_fields": sum(matches.values()),
+        "usable_summary": all(matches.values()),
+    }
 
 
-def request_case(base, mode, case, repeat):
-    row = {"mode": mode, "case": case["id"], "repeat": repeat, "outcome": "failed"}
+def validate_cases(cases):
+    if not cases or len({case["id"] for case in cases}) != len(cases):
+        raise ValueError("fixture must contain cases with distinct IDs")
+    for case in cases:
+        if ("ticket" in case) == ("messages" in case):
+            raise ValueError(f"{case['id']}: supply either ticket or messages")
+        messages = case_messages(case, "")
+        if (
+            not messages
+            or messages[-1]["role"] != "user"
+            or any(message["role"] not in {"user", "assistant"}
+                   or not isinstance(message["content"], str) or not message["content"].strip()
+                   for message in messages)
+        ):
+            raise ValueError(f"{case['id']}: expected nonempty user/assistant text ending with a user turn")
+        if set(case["expected"]) != set(FIELDS):
+            raise ValueError(f"{case['id']}: expected exactly {', '.join(FIELDS)}")
+        for field, value in case["expected"].items():
+            valid = isinstance(value, str) and bool(value.strip())
+            if field == "issue" and isinstance(value, list):
+                valid = bool(value) and all(isinstance(item, str) and item.strip() for item in value)
+            if not valid:
+                raise ValueError(f"{case['id']}: invalid expected value for {field}")
+
+
+def case_messages(case, prompt):
+    if "ticket" in case:
+        return [{"role": "user", "content": prompt + case["ticket"]}]
+    messages = case["messages"]
+    if not messages:
+        return []
+    latest = messages[-1]
+    return [*messages[:-1], {**latest, "content": prompt + latest["content"]}]
+
+
+def request_case(base, mode, case, repeat, prompt=PROMPT, *, save_answers=False):
+    messages = case_messages(case, prompt)
+    row = {
+        "mode": mode, "case": case["id"], "repeat": repeat,
+        "history_messages": len(messages) - 1, "outcome": "failed",
+    }
     started = time.monotonic()
     try:
         with http(base, "/v1/veilgate/chat/stream", {
             "provider_selection": mode,
             "temperature": 0,
-            "messages": [{"role": "user", "content": PROMPT + case["ticket"]}],
+            "messages": messages,
         }) as response:
             for line in response:
                 event = json.loads(line)
@@ -70,6 +121,8 @@ def request_case(base, mode, case, repeat):
                     row["candidate_assessments"] = event.get("candidate_assessments")
                 if event["type"] == "generation_started":
                     row["configured_model"] = event.get("model")
+                if event["type"] == "fallback":
+                    row["fallback_from"] = event.get("from")
                 if event["type"] == "error":
                     row["error"] = event.get("code", "GatewayError")
                     if row["error"] in POLICY_ERRORS:
@@ -84,10 +137,18 @@ def request_case(base, mode, case, repeat):
                 result = event["data"]
                 routing = result["routing"]
                 provider = result["provider"]
+                fallback_from = routing.get("fallback_from") or row.get("fallback_from")
                 outcome = "success"
                 if mode != "auto" and provider != mode:
                     rule = routing.get("rule") or ""
-                    outcome = "policy_redirected" if rule.startswith(("privacy.", "guard.")) else "route_mismatch"
+                    if fallback_from:
+                        outcome = "fallback_answered"
+                    elif rule.startswith(("privacy.", "guard.")):
+                        outcome = "policy_redirected"
+                    else:
+                        outcome = "route_mismatch"
+                usage = result.get("usage") or {}
+                performance = result.get("performance") or {}
                 row.update(
                     outcome=outcome,
                     request_id=result["id"],
@@ -95,12 +156,17 @@ def request_case(base, mode, case, repeat):
                     provider_name=routing.get("provider_name"),
                     model=result["model"],
                     rule=routing.get("rule"),
-                    fallback_from=routing.get("fallback_from"),
-                    quality_fields=quality(result["content"], case["expected"]),
-                    generation_usage=(result.get("usage") or {}).get("generation"),
-                    gateway_first_text_ms=(result.get("performance") or {}).get("first_text_ms"),
-                    gateway_generation_ms=(result.get("performance") or {}).get("generation_ms"),
+                    fallback_from=fallback_from,
+                    finish_reason=result.get("finish_reason"),
+                    analysis_usage=usage.get("analysis"),
+                    generation_usage=usage.get("generation"),
+                    gateway_first_text_ms=performance.get("first_text_ms"),
+                    gateway_generation_ms=performance.get("generation_ms"),
+                    gateway_total_ms=performance.get("total_ms"),
                 )
+                row.update(score_answer(result["content"], case["expected"]))
+                if save_answers:
+                    row["answer"] = result["content"]
                 break
             else:
                 row["error"] = "MissingTerminalEvent"
@@ -125,7 +191,7 @@ def add_costs(base, rows):
             if row := requests.pop(item["id"], None):
                 row["cost_record"] = {
                     key: item.get(key) for key in (
-                        "cost_usd", "price_source", "baseline_cost_usd",
+                        *TOKEN_FIELDS, "cost_usd", "price_source", "baseline_cost_usd",
                         "baseline_model", "baseline_source",
                     )
                 }
@@ -140,26 +206,20 @@ def percentile(rows, field, quantile):
 
 
 def summarize(rows):
-    # Require every mode to complete every measured repetition for paired comparisons.
-    pairs = {
-        (row["case"], row["repeat"], row["mode"])
-        for row in rows if row["outcome"] == "success"
-    }
-    repeats = {row["repeat"] for row in rows}
-    common = sorted({
-        row["case"] for row in rows
-        if all(
-            (row["case"], repeat, mode) in pairs
-            for repeat in repeats
-            for mode in MODES
-        )
-    })
+    trials = {}
+    for row in rows:
+        pair = (row["case"], row["repeat"])
+        modes = trials.setdefault(pair, set())
+        if row["outcome"] == "success":
+            modes.add(row["mode"])
+    common = {pair for pair, modes in trials.items() if modes == set(MODES)}
     groups = {}
     for mode in MODES:
         group = [row for row in rows if row["mode"] == mode]
-        paired = [row for row in group if row["case"] in common]
+        paired = [row for row in group if (row["case"], row["repeat"]) in common]
         counts = {outcome: sum(row["outcome"] == outcome for row in group) for outcome in (
-            "success", "policy_denied", "policy_redirected", "capability_denied", "needs_clarification", "route_mismatch", "failed",
+            "success", "policy_denied", "policy_redirected", "capability_denied",
+            "needs_clarification", "fallback_answered", "route_mismatch", "failed",
         )}
         groups[mode] = {
             "requests": len(group),
@@ -169,6 +229,8 @@ def summarize(rows):
             "policy_redirected_rate": counts["policy_redirected"] / len(group),
             "answered_by": {side: sum(row.get("provider") == side for row in group) for side in MODES[:2]},
             "fallbacks": sum(bool(row.get("fallback_from")) for row in group),
+            "quality": summarize_quality(group),
+            "paired_quality": summarize_quality(paired),
             "paired_count": len(paired),
             "paired_quality_fields_fraction": (
                 sum(row["quality_fields"] for row in paired) / (len(paired) * len(FIELDS))
@@ -179,12 +241,68 @@ def summarize(rows):
                     "count": sum(row.get(field) is not None for row in paired),
                     "p50": percentile(paired, field, .50),
                     "p95": percentile(paired, field, .95),
-                } for field in ("first_text_ms", "total_ms")
+                } for field in ("first_text_ms", "total_ms", "gateway_first_text_ms", "gateway_total_ms")
             },
+            "cost": summarize_cost(group),
         }
-    return {"paired_case_ids": common, "groups": groups}
+    return {
+        "trial_count": len(trials),
+        "paired_trial_count": len(common),
+        "excluded_trial_count": len(trials) - len(common),
+        "paired_trials": [{"case": case, "repeat": repeat} for case, repeat in sorted(common)],
+        "paired_case_ids": sorted({case for case, _ in common}),
+        "groups": groups,
+    }
 
 
+def summarize_quality(rows):
+    summaries = [row for row in rows if "json_parsed" in row]
+    parsed = [row for row in summaries if row["json_parsed"]]
+    correct = sum(row["quality_fields"] for row in parsed)
+    usable = sum(row["usable_summary"] for row in summaries)
+    return {
+        "answers": len(summaries),
+        "json_parsed": len(parsed),
+        "json_parse_rate": len(parsed) / len(summaries) if summaries else None,
+        "correct_fields": correct,
+        "scored_fields": len(parsed) * len(FIELDS),
+        "field_accuracy_on_parsed": correct / (len(parsed) * len(FIELDS)) if parsed else None,
+        "correct_by_field_on_parsed": {
+            field: sum(row["field_matches"][field] for row in parsed)
+            for field in FIELDS
+        },
+        "usable_summaries": usable,
+        "usable_summary_rate": usable / len(rows) if rows else None,
+    }
+
+
+def summarize_cost(rows):
+    clouds = [row for row in rows if row.get("provider") == "cloud"]
+    locals_ = [row for row in rows if row.get("provider") == "local"]
+    cloud_estimates = [cost for row in clouds if (cost := generation_cost(row)) is not None]
+    local_estimates = [cost for row in locals_ if (cost := generation_cost(row)) is not None]
+    usable = sum(row.get("usable_summary", False) for row in rows)
+    return {
+        "cloud_generation_estimate": {
+            "answered_requests": len(clouds),
+            "priced_requests": len(cloud_estimates),
+            "observed_usd": sum(cloud_estimates) if cloud_estimates else None,
+        },
+        "local_generation_assumption": {
+            "answered_requests": len(locals_),
+            "estimated_requests": len(local_estimates),
+            "observed_usd": sum(local_estimates) if local_estimates else None,
+        },
+        "requests_with_analysis_usage": sum(bool(row.get("analysis_usage")) for row in rows),
+        "requests_with_generation_usage": sum(bool(row.get("generation_usage")) for row in rows),
+        "fallback_requests": sum(bool(row.get("fallback_from")) for row in rows),
+        "generation_estimate_usd_per_usable_summary": (
+            (sum(cloud_estimates) + sum(local_estimates)) / usable
+            if usable and len(cloud_estimates) + len(local_estimates) == len(rows)
+            and not any(row.get("fallback_from") for row in rows)
+            else None
+        ),
+    }
 
 def generation_cost(row):
     if row["provider"] == "local":
@@ -273,6 +391,7 @@ def measured_profiles(rows):
             row["mode"] not in MODES[:2]
             or row.get("outcome") != "success"
             or row.get("fallback_from")
+            or row.get("history_messages", 0) > 0
             or classification.get("context") != "standalone"
             or classification.get("disposition") != "ready"
             or classification.get("requirements")
@@ -310,6 +429,7 @@ def main():
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--deployment", required=True, help="Gateway commit, release profile, machine and model/policy configuration")
     parser.add_argument("--local-generation-usd-per-hour", type=float)
+    parser.add_argument("--save-answers", action="store_true", help="Include raw output in the report for synthetic development cases")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if args.warmup < 0 or args.repeats < 1:
@@ -318,22 +438,33 @@ def main():
         not math.isfinite(args.local_generation_usd_per_hour) or args.local_generation_usd_per_hour < 0
     ):
         parser.error("local generation rate must be finite and nonnegative")
-    fixture_bytes = args.fixture.read_bytes()
-    fixture = json.loads(fixture_bytes)
-    cases = fixture["cases"]
-    if not cases or len({case["id"] for case in cases}) != len(cases):
-        parser.error("fixture must contain cases with distinct IDs")
+    try:
+        fixture_bytes = args.fixture.read_bytes()
+        fixture = json.loads(fixture_bytes)
+        dataset = fixture["name"]
+        cases = fixture["cases"]
+        prompt = fixture.get("prompt", PROMPT)
+        split = fixture.get("split", "development")
+        if not isinstance(prompt, str) or not prompt.strip():
+            raise ValueError("fixture prompt must be nonempty text")
+        if split not in {"development", "heldout"}:
+            raise ValueError("fixture split must be development or heldout")
+        validate_cases(cases)
+    except (KeyError, OSError, TypeError, ValueError) as error:
+        parser.error(f"invalid fixture: {error}")
+    if args.save_answers and split != "development":
+        parser.error("--save-answers is for synthetic development fixtures")
     for repeat in range(args.warmup):
         for case in cases:
             for mode in MODES:
-                request_case(args.url, mode, case, repeat)
+                request_case(args.url, mode, case, repeat, prompt)
     rows = []
     for repeat in range(args.repeats):
         # Rotate the mode order to reduce systematic warm-cache and load bias.
         for index, case in enumerate(cases):
             offset = (index + repeat) % len(MODES)
             for mode in MODES[offset:] + MODES[:offset]:
-                rows.append(request_case(args.url, mode, case, repeat))
+                rows.append(request_case(args.url, mode, case, repeat, prompt, save_answers=args.save_answers))
     cost_error = None
     try:
         add_costs(args.url, rows)
@@ -356,11 +487,13 @@ def main():
                 args.local_generation_usd_per_hour * row["gateway_generation_ms"] / 3_600_000
             )
     report = {
-        "dataset": fixture["name"],
+        "dataset": dataset,
+        "dataset_split": split,
         "dataset_sha256": hashlib.sha256(fixture_bytes).hexdigest(),
         "runner_commit": subprocess.check_output(
             ["git", "rev-parse", "HEAD"], cwd=FIXTURE.parent, text=True,
         ).strip(),
+        "runner_source_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
         "runner_machine": platform.platform(),
         "deployment": args.deployment,
         "sample_count": len(cases),
@@ -372,7 +505,7 @@ def main():
         "summary": summarize(rows),
         "offline_replay": replay_baselines(rows),
         "routing_quality": routing_quality(rows),
-        "evidence_profile_candidates": measured_profiles(rows),
+        "evidence_profile_candidates": measured_profiles(rows) if split == "development" else [],
         "requests": rows,
     }
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
