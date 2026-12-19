@@ -70,6 +70,8 @@ pub fn Root() -> Element {
     let mut status = use_signal(|| None::<AuthStatus>);
     let mut status_error = use_signal(|| false);
     let mut session = use_signal(api::load_session);
+    let mut deleting_account = use_signal(|| false);
+    let mut delete_error = use_signal(String::new);
     let sso = use_hook(read_sso_result);
     let sso_token = sso.token.clone();
     let mut sso_error = use_signal({
@@ -284,9 +286,38 @@ pub fn Root() -> Element {
                     update_session.call(Some(Session { user: next, ..current }));
                 }
             },
-            on_account_deleted: move |_| {
-                update_session.call(None);
-                load_status.call(());
+            deleting_account: deleting_account(),
+            delete_error: delete_error(),
+            on_delete_account: move |confirmation: serde_json::Value| {
+                if *deleting_account.peek() {
+                    return;
+                }
+                let current = session.peek().clone();
+                let Some(current) = current else { return };
+                deleting_account.set(true);
+                delete_error.set(String::new());
+                spawn(async move {
+                    let reply = api::send(
+                        "DELETE",
+                        "/v1/veilgate/auth/me",
+                        Some(confirmation.to_string()),
+                        Some(current.token.clone()),
+                    ).await;
+                    deleting_account.set(false);
+                    let same_session = session.peek().as_ref().is_some_and(|s| s.token == current.token);
+                    match reply {
+                        Ok(reply) if reply.ok() => {
+                            crate::store::forget_local_history(Some(&current.user));
+                            if same_session {
+                                update_session.call(None);
+                                load_status.call(());
+                            }
+                        }
+                        Ok(reply) if same_session => delete_error.set(reply.error()),
+                        Err(error) if same_session => delete_error.set(error),
+                        _ => {}
+                    }
+                });
             },
         }
     }

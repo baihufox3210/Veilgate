@@ -1,6 +1,6 @@
 use dioxus::prelude::*;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{json, Value};
 
 use crate::api::{self, AuthStatus, User};
 use crate::common::{Avatar, Modal};
@@ -194,11 +194,12 @@ fn AccountPage(
     avatar_error: Signal<String>,
     on_user_change: EventHandler<User>,
     on_sign_out: EventHandler<()>,
-    on_account_deleted: EventHandler<()>,
+    on_delete_account: EventHandler<Value>,
+    deleting_account: bool,
+    delete_error: String,
 ) -> Element {
     let mut deleting = use_signal(|| false);
     let mut delete_password = use_signal(String::new);
-    let mut delete_error = use_signal(String::new);
     let mut saving = saving;
     let mut avatar_error = avatar_error;
     let mut cropping = cropping;
@@ -227,29 +228,17 @@ fn AccountPage(
         });
     });
     let has_password = user.has_password;
-    let delete_account = {
-        let username = user.username.clone();
-        move |e: Event<FormData>| {
-            e.prevent_default();
-            if delete_password().is_empty() || saving() {
-                return;
-            }
-            let confirmation = if has_password {
-                json!({"password": delete_password()})
-            } else {
-                json!({"username": delete_password()})
-            };
-            let _ = &username;
-            saving.set(true);
-            delete_error.set(String::new());
-            spawn(async move {
-                match api::call("DELETE", "/v1/veilgate/auth/me", Some(confirmation)).await {
-                    Ok(_) => on_account_deleted.call(()),
-                    Err(e) => delete_error.set(e),
-                }
-                saving.set(false);
-            });
+    let delete_account = move |e: Event<FormData>| {
+        e.prevent_default();
+        let confirmation = delete_password();
+        if confirmation.is_empty() || saving() || deleting_account {
+            return;
         }
+        on_delete_account.call(if has_password {
+            json!({"password": confirmation})
+        } else {
+            json!({"username": confirmation})
+        });
     };
 
     let role = if user.is_admin {
@@ -332,14 +321,14 @@ fn AccountPage(
             if deleting() {
                 form { class: "settings-row", onsubmit: delete_account,
                     input { r#type: if has_password { "password" } else { "text" }, value: "{delete_password}", placeholder: "{confirm_placeholder}", autocomplete: "off", spellcheck: "false", autofocus: true,
-                        "aria-label": if has_password { "Password" } else { "Username" }, oninput: move |e| { delete_password.set(e.value()); delete_error.set(String::new()); } }
-                    button { class: "danger-button", r#type: "submit", disabled: saving() || delete_password().is_empty(), "Delete permanently" }
-                    button { class: "cancel-button", r#type: "button", onclick: move |_| { deleting.set(false); delete_password.set(String::new()); delete_error.set(String::new()); }, "Cancel" }
+                        "aria-label": if has_password { "Password" } else { "Username" }, oninput: move |e| { delete_password.set(e.value()); } }
+                    button { class: "danger-button", r#type: "submit", disabled: saving() || deleting_account || delete_password().is_empty(), if deleting_account { "Deleting…" } else { "Delete permanently" } }
+                    button { class: "cancel-button", r#type: "button", onclick: move |_| { deleting.set(false); delete_password.set(String::new()); }, "Cancel" }
                 }
             } else {
                 button { class: "danger-outline-button", r#type: "button", onclick: move |_| deleting.set(true), "Delete my account…" }
             }
-            ErrorBox { message: delete_error() }
+            ErrorBox { message: delete_error }
         }
     }
 }
@@ -553,7 +542,9 @@ pub fn SettingsDialog(
     on_page_change: EventHandler<SettingsPage>,
     on_user_change: EventHandler<User>,
     on_sign_out: EventHandler<()>,
-    on_account_deleted: EventHandler<()>,
+    on_delete_account: EventHandler<Value>,
+    deleting_account: bool,
+    delete_error: String,
     on_close: EventHandler<()>,
     on_models_saved: EventHandler<()>,
 ) -> Element {
@@ -599,7 +590,7 @@ pub fn SettingsDialog(
                     }
                 }
                 match (current, user.clone()) {
-                    (SettingsPage::Account, Some(account)) => rsx! { AccountPage { user: account, cropping, saving, avatar_error, on_user_change, on_sign_out, on_account_deleted } },
+                    (SettingsPage::Account, Some(account)) => rsx! { AccountPage { user: account, cropping, saving, avatar_error, on_user_change, on_sign_out, on_delete_account, deleting_account, delete_error: delete_error.clone() } },
                     (SettingsPage::Tools, _) => rsx! { ToolsPage { can_share: can_manage } },
                     (SettingsPage::Users, _) => rsx! { UsersPage { current_user_id: user.as_ref().map(|u| u.id.clone()) } },
                     (SettingsPage::Models, _) => rsx! {

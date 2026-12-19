@@ -173,7 +173,7 @@ pub async fn fetch_raw(
         .await
         .map_err(|_| "Cannot reach the gateway.".to_string())?
         .unchecked_into();
-    if response.status() == 401 && sent {
+    if response.status() == 401 && sent && token == self::token() {
         signed_out_event();
     }
     Ok(response)

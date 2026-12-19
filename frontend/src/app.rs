@@ -21,7 +21,7 @@ use crate::settings::SettingsDialog;
 use crate::share::ShareDialog;
 use crate::shared::IMPORT_STORAGE;
 use crate::sidebar::Sidebar;
-use crate::store::{forget_local_history, use_store, Store};
+use crate::store::{use_store, Store};
 use crate::types::{
     ChatResult, Conversation, ConversationMemory, ConversationTurn, Phase, PiiState, PrivacyView,
     Provider, Routing, SettingsPage, SyncStatus, ToolCall, ToolOption,
@@ -726,7 +726,9 @@ async fn send_turn(
 pub fn App(
     user: Option<User>,
     on_sign_out: EventHandler<()>,
-    on_account_deleted: EventHandler<()>,
+    on_delete_account: EventHandler<Value>,
+    deleting_account: bool,
+    delete_error: String,
     on_user_change: EventHandler<User>,
     notice: Option<Notice>,
     on_dismiss_notice: EventHandler<()>,
@@ -1390,13 +1392,9 @@ pub fn App(
                     },
                     on_close: move |_| settings_page.set(None),
                     on_models_saved: move |_| models_version.set(models_version() + 1),
-                    on_account_deleted: {
-                        let user = user.clone();
-                        move |_| {
-                            forget_local_history(user.as_ref());
-                            on_account_deleted.call(());
-                        }
-                    },
+                    on_delete_account,
+                    deleting_account,
+                    delete_error: delete_error.clone(),
                 }
             }
             if share_open() {
