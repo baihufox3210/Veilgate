@@ -36,8 +36,8 @@ python3 benchmarks/compare.py \
 
 ## 請求分類與候選檢查
 
-`cargo test -p veilgate-tests --test gateway_flow shadow_classification` 會從同一份 [分類案例](request_classification.json) 驗證原生聊天、原生串流和 OpenAI 相容入口。分類包含主意圖、是否需要對話上下文、輸入與工具需求、處理狀態和字數。未知意圖保留為 `unknown`。這版使用明確指令開頭和可辨識的引用線索，分類結果用於比較。
+`cargo test -p veilgate-tests --test gateway_flow shadow_classification` 會從同一份 [分類案例](request_classification.json) 驗證原生聊天、原生串流和 OpenAI 相容入口。分類包含主意圖、是否需要對話上下文、輸入與工具需求、處理狀態和字數。引用索引從零開始，只計使用者與助手訊息。未知意圖保留為 `unknown`。這版使用明確指令開頭和可辨識的引用線索，分類結果用於比較。
 
-原生串流透過 `request_classified` 回傳分類與量測時間。最終回應的 `routing` 包含相同資訊，以及本地與雲端候選的檢查結果。管理者可在自訂路由 YAML 的模型項目填寫 `capabilities: [image, audio, file, tools]`。省略代表未宣告，空陣列代表未支援這四種能力。工具已啟用代表候選模型需要能處理工具呼叫，查詢是否有合適工具會保留待查證。雲端候選即使具有能力也會標為 `needs_egress_check`，仍須檢查實際送出的資料。候選檢查以預設模型或指定模型為範圍，現行選路、資料政策和備援仍由 Gateway 決定。
+原生串流透過 `analysis_completed` 回傳分類與量測時間。最終回應的 `routing` 包含相同資訊，以及本地與雲端候選的檢查結果。管理者可在自訂路由 YAML 的模型項目填寫 `capabilities: [image, audio, file, tools]`。省略代表未宣告，空陣列代表未支援這四種能力。工具已啟用代表候選模型需要能處理工具呼叫，查詢是否有合適工具會保留待查證。雲端候選即使具有能力也會標為 `needs_egress_check`，仍須檢查實際送出的資料。候選檢查以預設模型或指定模型為範圍，現行選路、資料政策和備援仍由 Gateway 決定。
 
 三組比較記錄原本的任務類型、難度、最初路由與最終 provider。報告的 `offline_replay` 使用同一案例和重複序號的成功強制路由結果，模擬本地優先、最低已知生成成本和事後最佳品質。拒絕、改派與失敗保留在原始結果和全樣本分母。最低成本策略在該配對的候選費用均有資料時才計算，若涉及本地需提供每小時生成成本假設。回放只估算生成成本，分析、備援與帳單仍須另外量測。會改變狀態的工具任務應在模擬服務實跑。

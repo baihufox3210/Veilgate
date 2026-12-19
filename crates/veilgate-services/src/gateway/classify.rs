@@ -54,7 +54,7 @@ pub struct RequestClassification {
     pub version: u8,
     pub intent: Intent,
     pub context: Context,
-    pub reference_message_index: Option<usize>,
+    pub reference_turn_index: Option<usize>,
     pub requirements: Vec<Requirement>,
     pub disposition: Disposition,
     pub current_user_chars: usize,
@@ -151,7 +151,11 @@ fn context(instruction: &str, history: &[ChatMessage]) -> (Context, Option<usize
                 })
     });
     index.map_or((Context::MissingReference, None), |index| {
-        (reference, Some(index))
+        let turn_index = history[..index]
+            .iter()
+            .filter(|message| matches!(message.role.as_str(), "user" | "assistant"))
+            .count();
+        (reference, Some(turn_index))
     })
 }
 
@@ -172,7 +176,7 @@ pub(super) fn classify(request: &ChatRequest) -> RequestClassification {
         .trim()
         .to_lowercase();
     let intent = intent(&instruction);
-    let (context, reference_message_index) = context(&instruction, history);
+    let (context, reference_turn_index) = context(&instruction, history);
     let mut requirements = Vec::new();
     for part in request
         .messages
@@ -215,7 +219,7 @@ pub(super) fn classify(request: &ChatRequest) -> RequestClassification {
         version: 1,
         intent,
         context,
-        reference_message_index,
+        reference_turn_index,
         requirements,
         disposition,
         current_user_chars: current.iter().map(|text| text.chars().count()).sum(),

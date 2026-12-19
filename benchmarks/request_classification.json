@@ -20,7 +20,7 @@
         {"role": "assistant", "content": "接著設計資料表。"},
         {"role": "user", "content": "繼續"}
       ],
-      "expected": {"intent": "unknown", "context": "prior_conversation", "reference_message_index": 3, "disposition": "ready", "requirements": []}
+      "expected": {"intent": "unknown", "context": "prior_conversation", "reference_turn_index": 3, "disposition": "ready", "requirements": []}
     },
     {
       "id": "answer-reference",
@@ -29,12 +29,12 @@
         {"role": "assistant", "content": "工單 VG-104 已收件。"},
         {"role": "user", "content": "請改寫上一則回答"}
       ],
-      "expected": {"intent": "rewrite", "context": "previous_answer", "reference_message_index": 1, "disposition": "ready", "requirements": []}
+      "expected": {"intent": "rewrite", "context": "previous_answer", "reference_turn_index": 1, "disposition": "ready", "requirements": []}
     },
     {
       "id": "missing-answer-reference",
       "messages": [{"role": "user", "content": "請改寫上一則回答"}],
-      "expected": {"intent": "rewrite", "context": "missing_reference", "reference_message_index": null, "disposition": "needs_clarification", "requirements": []}
+      "expected": {"intent": "rewrite", "context": "missing_reference", "reference_turn_index": null, "disposition": "needs_clarification", "requirements": []}
     },
     {
       "id": "lookup",
