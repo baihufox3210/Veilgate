@@ -411,7 +411,7 @@ fn context(anchor: Option<Anchor>, history: &[ChatMessage]) -> (Context, Option<
     })
 }
 
-pub(super) fn classify(request: &ChatRequest) -> RequestClassification {
+pub fn classify(request: &ChatRequest) -> RequestClassification {
     let last_user = request
         .messages
         .iter()

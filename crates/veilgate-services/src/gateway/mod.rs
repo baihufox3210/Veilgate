@@ -42,7 +42,7 @@ use crate::pricing::{Price, PriceBook};
 
 pub use classify::{
     AttachmentReference, CandidateAssessment, CandidateStatus, Context, Disposition, Intent, Operation, RequestClassification,
-    Requirement,
+    Requirement, classify as classify_request,
 };
 pub use helpers::{ANALYSIS_BATCH_SEPARATOR, message_texts, user_texts};
 pub use types::{
