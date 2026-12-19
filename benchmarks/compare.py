@@ -264,6 +264,7 @@ def measured_profiles(rows):
             "quality": sum(row["quality_fields"] for row in observed) / (len(observed) * len(FIELDS)),
             "generation_cost_usd": sum(costs) / len(costs),
             "first_text_p95_ms": percentile(observed, "first_text_ms", .95),
+            "max_context_chars": max(row["classification"]["context_chars"] for row in observed),
         })
     return profiles
 

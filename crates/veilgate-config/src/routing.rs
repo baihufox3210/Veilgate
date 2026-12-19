@@ -147,6 +147,7 @@ pub struct MeasuredRoute {
     pub quality: f64,
     pub generation_cost_usd: f64,
     pub first_text_p95_ms: f64,
+    pub max_context_chars: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -261,6 +262,7 @@ impl RoutingConfig {
                     .ok_or_else(|| invalid("measured_auto: unknown profile provider or model"))?;
                 if profile.intent.is_empty()
                     || profile.samples == 0
+                    || profile.max_context_chars == 0
                     || !(0.0..=1.0).contains(&profile.quality)
                     || !profile.generation_cost_usd.is_finite()
                     || profile.generation_cost_usd < 0.0

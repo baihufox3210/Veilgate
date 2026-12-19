@@ -478,9 +478,9 @@ async fn measured_auto_selects_the_cheaper_qualifying_model_without_overriding_m
                 "min_samples": 3, "min_quality": 0.9, "max_first_text_p95_ms": 500,
                 "profiles": [
                     {"intent": "summarize", "provider": "local", "model": "qwen", "samples": 4,
-                     "quality": 0.95, "generation_cost_usd": 0.01, "first_text_p95_ms": 250},
+                     "quality": 0.95, "generation_cost_usd": 0.01, "first_text_p95_ms": 250, "max_context_chars": 10000},
                     {"intent": "summarize", "provider": "cloud", "model": "pro", "samples": 4,
-                     "quality": 1.0, "generation_cost_usd": 0.02, "first_text_p95_ms": 200}
+                     "quality": 1.0, "generation_cost_usd": 0.02, "first_text_p95_ms": 200, "max_context_chars": 10000}
                 ]
             }
         }))

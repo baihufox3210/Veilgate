@@ -34,6 +34,7 @@ pub(super) fn select(
     for profile in &config.profiles {
         if intent.as_str() != Some(profile.intent.as_str())
             || profile.samples < config.min_samples
+            || classification.context_chars > profile.max_context_chars
             || profile.quality < config.min_quality
             || profile.first_text_p95_ms > config.max_first_text_p95_ms
             || !engine.is_available(&profile.provider)
