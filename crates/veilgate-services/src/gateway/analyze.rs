@@ -138,7 +138,7 @@ impl GatewayService {
                         OPTIONAL_INTENT_TIMEOUT, self.analyzer.analyze_with_intent(&latest, input),
                     ).await.ok().and_then(Result::ok);
                     if let Some(observed) = &observed {
-                        locked(&self.analysis_cache).put(key, observed.clone());
+                        self.cache_latest_analysis(&latest, Some(key), observed);
                     }
                     (observed, "llm")
                 };
@@ -205,9 +205,7 @@ impl GatewayService {
         }
         if latest_missing {
             results.set(&latest, fresh[0].clone());
-            locked(&self.analysis_cache).put(
-                semantic_cache_key.as_deref().unwrap_or(&latest), fresh[0].clone(),
-            );
+            self.cache_latest_analysis(&latest, semantic_cache_key.as_deref(), &fresh[0]);
         }
         if !older.is_empty() {
             let batch = fresh.last().cloned().unwrap_or_else(|| fresh[0].clone());
@@ -238,5 +236,19 @@ impl GatewayService {
             })
         };
         Ok((analysis, ms(started), source))
+    }
+
+    fn cache_latest_analysis(&self, latest: &str, semantic_key: Option<&str>, analysis: &RequestAnalysis) {
+        let mut cache = locked(&self.analysis_cache);
+        cache.put(semantic_key.unwrap_or(latest), analysis.clone());
+        if semantic_key.is_some()
+            && (!analysis.contains_personal_data || !analysis.personal_data_values.is_empty())
+        {
+            // The privacy fields apply to the latest text. Only the intent depends on history.
+            let mut privacy = analysis.clone();
+            privacy.semantic_intent = None;
+            privacy.usage = None;
+            cache.put(latest, privacy);
+        }
     }
 }

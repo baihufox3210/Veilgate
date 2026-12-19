@@ -1,0 +1,33 @@
+{
+  "name": "semantic-intent-pilot-v1",
+  "cases": [
+    {"id": "zh-compare-deployments", "slice": "zh-Hant", "messages": [{"role": "user", "content": "本機與雲端各自的維護負擔、延遲和費用有哪些差別？"}], "expected": {"intent": "compare"}},
+    {"id": "zh-compare-plans", "slice": "zh-Hant", "messages": [{"role": "user", "content": "A 方案每月三百，B 方案按用量收費。以偶爾用的人來說，兩種方式有什麼取捨？"}], "expected": {"intent": "compare"}},
+    {"id": "zh-summary-ticket", "slice": "zh-Hant", "messages": [{"role": "user", "content": "工單說客人被扣了兩次，客服已退一筆，帳單下週才更新。只留三個重點給下一班同事。"}], "expected": {"intent": "summarize"}},
+    {"id": "zh-summary-meeting", "slice": "zh-Hant", "messages": [{"role": "user", "content": "會議紀錄：設計稿週二驗收、週四上線。美玲負責確認文案，測試仍缺兩部安卓手機。主管只會讀一句話，濃縮給他。"}], "expected": {"intent": "summarize"}},
+    {"id": "zh-draft-notice", "slice": "zh-Hant", "messages": [{"role": "user", "content": "明晚九到十點付款會暫停，幫我擬一封寄給商家的公告，附上客服信箱的佔位符。"}], "expected": {"intent": "create"}},
+    {"id": "zh-create-checklist", "slice": "zh-Hant", "messages": [{"role": "user", "content": "下週新人到職，需要一份首日工作清單，包含帳號申請、資安訓練和交接。"}], "expected": {"intent": "create"}},
+    {"id": "zh-rewrite-tone", "slice": "zh-Hant", "messages": [{"role": "user", "content": "「你沒交資料，所以我們不會處理。」這句口氣太硬，想維持意思但讓客人容易接受。"}], "expected": {"intent": "rewrite"}},
+    {"id": "zh-rewrite-length", "slice": "zh-Hant", "messages": [{"role": "user", "content": "以下是登入頁上的說明：為了確保您的帳戶安全，請於收到驗證碼後五分鐘內完成輸入。字太多了，改成二十字內的介面文案。"}], "expected": {"intent": "rewrite"}},
+    {"id": "zh-extract-fields", "slice": "zh-Hant", "messages": [{"role": "user", "content": "來信原文：工單 VG-72 由小陳在週三結案。我要把編號和結案日填進系統，回傳這兩欄的 JSON。"}], "expected": {"intent": "extract"}},
+    {"id": "zh-extract-invoice", "slice": "zh-Hant", "messages": [{"role": "user", "content": "這是收據內容：品項滑鼠，總額 390 元，付款方式現金。只回傳金額和付款方式。"}], "expected": {"intent": "extract"}},
+    {"id": "zh-translate-inline", "slice": "zh-Hant", "messages": [{"role": "user", "content": "這句要傳給日本同事：我下午才能收到測試手機。要自然的日文。"}], "expected": {"intent": "translate"}},
+    {"id": "zh-translate-doc", "slice": "zh-Hant", "messages": [{"role": "user", "content": "英文版頁面缺這一句：請在週五前確認電子郵件。給我英文版本。"}], "expected": {"intent": "translate"}},
+    {"id": "zh-explain-metric", "slice": "zh-Hant", "messages": [{"role": "user", "content": "首段延遲降低了，但完成一整段答案的時間沒有降。我看不懂這兩個數字怎麼會同時成立。"}], "expected": {"intent": "explain"}},
+    {"id": "zh-explain-cache", "slice": "zh-Hant", "messages": [{"role": "user", "content": "同一個網址已經更新，瀏覽器卻還顯示舊頁面。快取在這裡扮演什麼角色？"}], "expected": {"intent": "explain"}},
+    {"id": "zh-retrieve-schedule", "slice": "zh-Hant", "messages": [{"role": "user", "content": "我需要今天台北到台中的末班高鐵時間和官方公告連結。"}], "expected": {"intent": "retrieve"}},
+    {"id": "zh-retrieve-release", "slice": "zh-Hant", "messages": [{"role": "user", "content": "麻煩確認 GitHub 上目前最新的 Rust 發行版，附發布日期。"}], "expected": {"intent": "retrieve"}},
+    {"id": "zh-other-greeting", "slice": "zh-Hant", "messages": [{"role": "user", "content": "下班啦，今天過得還好嗎？"}], "expected": {"intent": "other"}},
+    {"id": "zh-other-arithmetic", "slice": "zh-Hant", "messages": [{"role": "user", "content": "一箱八包，三十五箱總共幾包？直接給數字。"}], "expected": {"intent": "other"}},
+    {"id": "zh-follow-up-compare", "slice": "zh-Hant-multi", "messages": [{"role": "user", "content": "候選是自己架設資料庫與託管服務。"}, {"role": "assistant", "content": "前者由團隊維運，後者有供應商支援。"}, {"role": "user", "content": "那成本、復原時間跟人力三方面呢？"}], "expected": {"intent": "compare"}},
+    {"id": "zh-follow-up-rewrite", "slice": "zh-Hant-multi", "messages": [{"role": "user", "content": "這段要寄給店長。"}, {"role": "assistant", "content": "您未於期限內提交表單，請儘速補交。"}, {"role": "user", "content": "這版別那麼正式，意思一樣。"}], "expected": {"intent": "rewrite"}},
+    {"id": "zh-follow-up-translate", "slice": "zh-Hant-multi", "messages": [{"role": "user", "content": "請整理這件事成一句中文通知。"}, {"role": "assistant", "content": "原定週五的會議延期至下週二。"}, {"role": "user", "content": "這版給美國團隊，英文就好。"}], "expected": {"intent": "translate"}},
+    {"id": "zh-follow-up-retrieve", "slice": "zh-Hant-multi", "messages": [{"role": "user", "content": "我正在安排高雄出發的旅程。"}, {"role": "assistant", "content": "如果搭高鐵，可以先確認時間。"}, {"role": "user", "content": "那明天最早的一班是幾點？請附一個官方來源。"}], "expected": {"intent": "retrieve"}},
+    {"id": "en-compare-options", "slice": "en", "messages": [{"role": "user", "content": "Between on-call rotations and a contracted help desk, how do coverage and cost differ for a small team?"}], "expected": {"intent": "compare"}},
+    {"id": "en-extract-ticket", "slice": "en", "messages": [{"role": "user", "content": "The note says ticket RT-12 is waiting for approval as of Thursday. I only need the ticket ID and status, as JSON."}], "expected": {"intent": "extract"}},
+    {"id": "en-create-instructions", "slice": "en", "messages": [{"role": "user", "content": "We need a handover template for a support shift, with sections for incidents, pending actions, and owners."}], "expected": {"intent": "create"}},
+    {"id": "en-summarize-notes", "slice": "en", "messages": [{"role": "user", "content": "Turn these notes into a one-line recap: the pilot started Monday, three shops joined, and the card reader is still pending."}], "expected": {"intent": "summarize"}},
+    {"id": "en-follow-up-translate", "slice": "en-multi", "messages": [{"role": "user", "content": "The Spanish branch needs us to keep this friendly."}, {"role": "assistant", "content": "Thanks for waiting. Your replacement has shipped."}, {"role": "user", "content": "Same meaning, but in Spanish this time."}], "expected": {"intent": "translate"}},
+    {"id": "en-follow-up-explain", "slice": "en-multi", "messages": [{"role": "user", "content": "The graph shows an average of 5 seconds and a p95 of 20."}, {"role": "assistant", "content": "Those statistics measure different things."}, {"role": "user", "content": "I'm lost. Could you walk me through why both numbers can be right?"}], "expected": {"intent": "explain"}}
+  ]
+}

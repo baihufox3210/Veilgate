@@ -556,7 +556,6 @@ async fn model_intent_uses_redacted_history_and_does_not_reuse_a_different_conve
     use wiremock::{Mock, ResponseTemplate};
 
     let stack = Stack::with(&[("ANALYSIS_MODE", "hybrid")]).await;
-    mount_analysis(&stack.local).await;
     for (history, answer) in [("draft one", "rewrite"), ("two alternatives", "compare")] {
         let analysis = json!({
             "contains_personal_data": false,
@@ -567,10 +566,11 @@ async fn model_intent_uses_redacted_history_and_does_not_reuse_a_different_conve
             .and(body_string_contains("semantic_intent"))
             .and(body_string_contains(history))
             .respond_with(ResponseTemplate::new(200).set_body_json(completion(&analysis.to_string())))
-            .with_priority(0)
+            .with_priority(1)
             .mount(&stack.local)
             .await;
     }
+    mount_analysis(&stack.local).await;
     mount_answer(&stack.local, "Local response").await;
     for (history, expected) in [("draft one", "rewrite"), ("two alternatives", "compare")] {
         let response = stack.chat(None, json!({
