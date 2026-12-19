@@ -344,7 +344,6 @@ pub fn ResponsePanel(
                                                 div { class: "result-foot",
                                                     if result.stopped == Some(true) {
                                                         span { class: "fallback-note", "Stopped" }
-                                                    } else {
                                                     }
                                                     if let Some((rate, tokens)) = token_rate {
                                                         span { class: "token-stat", "{rate} tok/s · {tokens} tokens" }
@@ -352,8 +351,8 @@ pub fn ResponsePanel(
                                                     if let Some(findings) = result.routing.output_findings.as_ref().filter(|f| !f.is_empty()) {
                                                         span { class: "fallback-note", "Redacted {findings.len()} personal data item(s) you did not provide" }
                                                     }
-                                                    if let Some(from) = &result.routing.fallback_from {
-                                                        span { class: "fallback-note", if from == "cloud" { "Cloud did not respond; answered locally" } else { "Local model did not respond; answered by cloud" } }
+                                                    if result.routing.fallback_from.as_deref() == Some("cloud") {
+                                                        span { class: "fallback-note", "Cloud did not respond; answered locally" }
                                                     }
                                                     if let Some(rule) = &result.routing.rule {
                                                         span { class: if policy_rule(rule).is_some() { "policy-note" } else { "" }, {policy_rule(rule).map(String::from).unwrap_or_else(|| format!("Rule: {rule}"))} }

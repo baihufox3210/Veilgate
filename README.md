@@ -58,6 +58,10 @@ Auto uses the local default when no measured profile qualifies. Provider selecti
 and privacy settings apply to manual and automatic requests. See
 [the benchmark and profile format](benchmarks/README.md).
 
+For existing routing files, remove `rules` and `measured_auto.strategy`.
+Use `veilgate-auto` for automatic OpenAI model selection and
+`provider_selection` for the native chat API.
+
 ## Layout
 
 | Crate | Role |
