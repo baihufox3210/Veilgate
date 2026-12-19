@@ -24,6 +24,14 @@ pub enum Intent {
     Unknown,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IntentSource {
+    #[default]
+    Rules,
+    LocalModel,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Context {
@@ -72,6 +80,8 @@ pub enum Operation {
 pub struct RequestClassification {
     pub version: u8,
     pub intent: Intent,
+    #[serde(default)]
+    pub intent_source: IntentSource,
     pub context: Context,
     pub reference_turn_index: Option<usize>,
     pub requirements: Vec<Requirement>,
@@ -86,6 +96,27 @@ pub struct RequestClassification {
     pub operation: Option<Operation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_intent: Option<Intent>,
+}
+
+impl RequestClassification {
+    pub(super) fn apply_model_intent(&mut self, label: Option<&str>) {
+        self.model_intent = label
+            .and_then(|label| serde_json::from_value(Value::String(label.to_owned())).ok());
+        let Some(intent) = self.model_intent.filter(|intent| *intent != Intent::Unknown) else {
+            return;
+        };
+        if self.intent != Intent::Unknown || self.context == Context::MissingReference {
+            return;
+        }
+        self.intent = intent;
+        self.intent_source = IntentSource::LocalModel;
+        if intent == Intent::Retrieve && !self.requirements.contains(&Requirement::ExternalLookup) {
+            self.requirements.push(Requirement::ExternalLookup);
+            self.disposition = Disposition::NeedsCapabilityCheck;
+        } else if self.disposition == Disposition::Unknown {
+            self.disposition = Disposition::Ready;
+        }
+    }
 }
 
 const CONNECTORS: &[&str] = &[
@@ -553,8 +584,9 @@ pub fn classify(request: &ChatRequest) -> RequestClassification {
         Disposition::Ready
     };
     RequestClassification {
-        version: 4,
+        version: 5,
         intent,
+        intent_source: IntentSource::Rules,
         context,
         reference_turn_index,
         requirements,

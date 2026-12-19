@@ -75,15 +75,16 @@ def summarize(rows):
             if expected is None:
                 continue
             classification = row.get("classification") or {}
-            rule = classification.get("intent", "unknown")
+            effective = classification.get("intent", "unknown")
+            rule = "unknown" if classification.get("intent_source") == "local_model" else effective
             suggested = classification.get("model_intent", "unknown")
             rules.append((expected, rule))
             model.append((expected, suggested))
-            hybrid.append((expected, suggested if rule == "unknown" else rule))
+            hybrid.append((expected, effective))
         return {
             "rules": intent_metrics(rules),
             "model": intent_metrics(model),
-            "model_on_rule_abstention": intent_metrics(hybrid),
+            "effective": intent_metrics(hybrid),
             "model_coverage": sum(actual != "unknown" for _, actual in model),
         }
 

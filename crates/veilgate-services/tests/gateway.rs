@@ -718,7 +718,7 @@ fn hybrid_analysis_skips_the_model_when_the_request_stays_local() {
             ..Options::default()
         })
         .await;
-        let response = rig.service.chat(user("hi"), None, None).await.unwrap();
+        let response = rig.service.chat(user("Translate this."), None, None).await.unwrap();
         assert!(rig.analyzer.inputs().is_empty());
         assert_eq!(response.routing.analysis_source, "rules");
         assert_eq!(response.provider, Locality::Local);
@@ -811,7 +811,7 @@ fn analysis_events_report_the_source() {
             ..Options::default()
         })
         .await;
-        let events = collect(&rig.service, user("hi")).await;
+        let events = collect(&rig.service, user("Translate this.")).await;
         let completed = events
             .iter()
             .find(|e| e.kind == "analysis_completed")

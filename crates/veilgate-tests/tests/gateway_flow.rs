@@ -322,7 +322,7 @@ async fn shadow_classification_is_consistent_and_does_not_change_routing() {
         for (field, expected) in case["expected"].as_object().unwrap() {
             assert_eq!(&classification[field], expected, "{}: {field}", case["id"]);
         }
-        assert_eq!(classification["version"], 4);
+        assert_eq!(classification["version"], 5);
         assert!(
             classification["context_chars"].as_u64().unwrap()
                 >= classification["current_user_chars"].as_u64().unwrap()
@@ -536,12 +536,70 @@ async fn evidence_routing_uses_quality_profiles_and_keeps_policy_and_manual_prio
         assert_eq!(body["veilgate"]["routing"]["rule"].as_str(), rule, "{prompt}");
         if prompt == "Apples versus pears?" {
             let classification = &body["veilgate"]["routing"]["classification"];
-            assert_eq!(classification["intent"], "unknown");
+            assert_eq!(classification["intent"], "compare");
             assert_eq!(classification["model_intent"], "compare");
+            assert_eq!(classification["intent_source"], "local_model");
+        }
+        if prompt == "Translate the following sentence." {
+            let classification = &body["veilgate"]["routing"]["classification"];
+            assert_eq!(classification["intent"], "translate");
+            assert_eq!(classification["intent_source"], "rules");
         }
     }
     let requests = received(&stack.cloud).await;
     assert_eq!(requests.len(), 1);
+}
+
+#[tokio::test]
+async fn model_intent_uses_redacted_history_and_does_not_reuse_a_different_conversation() {
+    use wiremock::matchers::{body_string_contains, method, path};
+    use wiremock::{Mock, ResponseTemplate};
+
+    let stack = Stack::with(&[("ANALYSIS_MODE", "hybrid")]).await;
+    mount_analysis(&stack.local).await;
+    for (history, answer) in [("draft one", "rewrite"), ("two alternatives", "compare")] {
+        let analysis = json!({
+            "contains_personal_data": false,
+            "semantic_intent": answer
+        });
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .and(body_string_contains("semantic_intent"))
+            .and(body_string_contains(history))
+            .respond_with(ResponseTemplate::new(200).set_body_json(completion(&analysis.to_string())))
+            .with_priority(0)
+            .mount(&stack.local)
+            .await;
+    }
+    mount_answer(&stack.local, "Local response").await;
+    for (history, expected) in [("draft one", "rewrite"), ("two alternatives", "compare")] {
+        let response = stack.chat(None, json!({
+            "model": "veilgate-local",
+            "messages": [
+                {"role": "user", "content": "Let's work on a proposal."},
+                {"role": "assistant", "content": format!("{history} for pilot@example.com")},
+                {"role": "user", "content": "那這個能更好一點嗎？"}
+            ]
+        })).await;
+        assert_eq!(response.status(), 200);
+        let body: Value = response.json().await.unwrap();
+        let classification = &body["veilgate"]["routing"]["classification"];
+        assert_eq!(classification["intent"], expected);
+        assert_eq!(classification["intent_source"], "local_model");
+    }
+    let semantic_requests: Vec<_> = received(&stack.local).await.into_iter()
+        .filter(|request| request["messages"][0]["content"].as_str()
+            .is_some_and(|prompt| prompt.contains("semantic_intent")))
+        .collect();
+    assert_eq!(semantic_requests.len(), 2);
+    for request in semantic_requests {
+        let envelope: Value = serde_json::from_str(request["messages"][1]["content"].as_str().unwrap()).unwrap();
+        assert_eq!(envelope["current_request"], "那這個能更好一點嗎？");
+        let history = envelope["history"].to_string();
+        assert!(history.contains("[EMAIL]"));
+        assert!(!history.contains("pilot@example.com"));
+    }
+    assert!(received(&stack.cloud).await.is_empty());
 }
 
 #[tokio::test]

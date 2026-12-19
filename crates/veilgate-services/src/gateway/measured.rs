@@ -2,7 +2,7 @@ use veilgate_config::routing::Target;
 use veilgate_core::model::Locality;
 use veilgate_routing::{Route, RuleEngine, Selection};
 
-use super::{ChatRequest, Context, Disposition, RequestClassification};
+use super::{ChatRequest, Context, Disposition, IntentSource, RequestClassification};
 
 pub(super) fn select(
     engine: &RuleEngine,
@@ -50,7 +50,9 @@ pub(super) fn select(
         }) else {
             continue;
         };
-        if route.locality() == Locality::Cloud && !cloud_allowed {
+        if route.locality() == Locality::Cloud
+            && (!cloud_allowed || classification.intent_source == IntentSource::LocalModel)
+        {
             continue;
         }
         let order = (

@@ -40,7 +40,7 @@ use crate::analyzer::Analyzer;
 use crate::pricing::{Price, PriceBook};
 
 pub use classify::{
-    AttachmentReference, CandidateAssessment, CandidateStatus, Context, Disposition, Intent, Operation, RequestClassification,
+    AttachmentReference, CandidateAssessment, CandidateStatus, Context, Disposition, Intent, IntentSource, Operation, RequestClassification,
     Requirement, classify as classify_request,
 };
 pub use helpers::{ANALYSIS_BATCH_SEPARATOR, message_texts, user_texts};
@@ -576,10 +576,9 @@ impl GatewayService {
                 };
                 Err(GatewayError::ClarificationRequired(question.into()))?;
             }
-            let (analysis, analysis_ms, analysis_source) = self.analyze(&request, &user_input).await?;
-            classification.model_intent = analysis.semantic_intent.as_deref().and_then(|intent| {
-                serde_json::from_value(Value::String(intent.to_owned())).ok()
-            });
+            let (analysis, analysis_ms, analysis_source) =
+                self.analyze_classified(&request, &classification).await?;
+            classification.apply_model_intent(analysis.semantic_intent.as_deref());
             yield GatewayEvent::new("analysis_completed", json!({
                 "classification": classification,
                 "classification_ms": classification_ms,

@@ -1,16 +1,74 @@
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use futures_util::future::join;
 use veilgate_config::settings::AnalysisMode;
 use veilgate_core::error::GatewayError;
+use veilgate_core::message::ChatMessage;
 use veilgate_core::usage::TokenUsage;
 use veilgate_privacy::rules::rule_analysis;
 use veilgate_privacy::schemas::RequestAnalysis;
 
+use crate::analyzer::IntentInput;
 use super::helpers::{
-    ANALYSIS_BATCH_SEPARATOR, analysis_texts, dedup, merge, share_of_batch, user_texts,
+    ANALYSIS_BATCH_SEPARATOR, analysis_texts, dedup, merge, message_texts, share_of_batch, user_texts,
 };
-use super::{ChatRequest, GatewayService, locked};
+use super::{ChatRequest, Context, GatewayService, Intent, RequestClassification, classify, locked};
+
+const OPTIONAL_INTENT_TIMEOUT: Duration = Duration::from_secs(5);
+const HISTORY_TURNS: usize = 4;
+const HISTORY_TURN_CHARS: usize = 1500;
+const CURRENT_TURN_CHARS: usize = 12_000;
+
+fn bounded_text(text: String, limit: usize) -> String {
+    let count = text.chars().count();
+    if count <= limit {
+        return text;
+    }
+    let edges = (limit - 3) / 2;
+    let mut bounded: String = text.chars().take(edges).collect();
+    bounded.push_str(" … ");
+    bounded.extend(text.chars().skip(count - edges));
+    bounded
+}
+
+fn intent_input(request: &ChatRequest, classification: &RequestClassification) -> IntentInput {
+    let turns: Vec<_> = request.messages.iter().enumerate()
+        .filter(|(_, message)| matches!(message.role.as_str(), "user" | "assistant"))
+        .collect();
+    let Some(latest) = turns.iter().rposition(|(_, message)| message.role == "user") else {
+        return IntentInput { current: String::new(), history: Vec::new() };
+    };
+    let mut history: Vec<_> = turns[..latest].iter().enumerate()
+        .filter(|(_, (index, _))| *index >= request.trusted_messages)
+        .rev()
+        .filter_map(|(turn, (_, message))| {
+            let text = message_texts(std::slice::from_ref(*message)).join("\n");
+            (!text.trim().is_empty()).then(|| {
+                (turn, ChatMessage::text(&message.role, &bounded_text(text, HISTORY_TURN_CHARS)))
+            })
+        })
+        .take(HISTORY_TURNS)
+        .collect();
+    if let Some(reference) = classification.reference_turn_index.filter(|turn| *turn < latest)
+        && !history.iter().any(|(turn, _)| *turn == reference)
+    {
+        let (index, message) = turns[reference];
+        if index >= request.trusted_messages {
+            let text = message_texts(std::slice::from_ref(message)).join("\n");
+            if history.len() == HISTORY_TURNS {
+                history.pop();
+            }
+            history.push((reference, ChatMessage::text(
+                &message.role, &bounded_text(text, HISTORY_TURN_CHARS),
+            )));
+        }
+    }
+    history.reverse();
+    IntentInput {
+        current: bounded_text(message_texts(std::slice::from_ref(turns[latest].1)).join("\n"), CURRENT_TURN_CHARS),
+        history: history.into_iter().map(|(_, message)| message).collect(),
+    }
+}
 
 #[derive(Default)]
 struct Results(Vec<(String, RequestAnalysis)>);
@@ -38,6 +96,14 @@ impl GatewayService {
         request: &ChatRequest,
         _user_input: &str,
     ) -> Result<(RequestAnalysis, f64, &'static str), GatewayError> {
+        self.analyze_classified(request, &classify::classify(request)).await
+    }
+
+    pub(super) async fn analyze_classified(
+        &self,
+        request: &ChatRequest,
+        classification: &RequestClassification,
+    ) -> Result<(RequestAnalysis, f64, &'static str), GatewayError> {
         let started = Instant::now();
         let ms = |started: Instant| started.elapsed().as_secs_f64() * 1000.0;
         let mode = self.settings.analysis_mode;
@@ -49,20 +115,45 @@ impl GatewayService {
 
         let engine = self.engine.config();
         let use_evidence = engine.measured_auto.is_some();
-        if mode == AnalysisMode::Rules
-            || (mode == AnalysisMode::Hybrid
-                && !use_evidence
-                && request.model.is_none()
+        let semantic_input = (mode != AnalysisMode::Rules
+            && classification.context != Context::MissingReference
+            && (classification.intent == Intent::Unknown || mode == AnalysisMode::Llm || use_evidence))
+            .then(|| intent_input(request, classification));
+        let semantic_cache_key = semantic_input.as_ref().map(|input| {
+            format!("semantic-intent:v2\0{}", serde_json::json!([latest, input]))
+        });
+        let rules_only = mode == AnalysisMode::Rules
+            || (mode == AnalysisMode::Hybrid && !use_evidence && request.model.is_none()
                 && (engine.defaults.cloud.is_none()
-                    || request.provider_selection == veilgate_routing::Selection::Local))
-        {
+                    || request.provider_selection == veilgate_routing::Selection::Local));
+        if rules_only {
             let rules: Vec<_> = texts.iter().map(|text| rule_analysis(text)).collect();
-            return Ok((merge(&rules[0], &rules), ms(started), "rules"));
+            let mut analysis = merge(&rules[0], &rules);
+            if let (Some(input), Some(key)) = (&semantic_input, &semantic_cache_key) {
+                let cached = locked(&self.analysis_cache).get(key);
+                let (suggestion, source) = if let Some(cached) = cached {
+                    (Some(cached), "cache")
+                } else {
+                    let observed = tokio::time::timeout(
+                        OPTIONAL_INTENT_TIMEOUT, self.analyzer.analyze_with_intent(&latest, input),
+                    ).await.ok().and_then(Result::ok);
+                    if let Some(observed) = &observed {
+                        locked(&self.analysis_cache).put(key, observed.clone());
+                    }
+                    (observed, "llm")
+                };
+                if let Some(suggestion) = suggestion {
+                    let mut all = rules;
+                    all.push(suggestion.clone());
+                    analysis = merge(&suggestion, &all);
+                    return Ok((analysis, ms(started), source));
+                }
+            }
+            return Ok((analysis, ms(started), "rules"));
         }
 
         let mut results = Results::default();
         let mut missing: Vec<String> = Vec::new();
-        let semantic_cache_key = use_evidence.then(|| format!("semantic-intent:v1\0{latest}"));
         for text in &texts {
             let key = if text == &latest {
                 semantic_cache_key.as_deref().unwrap_or(text)
@@ -78,12 +169,12 @@ impl GatewayService {
         let latest_missing = missing.contains(&latest);
         let older: Vec<String> = missing.iter().filter(|t| **t != latest).cloned().collect();
         let first = async {
-            if latest_missing && use_evidence {
-                Some(self.analyzer.analyze_with_intent(&latest).await)
-            } else if latest_missing {
-                Some(self.analyzer.analyze(&latest).await)
-            } else {
-                None
+            if !latest_missing {
+                return None;
+            }
+            match &semantic_input {
+                Some(input) => Some(self.analyzer.analyze_with_intent(&latest, input).await),
+                None => Some(self.analyzer.analyze(&latest).await),
             }
         };
         let batch_text = older.join(ANALYSIS_BATCH_SEPARATOR);
