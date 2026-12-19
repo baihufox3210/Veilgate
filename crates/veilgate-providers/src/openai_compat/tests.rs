@@ -562,3 +562,25 @@ fn completion_accessors_read_the_fields_the_gateway_needs() {
     );
     assert_eq!(ChatCompletion(json!({})).content(), None);
 }
+
+#[tokio::test]
+async fn eof_without_done_is_reported_after_the_last_chunk() {
+    use futures_util::StreamExt;
+
+    let server = MockServer::start().await;
+    chat_mock(&server, |_| {
+        sse(&[delta(Some("partial"), None, None)], false)
+    })
+    .await;
+    let provider = provider(&server, Locality::Local, 0);
+    let mut stream = provider.stream(ask("m")).await.unwrap();
+
+    assert_eq!(
+        stream.next().await.unwrap().unwrap().content(),
+        Some("partial")
+    );
+    assert!(matches!(
+        stream.next().await,
+        Some(Err(ProviderError::Connection(_)))
+    ));
+}

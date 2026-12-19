@@ -46,7 +46,7 @@ pub fn parse_analysis(
     for value in &analysis.personal_data_values {
         let stripped = value.trim();
         if !stripped.is_empty()
-            && user_input.contains(value.as_str())
+            && user_input.contains(stripped)
             && !reported_values.iter().any(|v| v == stripped)
         {
             reported_values.push(stripped.to_string());

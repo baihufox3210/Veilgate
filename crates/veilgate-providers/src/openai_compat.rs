@@ -363,11 +363,13 @@ fn chunk_stream(response: reqwest::Response) -> ChunkStream {
                     return Ok(None);
                 }
                 let Some(next) = state.bytes.next().await else {
-                    return Ok(None);
+                    return Err(ProviderError::Connection(
+                        "Stream ended before the [DONE] marker".into(),
+                    ));
                 };
                 let bytes = next.map_err(|e| transport_error(&e))?;
                 for event in state.decoder.feed(&bytes) {
-                    if event.data.starts_with("[DONE]") {
+                    if event.data.trim() == "[DONE]" {
                         state.done = true;
                         break;
                     }

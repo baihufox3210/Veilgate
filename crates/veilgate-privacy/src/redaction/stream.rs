@@ -1,5 +1,4 @@
 use super::RedactionVault;
-use super::placeholder::{MAX_PLACEHOLDER_LENGTH, PARTIAL_PLACEHOLDER};
 
 #[derive(Debug, Default)]
 pub struct StreamRestorer {
@@ -16,8 +15,9 @@ impl StreamRestorer {
         buffer.push_str(text);
         if let Some(start) = buffer.rfind('[') {
             let tail = &buffer[start..];
-            if tail.chars().count() <= MAX_PLACEHOLDER_LENGTH && PARTIAL_PLACEHOLDER.is_match(tail)
-            {
+            if vault.entries().iter().any(|entry| {
+                entry.placeholder.len() > tail.len() && entry.placeholder.starts_with(tail)
+            }) {
                 self.pending = tail.to_string();
                 buffer.truncate(start);
             }

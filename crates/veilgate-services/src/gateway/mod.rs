@@ -555,13 +555,15 @@ impl GatewayService {
             let mut fallback_from: Option<Locality> = None;
             let mut result: Option<generate::Generated> = None;
             while let Some(current) = attempt.take() {
-                let next_attempt = if fallback_from.is_none() {
-                    self.fallback_for(&request, &current, analysis_source)?
-                } else {
-                    None
+                let prepare_fallback = || {
+                    if fallback_from.is_none() {
+                        self.fallback_for(&request, &current, analysis_source)
+                    } else {
+                        Ok(None)
+                    }
                 };
                 if !self.breaker_allows(&current.route.provider.name) {
-                    let Some(next) = next_attempt else {
+                    let Some(next) = prepare_fallback()? else {
                         Err(GatewayError::ProviderUnavailable(format!(
                             "The {} provider is temporarily unavailable",
                             current.route.provider.name
@@ -589,7 +591,8 @@ impl GatewayService {
                         match item {
                             Ok(generate::Item::Done(done)) => result = Some(done),
                             Ok(generate::Item::Event(event)) => {
-                                emitted_text = true;
+                                // Tool calls may have side effects, so they must not be replayed.
+                                emitted_text |= matches!(event.kind.as_str(), "delta" | "tool_call" | "tool_result");
                                 if event.kind == "tool_result" {
                                     self.audit_tool(&record, &event.data).await;
                                 }
@@ -605,7 +608,8 @@ impl GatewayService {
                 if let Some(error) = failure {
                     if matches!(error, GatewayError::ProviderOutage { .. } | GatewayError::ProviderTimeout(_)) {
                         self.breaker_failure(&current.route.provider.name);
-                        let Some(next) = next_attempt.filter(|_| !emitted_text) else {
+                        let next = if emitted_text { None } else { prepare_fallback()? };
+                        let Some(next) = next else {
                             Err(error)?;
                             unreachable!()
                         };
@@ -613,6 +617,7 @@ impl GatewayService {
                             locked(g).discard_pending();
                         }
                         fallback_from = Some(current.locality());
+                        yield GatewayEvent::bare("reset");
                         yield fallback_event(&current, &next, &error.to_string());
                         note_route(&record, &next);
                         with_record(&record, |r| r.fallback_from = Some(current.locality().as_str().into()));

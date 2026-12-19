@@ -57,9 +57,12 @@ fn f1(t: &Tally) -> String {
 }
 
 fn timing(mut samples: Vec<Duration>) -> String {
-    samples.sort();
-    let mean = samples.iter().sum::<Duration>() / samples.len().max(1) as u32;
-    let p95 = samples[samples.len() * 95 / 100];
+    if samples.is_empty() {
+        return "no timing samples".into();
+    }
+    samples.sort_unstable();
+    let mean = samples.iter().sum::<Duration>() / samples.len() as u32;
+    let p95 = samples[samples.len() - samples.len() / 20 - 1];
     format!(
         "mean {:.1} µs, p95 {:.1} µs",
         mean.as_secs_f64() * 1e6,

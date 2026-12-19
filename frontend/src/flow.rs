@@ -72,13 +72,15 @@ fn LensColumn(
 
 #[component]
 fn PrivacyLens(view: PrivacyView) -> Element {
-    let mut by_length = view.masked.clone();
-    by_length.sort_by_key(|m| std::cmp::Reverse(m.value.len()));
-    let mut sent = view.prompt.clone();
-    for item in &by_length {
-        sent = sent.replace(&item.value, &item.placeholder);
-    }
     let values: Vec<String> = view.masked.iter().map(|m| m.value.clone()).collect();
+    let mut sent = String::with_capacity(view.prompt.len());
+    for (part, hit) in segments(&view.prompt, &values) {
+        if let Some(item) = view.masked.iter().find(|item| hit && item.value == part) {
+            sent.push_str(&item.placeholder);
+        } else {
+            sent.push_str(&part);
+        }
+    }
     let placeholders: Vec<String> = view.masked.iter().map(|m| m.placeholder.clone()).collect();
     rsx! {
         div { class: "privacy-lens", "aria-label": "What the model saw",

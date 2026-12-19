@@ -553,7 +553,7 @@ async fn change_password(
     let (store, user) = session_user(&state, &caller).await?;
     if user.has_password
         && store
-            .verify_login(&user.username, &body.current_password)
+            .verify_credentials(&user.username, &body.current_password)
             .await?
             .is_none()
     {
@@ -581,7 +581,7 @@ async fn delete_account(
             return Err(ApiError::new(403, "Type your username to confirm"));
         }
     } else if store
-        .verify_login(&user.username, &body.password)
+        .verify_credentials(&user.username, &body.password)
         .await?
         .is_none()
     {
