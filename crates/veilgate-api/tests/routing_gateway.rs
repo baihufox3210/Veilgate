@@ -113,6 +113,7 @@ fn unredactable_personal_data_is_refused_without_a_local_model() {
             personal_data_values: vec![],
             complexity: Complexity::Complex,
             task_type: TaskType::General,
+            semantic_intent: None,
             reason: "A name was detected.".into(),
             usage: None,
         };

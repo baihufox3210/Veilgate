@@ -70,7 +70,7 @@ impl GatewayService {
         let mut quick = merge(&rule_analysis(&latest), &all_rules);
         quick.complexity = assessment.complexity;
         quick.reason = assessment.reason.clone();
-        let use_evidence = request.provider_selection == veilgate_routing::Selection::Auto
+        let use_evidence = request.provider_selection != veilgate_routing::Selection::Cloud
             && request.model.is_none()
             && self.engine.config().measured_auto.as_ref()
                 .is_some_and(|auto| auto.strategy == MeasuredStrategy::Evidence);
@@ -85,8 +85,14 @@ impl GatewayService {
 
         let mut results = Results::default();
         let mut missing: Vec<String> = Vec::new();
+        let semantic_cache_key = use_evidence.then(|| format!("semantic-intent:v1\0{latest}"));
         for text in &texts {
-            let cached = locked(&self.analysis_cache).get(text);
+            let key = if text == &latest {
+                semantic_cache_key.as_deref().unwrap_or(text)
+            } else {
+                text
+            };
+            let cached = locked(&self.analysis_cache).get(key);
             match cached {
                 Some(found) => results.set(text, found),
                 None => missing.push(text.clone()),
@@ -95,7 +101,9 @@ impl GatewayService {
         let latest_missing = missing.contains(&latest);
         let older: Vec<String> = missing.iter().filter(|t| **t != latest).cloned().collect();
         let first = async {
-            if latest_missing {
+            if latest_missing && use_evidence {
+                Some(self.analyzer.analyze_with_intent(&latest).await)
+            } else if latest_missing {
                 Some(self.analyzer.analyze(&latest).await)
             } else {
                 None
@@ -129,7 +137,9 @@ impl GatewayService {
         }
         if latest_missing {
             results.set(&latest, fresh[0].clone());
-            locked(&self.analysis_cache).put(&latest, fresh[0].clone());
+            locked(&self.analysis_cache).put(
+                semantic_cache_key.as_deref().unwrap_or(&latest), fresh[0].clone(),
+            );
             if latest != message {
                 let share = share_of_batch(&message, &fresh[0]);
                 if !(fresh[0].contains_personal_data && fresh[0].personal_data_values.is_empty()) {

@@ -11,6 +11,8 @@ pub struct RequestAnalysis {
     pub personal_data_values: Vec<String>,
     pub complexity: Complexity,
     pub task_type: TaskType,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub semantic_intent: Option<String>,
     pub reason: String,
     #[serde(default)]
     pub usage: Option<TokenUsage>,

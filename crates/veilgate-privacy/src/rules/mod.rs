@@ -50,6 +50,7 @@ pub fn rule_analysis(user_input: &str) -> RequestAnalysis {
         },
         task_type: task,
         reason: "Rule-based analysis.".into(),
+        semantic_intent: None,
         usage: None,
     }
 }

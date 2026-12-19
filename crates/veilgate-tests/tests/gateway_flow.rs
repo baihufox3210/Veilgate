@@ -505,7 +505,10 @@ async fn measured_auto_selects_the_cheaper_qualifying_model_without_overriding_m
 
 #[tokio::test]
 async fn evidence_routing_uses_quality_profiles_and_keeps_policy_and_manual_priority() {
-    let stack = Stack::with_routing(&[("ANALYSIS_MODE", "rules")], |local, cloud| {
+    use wiremock::matchers::{body_string_contains, method, path};
+    use wiremock::{Mock, ResponseTemplate};
+
+    let stack = Stack::with_routing(&[("ANALYSIS_MODE", "hybrid")], |local, cloud| {
         Some(json!({
             "providers": [
                 {"name": "local", "locality": "local", "base_url": format!("{}/v1", local.uri()),
@@ -527,6 +530,17 @@ async fn evidence_routing_uses_quality_profiles_and_keeps_policy_and_manual_prio
             }
         }))
     }).await;
+    let analysis = json!({
+        "contains_personal_data": false, "complexity": "simple", "task_type": "general",
+        "reason": "mock", "semantic_intent": "compare"
+    });
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .and(body_string_contains("semantic_intent"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(completion(&analysis.to_string())))
+        .with_priority(1)
+        .mount(&stack.local)
+        .await;
     mount_answer(&stack.local, "Local response").await;
     mount_answer(&stack.cloud, "Cloud response").await;
 
@@ -534,6 +548,7 @@ async fn evidence_routing_uses_quality_profiles_and_keeps_policy_and_manual_prio
         ("veilgate-auto", "Compare apples and pears.", "cloud", Some("auto.evidence")),
         ("veilgate-auto", "Compare plans for agent@example.com.", "local", Some("auto.evidence_default")),
         ("veilgate-auto", "Translate the following sentence.", "local", Some("auto.evidence_default")),
+        ("veilgate-auto", "Apples versus pears?", "local", Some("auto.evidence_default")),
         ("veilgate-local", "Compare apples and pears.", "local", None),
     ] {
         let response = stack.chat(None, json!({
@@ -543,6 +558,11 @@ async fn evidence_routing_uses_quality_profiles_and_keeps_policy_and_manual_prio
         assert_eq!(response.headers()["x-veilgate-provider"], expected, "{prompt}");
         let body: Value = response.json().await.unwrap();
         assert_eq!(body["veilgate"]["routing"]["rule"].as_str(), rule, "{prompt}");
+        if prompt == "Apples versus pears?" {
+            let classification = &body["veilgate"]["routing"]["classification"];
+            assert_eq!(classification["intent"], "unknown");
+            assert_eq!(classification["model_intent"], "compare");
+        }
     }
     let requests = received(&stack.cloud).await;
     assert_eq!(requests.len(), 1);

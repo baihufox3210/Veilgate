@@ -456,6 +456,7 @@ fn route(cloud_from: &str, complexity: Complexity) -> Locality {
         personal_data_values: vec![],
         complexity,
         task_type: TaskType::General,
+        semantic_intent: None,
         reason: "test".into(),
         usage: None,
     };

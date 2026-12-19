@@ -135,6 +135,7 @@ pub fn analysis(contains_personal_data: bool, complexity: Complexity) -> Request
         personal_data_values: vec![],
         complexity,
         task_type: TaskType::General,
+        semantic_intent: None,
         reason: "Test analysis.".into(),
         usage: None,
     }

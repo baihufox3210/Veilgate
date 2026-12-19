@@ -12,12 +12,16 @@ import time
 from urllib.error import URLError
 
 from compare import http, percentile
+from replay_summary import intent_metrics
 
 DEFAULT_FIXTURE = Path(__file__).with_name("request_classification.json")
 
 
 def run_case(base, case, repeat, expect_clarification):
-    row = {"case": case["id"], "repeat": repeat, "outcome": "no_analysis"}
+    row = {
+        "case": case["id"], "repeat": repeat, "outcome": "no_analysis",
+        "expected_intent": case["expected"].get("intent"), "slice": case.get("slice"),
+    }
     started = time.monotonic()
     try:
         with http(base, "/v1/veilgate/chat/stream", {
@@ -63,6 +67,26 @@ def summarize(rows):
     by_case = {}
     for row in rows:
         by_case.setdefault(row["case"], Counter())[row["outcome"]] += 1
+
+    def compare_intent(group):
+        rules, model, hybrid = [], [], []
+        for row in group:
+            expected = row.get("expected_intent")
+            if expected is None:
+                continue
+            classification = row.get("classification") or {}
+            rule = classification.get("intent", "unknown")
+            suggested = classification.get("model_intent", "unknown")
+            rules.append((expected, rule))
+            model.append((expected, suggested))
+            hybrid.append((expected, suggested if rule == "unknown" else rule))
+        return {
+            "rules": intent_metrics(rules),
+            "model": intent_metrics(model),
+            "model_on_rule_abstention": intent_metrics(hybrid),
+            "model_coverage": sum(actual != "unknown" for _, actual in model),
+        }
+
     return {
         "outcomes": outcomes,
         "observed": len(rows),
@@ -71,6 +95,13 @@ def summarize(rows):
             field for row in rows for field in row.get("differences", {})
         ),
         "by_case": by_case,
+        "intent_comparison": {
+            "overall": compare_intent(rows),
+            "slices": {
+                name: compare_intent(row for row in rows if row.get("slice") == name)
+                for name in sorted({row["slice"] for row in rows if row.get("slice")})
+            },
+        },
         "latency_ms": {
             field: {
                 "observed": sum(row.get(field) is not None for row in rows),
@@ -102,7 +133,7 @@ def main():
         parser.error("fixture must contain cases with unique IDs")
 
     def requires_prompt(case):
-        return args.expect_clarification and case["expected"]["disposition"] == "needs_clarification"
+        return args.expect_clarification and case["expected"].get("disposition") == "needs_clarification"
 
     for repeat in range(args.warmup):
         for case in cases:

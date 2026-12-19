@@ -56,6 +56,14 @@ cargo test -p veilgate-tests --test gateway_flow capability_enforcement
 
 `ASK_FOR_MISSING_CONTEXT=true` 會在缺少可辨識的引用時回傳澄清問題。原生串流以 `ClarificationRequired` 標記，聊天介面可保留草稿供使用者補上內容。同一批工單的重複量測用於估計延遲，`samples` 按不同工單數計算。
 
+#### 依任務實測選模
+
+在自訂路由 YAML 設 `rules: []` 並使用 `measured_auto.strategy: evidence`。這項策略用主要意圖、上下文、輸入及工具需求界定可用的量測範圍。已知且獨立的單輪文字任務，以符合品質和延遲門檻的最低估算生成成本選模。有效的雲端 profile 只能指向 `defaults.cloud`。手動指定及資料政策仍優先。缺少合格實測時使用本地預設模型，記錄 `auto.evidence_default`；使用 profile 時記錄 `auto.evidence`。舊設定繼續用既有策略，API 保留難度欄位供既有用戶端讀取。
+
+建立量測紀錄時，工單報告提供 `evidence_profile_candidates`，其中 `quality` 是所有必填欄位都正確的成功生成比例。比對模型版本、樣本範圍，以及另列的失敗與拒絕紀錄，再將合格 profile 放入設定。將獨立保留的測試工單依 [工單 fixture](support_tickets.json) 格式存成另一份檔案，以 `compare.py --fixture …` 執行。報告的 `routing_quality` 以同工單同輪次至少一個強制模式答對的案例為母數，分別計 Auto 選到已知合格模型與 Auto 實際答對的次數。沒有合格候選的案例仍列入全樣本結果。
+
+`replay_summary.py` 可加上 `--labels held-out.jsonl`，以相同案例 ID 比較兩版的主意圖 Macro-F1、意圖混淆矩陣、上下文及需求判定一致率。每列包含 `id` 與 `expected`，後者請標註 `intent`、`context`、`requirements`；可加 `slice: "zh-Hant"` 分列繁中。按完整對話分組再切分資料，將人工標註的驗收集封存。現有 8,000 筆公開回放仍是無標註的覆蓋率比較。
+
 ### 正式模型觀察基線
 
 在 `b516c76` release 容器內，以隔離的 usage store 和正式部署的模型設定執行。套用的資料政策取自隔離 Gateway 的有效設定，沒有匯入帳號、對話及使用紀錄。模型為本地 `qwen4-abliterated` 與雲端 `claude-haiku-5-5`。四個合成工單，每組兩次，沒有暖機，共 24 次請求。
@@ -123,3 +131,5 @@ python3 benchmarks/replay_summary.py "$work_dir/921f4aa.jsonl" "$work_dir/14157e
 | 中文 | 286 | 286 | 283 |
 
 1,110 筆從 `unknown` 轉為具名意圖，其中 730 筆為解說、316 筆為創作、46 筆為比較。遠端共享主機的單次 debug 回放，分類函式延遲 p50／p95 由 0.019／0.044 ms 變為 0.032／0.076 ms。此語料沒有意圖標註，表格衡量覆蓋率。分類正確性由具標註的案例驗證，服務端延遲則由 Gateway benchmark 量測。
+
+在同一份語料上回放加入上下文修正的 `3287b49`，具名意圖由 1,128／8,000 提升至 1,144／8,000，中文由 3／286 提升至 18／286。這次回放只跑分類函式，實證選模須另外用有品質標準和實際模型回答的工單驗證。

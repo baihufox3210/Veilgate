@@ -311,6 +311,7 @@ def measured_profiles(rows, *, require_all_fields=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", default="http://127.0.0.1:7126")
+    parser.add_argument("--fixture", type=Path, default=FIXTURE)
     parser.add_argument("--warmup", type=int, default=1)
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--deployment", required=True, help="Gateway commit, release profile, machine and model/policy configuration")
@@ -323,9 +324,11 @@ def main():
         not math.isfinite(args.local_generation_usd_per_hour) or args.local_generation_usd_per_hour < 0
     ):
         parser.error("local generation rate must be finite and nonnegative")
-    fixture_bytes = FIXTURE.read_bytes()
+    fixture_bytes = args.fixture.read_bytes()
     fixture = json.loads(fixture_bytes)
     cases = fixture["cases"]
+    if not cases or len({case["id"] for case in cases}) != len(cases):
+        parser.error("fixture must contain cases with distinct IDs")
     for repeat in range(args.warmup):
         for case in cases:
             for mode in MODES:

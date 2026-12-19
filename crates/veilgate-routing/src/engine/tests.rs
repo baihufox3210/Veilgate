@@ -35,6 +35,7 @@ fn analysis() -> RequestAnalysis {
         personal_data_values: vec![],
         complexity: Complexity::Simple,
         task_type: TaskType::General,
+        semantic_intent: None,
         reason: "t".into(),
         usage: None,
     }

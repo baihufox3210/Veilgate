@@ -37,6 +37,7 @@ impl Analyzer for SimpleAnalyzer {
                 Complexity::Simple
             },
             task_type: TaskType::General,
+            semantic_intent: None,
             reason: "test".into(),
             usage: None,
         })

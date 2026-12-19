@@ -148,6 +148,7 @@ fn unredactable_personal_data_never_leaves_the_machine() {
                     personal_data_values: vec![],
                     complexity,
                     task_type: TaskType::General,
+                    semantic_intent: None,
                     reason: "A name was detected.".into(),
                     usage: None,
                 });
@@ -183,6 +184,7 @@ fn with_ner_a_claim_the_model_cannot_point_to_does_not_keep_it_local() {
             personal_data_values: vec![],
             complexity: Complexity::Complex,
             task_type: TaskType::Coding,
+            semantic_intent: None,
             reason: "Might contain a name.".into(),
             usage: None,
         });
@@ -894,6 +896,7 @@ fn personal_data_inside_chinese_text_is_redacted_and_restored() {
             personal_data_values: vec!["王小明".into()],
             complexity: Complexity::Complex,
             task_type: TaskType::General,
+            semantic_intent: None,
             reason: "test".into(),
             usage: None,
         });
@@ -1008,6 +1011,7 @@ fn untraceable_findings_are_not_cached_for_shared_messages() {
                     personal_data_values: vec![],
                     complexity: Complexity::Complex,
                     task_type: TaskType::General,
+                    semantic_intent: None,
                     reason: "Test analysis.".into(),
                     usage: None,
                 })

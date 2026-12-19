@@ -20,6 +20,7 @@ pub enum Intent {
     Explain,
     Create,
     Compare,
+    Other,
     Unknown,
 }
 
@@ -83,6 +84,8 @@ pub struct RequestClassification {
     pub attachment_reference: Option<AttachmentReference>,
     #[serde(default)]
     pub operation: Option<Operation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_intent: Option<Intent>,
 }
 
 const CONNECTORS: &[&str] = &[
@@ -564,6 +567,7 @@ pub fn classify(request: &ChatRequest) -> RequestClassification {
         secondary_intents,
         attachment_reference,
         operation,
+        model_intent: None,
     }
 }
 

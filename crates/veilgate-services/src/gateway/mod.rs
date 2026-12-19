@@ -567,7 +567,7 @@ impl GatewayService {
 
             yield GatewayEvent::new("analysis_started", json!({"request_id": with_record(&record, |r| r.id.clone())}));
             let classification_started = Instant::now();
-            let classification = classify::classify(&request);
+            let mut classification = classify::classify(&request);
             let classification_ms = classification_started.elapsed().as_secs_f64() * 1000.0;
             if self.settings.ask_for_missing_context
                 && classification.disposition == Disposition::NeedsClarification
@@ -582,6 +582,9 @@ impl GatewayService {
                 Err(GatewayError::ClarificationRequired(question.into()))?;
             }
             let (analysis, analysis_ms, analysis_source) = self.analyze(&request, &user_input).await?;
+            classification.model_intent = analysis.semantic_intent.as_deref().and_then(|intent| {
+                serde_json::from_value(Value::String(intent.to_owned())).ok()
+            });
             yield GatewayEvent::new("analysis_completed", json!({
                 "classification": classification,
                 "classification_ms": classification_ms,

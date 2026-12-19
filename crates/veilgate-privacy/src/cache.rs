@@ -88,6 +88,7 @@ mod tests {
             personal_data_values: vec![],
             complexity: Complexity::Simple,
             task_type: TaskType::General,
+            semantic_intent: None,
             reason: "r".into(),
             usage: None,
         }

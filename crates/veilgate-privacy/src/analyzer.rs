@@ -37,8 +37,11 @@ pub fn parse_analysis(
         message: "Analysis model returned an invalid analysis result".into(),
         status_code: None,
     };
+    let mut payload = payload.ok_or_else(invalid)?;
+    let semantic_intent = payload.remove("semantic_intent")
+        .and_then(|value| value.as_str().filter(|label| label.len() <= 16).map(str::to_owned));
     let analysis: RequestAnalysis =
-        serde_json::from_value(Value::Object(payload.ok_or_else(invalid)?))
+        serde_json::from_value(Value::Object(payload))
             .map_err(|_| invalid())?;
 
     let detected_types = detect_personal_data(user_input);
@@ -64,6 +67,7 @@ pub fn parse_analysis(
             || !reported_values.is_empty(),
         personal_data_types,
         personal_data_values: reported_values,
+        semantic_intent,
         usage,
         ..analysis
     })
