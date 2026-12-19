@@ -628,6 +628,15 @@ impl GatewayService {
                 "redactions": prepared.redactions(),
             }));
 
+            if self.settings.enforce_model_capabilities
+                && let Some(requirement) = classification.incompatible_payload(&prepared.route.model)
+            {
+                Err(GatewayError::UnsupportedModelCapability(format!(
+                    "Model '{}' has no declared support for {}",
+                    prepared.public_model(), requirement.label(),
+                )))?;
+            }
+
             let generation_started = Instant::now();
             let mut attempt: Option<PreparedChat> = Some(prepared.clone());
             let mut fallback_from: Option<Locality> = None;
@@ -636,7 +645,10 @@ impl GatewayService {
             while let Some(current) = attempt.take() {
                 let prepare_fallback = || {
                     if fallback_from.is_none() {
-                        self.fallback_for(&request, &current, analysis_source)
+                        self.fallback_for(&request, &current, analysis_source).map(|next| {
+                            next.filter(|attempt| !self.settings.enforce_model_capabilities
+                                || classification.incompatible_payload(&attempt.route.model).is_none())
+                        })
                     } else {
                         Ok(None)
                     }

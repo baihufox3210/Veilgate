@@ -365,3 +365,98 @@ async fn shadow_classification_is_consistent_and_does_not_change_routing() {
         assert!(request.get("classification").is_none());
     }
 }
+
+async fn capability_stack(local_supports_images: bool, enforce: bool) -> Stack {
+    Stack::with_routing(
+        &[("ENFORCE_MODEL_CAPABILITIES", if enforce { "true" } else { "false" }), ("ANALYSIS_MODE", "rules")],
+        |local, cloud| Some(json!({
+            "providers": [
+                {"name": "local", "locality": "local", "base_url": format!("{}/v1", local.uri()),
+                 "models": [{"id": "qwen", "capabilities": if local_supports_images { json!(["image"]) } else { json!([]) }}]},
+                {"name": "cloud", "locality": "cloud", "base_url": format!("{}/v1", cloud.uri()),
+                 "api_key": "cloud-secret", "models": [{"id": "pro", "capabilities": ["image"]}]}
+            ],
+            "defaults": {"local": {"provider": "local"}, "cloud": {"provider": "cloud"}},
+            "analysis": {"provider": "local"},
+            "privacy": {"never_cloud": ["email"]},
+            "rules": [{"name": "cloud-default", "route": {"provider": "cloud"}}]
+        })),
+    ).await
+}
+
+fn image_request(model: &str) -> Value {
+    json!({"model": model, "messages": [{"role": "user", "content": [
+        {"type": "text", "text": "Extract the ticket number"},
+        {"type": "image_url", "image_url": {"url": "https://example.com/ticket.png"}}
+    ]}]})
+}
+
+#[tokio::test]
+async fn capability_enforcement_is_opt_in_and_rejects_incompatible_manual_routes() {
+    for enforce in [false, true] {
+        let stack = capability_stack(false, enforce).await;
+        mount_answer(&stack.local, "Ticket VG-104").await;
+        let response = stack.chat(None, image_request("veilgate-local")).await;
+        assert_eq!(response.status(), if enforce { 422 } else { 200 });
+        assert_eq!(generations(&stack.local).await.len(), usize::from(!enforce));
+        assert!(received(&stack.cloud).await.is_empty());
+        if enforce {
+            assert!(response.text().await.unwrap().contains("image input"));
+        }
+    }
+}
+
+#[tokio::test]
+async fn capability_enforcement_filters_fallback_attempts() {
+    for local_supports_images in [false, true] {
+        let stack = capability_stack(local_supports_images, true).await;
+        mount_answer(&stack.local, "Ticket VG-104").await;
+        mount_status(&stack.cloud, 500, json!({"error": {"message": "down"}})).await;
+        let response = stack.chat(None, image_request("veilgate-auto")).await;
+        assert_eq!(
+            response.status(),
+            if local_supports_images { 200 } else { 502 }
+        );
+        assert_eq!(received(&stack.cloud).await.len(), 1);
+        assert_eq!(
+            generations(&stack.local).await.len(),
+            usize::from(local_supports_images)
+        );
+        if local_supports_images {
+            assert_eq!(response.headers()["x-veilgate-fallback-from"], "cloud");
+        }
+    }
+}
+
+#[tokio::test]
+async fn capability_enforcement_cannot_override_a_local_only_privacy_policy() {
+    let stack = capability_stack(false, true).await;
+    mount_answer(&stack.cloud, "This provider must not be used").await;
+    let mut body = image_request("veilgate-cloud");
+    body["messages"][0]["content"][0]["text"] =
+        json!("Extract the ticket for billing@example.com today.");
+    let response = stack
+        .http
+        .post(stack.url("/v1/veilgate/chat/stream"))
+        .json(&json!({
+            "provider_selection": "cloud",
+            "messages": body["messages"]
+        }))
+        .send()
+        .await
+        .unwrap();
+    let ndjson = response.text().await.unwrap();
+    let events: Vec<Value> = ndjson
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let route = events
+        .iter()
+        .find(|event| event["type"] == "routed")
+        .unwrap();
+    assert_eq!(route["provider"], "local");
+    assert_eq!(route["rule"], "privacy.never_cloud");
+    assert_eq!(events.last().unwrap()["code"], "UnsupportedModelCapability");
+    assert!(received(&stack.local).await.is_empty());
+    assert!(received(&stack.cloud).await.is_empty());
+}

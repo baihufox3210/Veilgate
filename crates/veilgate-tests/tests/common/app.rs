@@ -19,6 +19,13 @@ impl Stack {
     }
 
     pub async fn with(extra: &[(&str, &str)]) -> Self {
+        Self::with_routing(extra, |_, _| None).await
+    }
+
+    pub async fn with_routing(
+        extra: &[(&str, &str)],
+        routing: impl FnOnce(&MockServer, &MockServer) -> Option<Value>,
+    ) -> Self {
         let local = MockServer::start().await;
         let cloud = MockServer::start().await;
         let dir = tempfile::tempdir().unwrap();
@@ -40,6 +47,11 @@ impl Stack {
         .collect();
         for (k, v) in extra {
             raw.insert((*k).into(), (*v).into());
+        }
+        if let Some(routing) = routing(&local, &cloud) {
+            let file = dir.path().join("routing.json");
+            std::fs::write(&file, routing.to_string()).unwrap();
+            raw.insert("ROUTING_CONFIG".into(), file.to_string_lossy().into_owned());
         }
         let settings = Settings::from_map(&raw).unwrap();
         let state = AppState::new(settings).await.unwrap();

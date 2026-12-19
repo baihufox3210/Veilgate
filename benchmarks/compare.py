@@ -72,6 +72,8 @@ def request_case(base, mode, case, repeat):
                     row["error"] = event.get("code", "GatewayError")
                     if row["error"] in POLICY_ERRORS:
                         row["outcome"] = "policy_denied"
+                    elif row["error"] == "UnsupportedModelCapability":
+                        row["outcome"] = "capability_denied"
                     break
                 if event["type"] != "result":
                     continue
@@ -155,7 +157,7 @@ def summarize(rows):
         group = [row for row in rows if row["mode"] == mode]
         paired = [row for row in group if row["case"] in common]
         counts = {outcome: sum(row["outcome"] == outcome for row in group) for outcome in (
-            "success", "policy_denied", "policy_redirected", "route_mismatch", "failed",
+            "success", "policy_denied", "policy_redirected", "capability_denied", "route_mismatch", "failed",
         )}
         groups[mode] = {
             "requests": len(group),

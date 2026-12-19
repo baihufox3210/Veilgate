@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use veilgate_config::routing::ModelCapability;
+use veilgate_config::routing::{ModelCapability, ModelConfig};
 use veilgate_core::message::ChatMessage;
 use veilgate_core::model::Locality;
 use veilgate_routing::{RuleEngine, Selection};
@@ -250,6 +250,49 @@ pub struct CandidateAssessment {
     pub status: CandidateStatus,
 }
 
+impl Requirement {
+    fn model_capability(self) -> Option<ModelCapability> {
+        match self {
+            Self::Image => Some(ModelCapability::Image),
+            Self::Audio => Some(ModelCapability::Audio),
+            Self::File => Some(ModelCapability::File),
+            Self::ToolExecution => Some(ModelCapability::Tools),
+            Self::ExternalLookup | Self::OtherInput => None,
+        }
+    }
+
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Image => "image input",
+            Self::Audio => "audio input",
+            Self::File => "file input",
+            Self::OtherInput => "unrecognized input type",
+            Self::ToolExecution => "tool calls",
+            Self::ExternalLookup => "external lookup",
+        }
+    }
+
+    fn support(self, model: &ModelConfig) -> CandidateStatus {
+        match (self.model_capability(), &model.capabilities) {
+            (Some(capability), Some(declared)) if declared.contains(&capability) => {
+                CandidateStatus::Eligible
+            }
+            (Some(_), Some(_)) => CandidateStatus::UnsupportedCapability,
+            _ => CandidateStatus::UnverifiedCapability,
+        }
+    }
+}
+
+impl RequestClassification {
+    pub(super) fn incompatible_payload(&self, model: &ModelConfig) -> Option<Requirement> {
+        self.requirements.iter().copied().find(|requirement| {
+            // A semantic guess about lookups does not affect transport compatibility.
+            *requirement != Requirement::ExternalLookup
+                && requirement.support(model) != CandidateStatus::Eligible
+        })
+    }
+}
+
 pub(super) fn assess_candidates(
     engine: &RuleEngine,
     request: &ChatRequest,
@@ -303,20 +346,13 @@ pub(super) fn assess_candidates(
             candidate.model = Some(route.model.public_id().to_owned());
             let mut unverified = false;
             for requirement in &classification.requirements {
-                let capability = match requirement {
-                    Requirement::Image => Some(ModelCapability::Image),
-                    Requirement::Audio => Some(ModelCapability::Audio),
-                    Requirement::File => Some(ModelCapability::File),
-                    Requirement::ToolExecution => Some(ModelCapability::Tools),
-                    Requirement::ExternalLookup | Requirement::OtherInput => None,
-                };
-                match (capability, route.model.capabilities.as_ref()) {
-                    (Some(capability), Some(declared)) if !declared.contains(&capability) => {
+                match requirement.support(&route.model) {
+                    CandidateStatus::UnsupportedCapability => {
                         candidate.status = CandidateStatus::UnsupportedCapability;
                         return candidate;
                     }
-                    (Some(_), Some(_)) => {}
-                    _ => unverified = true,
+                    CandidateStatus::UnverifiedCapability => unverified = true,
+                    _ => {}
                 }
             }
             candidate.status = if unverified {
