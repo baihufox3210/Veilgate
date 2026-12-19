@@ -52,9 +52,16 @@ async fn recent_requests(
     State(state): State<AppState>,
     caller: Caller,
     params: Params,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Response> {
     let limit = params.int("limit", 50, 1, 200)?;
     let before = params.float_opt("before")?;
+    let format = params.get("format").unwrap_or("json");
+    if !matches!(format, "json" | "csv") {
+        return Err(ApiError::field(
+            &["query", "format"],
+            "Input should be 'json' or 'csv'",
+        ));
+    }
     let principal = caller.authenticate(&state).await?;
     let (api_key_id, user_id) = principal.usage_scope();
     let items = require_store(&state)?
@@ -67,7 +74,69 @@ async fn recent_requests(
             },
         )
         .await?;
-    Ok(Json(json!({"data": items})))
+    if format == "json" {
+        return Ok(Json(json!({"data": items})).into_response());
+    }
+
+    const COLUMNS: &[&str] = &[
+        "id",
+        "status",
+        "provider",
+        "model",
+        "prompt_tokens",
+        "completion_tokens",
+        "cost_usd",
+        "price_source",
+        "baseline_cost_usd",
+        "baseline_model",
+        "baseline_source",
+    ];
+    let mut csv = format!("{},comparable\r\n", COLUMNS.join(","));
+    for item in items {
+        let known = |key: &str| {
+            item.get(key)
+                .and_then(Value::as_str)
+                .is_some_and(|source| !matches!(source, "" | "unknown" | "none"))
+        };
+        // Usage storage represents absent usage as zero. Exclude all-zero rows.
+        let used_tokens = ["prompt_tokens", "completion_tokens"].iter().any(|key| {
+            item.get(*key)
+                .and_then(Value::as_u64)
+                .is_some_and(|tokens| tokens > 0)
+        });
+        let comparable = item.get("status").and_then(Value::as_str) == Some("ok")
+            && used_tokens
+            && known("price_source")
+            && known("baseline_source");
+        for column in COLUMNS {
+            if let Some(value) = item.get(*column) {
+                if let Some(text) = value.as_str() {
+                    if text.trim_start().starts_with(['=', '+', '-', '@'])
+                        || text.starts_with(['\t', '\r', '\n'])
+                    {
+                        csv.push_str(&csv_field(&format!("'{text}")));
+                    } else {
+                        csv.push_str(&csv_field(text));
+                    }
+                } else if value.is_number() {
+                    csv.push_str(&value.to_string());
+                }
+            }
+            csv.push(',');
+        }
+        csv.push_str(if comparable { "true\r\n" } else { "false\r\n" });
+    }
+    Ok((
+        [
+            (header::CONTENT_TYPE, "text/csv; charset=utf-8"),
+            (
+                header::CONTENT_DISPOSITION,
+                "attachment; filename=\"veilgate-costs.csv\"",
+            ),
+        ],
+        csv,
+    )
+        .into_response())
 }
 
 #[derive(Deserialize)]

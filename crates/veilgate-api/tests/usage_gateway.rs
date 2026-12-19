@@ -149,6 +149,27 @@ fn completed_requests_stay_completed_after_the_stream_is_closed() {
 }
 
 #[test]
+fn cost_export_marks_unknown_prices_as_incomparable() {
+    run(async {
+        let env = Env::new().await;
+        let chat = env.chat(None, json!({})).await.json();
+        let export = env.get("/v1/veilgate/requests?limit=5&format=csv").await;
+        assert_eq!(export.code(), 200);
+        assert_eq!(export.header("content-type"), Some("text/csv; charset=utf-8"));
+        let csv = export.text();
+        let mut lines = csv.lines();
+        assert_eq!(
+            lines.next(),
+            Some("id,status,provider,model,prompt_tokens,completion_tokens,cost_usd,price_source,baseline_cost_usd,baseline_model,baseline_source,comparable")
+        );
+        let row = lines.next().unwrap();
+        assert!(row.starts_with(chat["id"].as_str().unwrap()), "{row}");
+        assert!(row.ends_with(",false"), "{row}");
+        assert_eq!(lines.next(), None);
+    });
+}
+
+#[test]
 fn stats_requests_and_feedback_endpoints() {
     run(async {
         let env = Env::new().await;
