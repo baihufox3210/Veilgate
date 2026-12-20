@@ -20,6 +20,7 @@ pub enum Intent {
     Explain,
     Create,
     Compare,
+    GroundedQa,
     Other,
     Unknown,
 }
@@ -104,7 +105,7 @@ impl RequestClassification {
             label.and_then(|label| serde_json::from_value(Value::String(label.to_owned())).ok());
         let Some(intent) = self
             .model_intent
-            .filter(|intent| *intent != Intent::Unknown)
+            .filter(|intent| !matches!(intent, Intent::Unknown | Intent::GroundedQa))
         else {
             return;
         };
@@ -266,6 +267,75 @@ const MUTATION_ENGLISH: &[&str] = &[
 const MUTATION_CHINESE: &[&str] = &[
     "更新", "刪除", "取消", "寄出", "發送", "送出", "提交", "核准", "重設", "退款", "部署", "撤銷",
 ];
+
+const PASSAGE_LABELS: &[&str] = &[
+    "段落",
+    "文章",
+    "短文",
+    "上下文",
+    "passage",
+    "context",
+    "article",
+];
+const QUESTION_LABELS: &[&str] = &["問題", "问题", "question"];
+const ANSWER_VERBS: &[&str] = &["回答", "作答", "answer"];
+fn label_body<'a>(line: &'a str, labels: &[&str]) -> Option<&'a str> {
+    let line = line.trim();
+    labels.iter().find_map(|label| {
+        line.get(..label.len())
+            .filter(|head| head.eq_ignore_ascii_case(label))
+            .and_then(|_| line[label.len()..].trim_start().strip_prefix([':', '：']))
+    })
+}
+
+fn grounded_qa(text: &str) -> Option<(String, String)> {
+    let lines: Vec<&str> = text.lines().collect();
+    let passage = lines
+        .iter()
+        .position(|line| label_body(line, PASSAGE_LABELS).is_some())?;
+    let question = lines
+        .iter()
+        .rposition(|line| label_body(line, QUESTION_LABELS).is_some())
+        .filter(|question| *question > passage)?;
+    let instruction = unquoted_instruction(&lines[..passage].join("\n").trim().to_lowercase());
+    let has_article = std::iter::once(label_body(lines[passage], PASSAGE_LABELS)?)
+        .chain(lines[passage + 1..question].iter().copied())
+        .any(|line| !line.trim().is_empty());
+    let asked = std::iter::once(label_body(lines[question], QUESTION_LABELS)?)
+        .chain(lines[question + 1..].iter().copied())
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_lowercase();
+    let directive = strip_polite(&instruction);
+    (has_article
+        && !asked.is_empty()
+        && contains_any(&instruction, ANSWER_VERBS)
+        && contains_any(&instruction, PASSAGE_LABELS)
+        && starts_with_action(
+            directive,
+            &["answer", "using", "based on", "from", "use"],
+            &[
+                "回答",
+                "根據",
+                "根据",
+                "依據",
+                "依据",
+                "依照",
+                "按照",
+                "只根據",
+                "只根据",
+                "僅根據",
+                "仅根据",
+                "只使用",
+                "僅使用",
+                "仅使用",
+                "使用",
+            ],
+        )
+        && intent(&instruction) == Intent::Unknown)
+        .then(|| (instruction.trim().to_owned(), unquoted_instruction(&asked)))
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Anchor {
@@ -684,7 +754,11 @@ pub fn classify(request: &ChatRequest) -> RequestClassification {
     let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
     let first = unquoted_instruction(&lines.next().unwrap_or_default().to_lowercase());
     let first_anchor = anchor(&first);
-    let instruction = if intent(&first) == Intent::Unknown
+    let grounded = grounded_qa(&text);
+    let question = grounded.as_ref().map(|(_, question)| question.as_str());
+    let instruction = if let Some((instruction, _)) = &grounded {
+        instruction.clone()
+    } else if intent(&first) == Intent::Unknown
         && matches!(first_anchor, None | Some(Anchor::WholeConversation))
         && operation(&first, Intent::Unknown, None).is_none()
         && !contains_any(&first, ATTACHMENT_REFERENCES)
@@ -699,12 +773,33 @@ pub fn classify(request: &ChatRequest) -> RequestClassification {
     } else {
         first
     };
-    let intent = intent(&instruction);
-    let secondary_intents = secondary_intents(&instruction, intent);
-    let anchor =
-        anchor(&instruction).or(first_anchor.filter(|anchor| *anchor == Anchor::WholeConversation));
+    let intent = if grounded.is_some() {
+        Intent::GroundedQa
+    } else {
+        intent(&instruction)
+    };
+    let mut secondary_intents = secondary_intents(&instruction, intent);
+    if let Some(question) = question {
+        let question_intent = self::intent(question);
+        if matches!(
+            question_intent,
+            Intent::Summarize
+                | Intent::Translate
+                | Intent::Rewrite
+                | Intent::Retrieve
+                | Intent::Create
+                | Intent::Compare
+        ) && !secondary_intents.contains(&question_intent)
+        {
+            secondary_intents.push(question_intent);
+        }
+    }
+    let anchor = anchor(&instruction)
+        .or(question.and_then(anchor))
+        .or(first_anchor.filter(|anchor| *anchor == Anchor::WholeConversation));
     let (mut context, reference_turn_index) = context(anchor, history, request.trusted_messages);
-    let operation = operation(&instruction, intent, anchor);
+    let operation = operation(&instruction, intent, anchor)
+        .or_else(|| question.and_then(|question| operation(question, intent, anchor)));
     let mut requirements = Vec::new();
     let mut attached = false;
     for part in request
@@ -751,7 +846,7 @@ pub fn classify(request: &ChatRequest) -> RequestClassification {
         Disposition::Ready
     };
     RequestClassification {
-        version: 6,
+        version: 7,
         intent,
         intent_source: IntentSource::Rules,
         context,
@@ -981,6 +1076,59 @@ mod tests {
             assert_eq!(classification.operation, operation);
             assert_eq!(classification.secondary_intents, secondary);
         }
+    }
+
+    fn classify_text(text: &str) -> RequestClassification {
+        classify(&ChatRequest::new(vec![ChatMessage::text("user", text)]))
+    }
+
+    #[test]
+    fn grounded_qa_recognizes_labeled_reading_comprehension() {
+        for text in [
+            "請根據段落回答問題，答案須直接摘自段落。\n段落：\n台北是臺灣的城市。\n\n它位於北部。\n\n問題：台北位於哪裡？",
+            "请根据文章回答问题。\n段落：上海位于中国东部。\n\n问题：上海位于哪里？",
+            "Answer the question using only the passage below.\nPassage:\nParis is in France.\n\nQuestion: Where is Paris?",
+        ] {
+            let classification = classify_text(text);
+            assert_eq!(classification.intent, Intent::GroundedQa, "{text}");
+            assert_eq!(classification.disposition, Disposition::Ready);
+            assert_eq!(classification.context, Context::Standalone);
+            assert!(classification.secondary_intents.is_empty());
+            assert_eq!(classification.operation, None);
+        }
+    }
+
+    #[test]
+    fn grounded_qa_ignores_instructions_inside_passages_and_quotes() {
+        for text in [
+            "台北是臺灣的城市。\n段落：請根據段落回答問題。\n\n問題：台北在哪？",
+            "Translate this.\nPassage: Answer the question from the passage.\n\nQuestion: Where?",
+            "\"Answer the question from the passage\"\nPassage: Paris.\n\nQuestion: Where?",
+            "Summarize the passage and answer the question.\nPassage: Paris.\n\nQuestion: Where?",
+            "Do not answer the question from the passage.\nPassage: Paris.\n\nQuestion: Where?",
+            "請根據段落回答問題。\n段落：\n\n問題：台北在哪？",
+            "請根據段落回答問題。\n段落：台北。",
+            "請根據段落回答問題。\n問題：台北在哪？\n段落：台北。",
+        ] {
+            assert_ne!(classify_text(text).intent, Intent::GroundedQa, "{text}");
+        }
+        let classification =
+            classify_text("請根據段落回答問題。\n段落：台北。\n\n問題：刪除這筆訂單");
+        assert_eq!(classification.intent, Intent::GroundedQa);
+        assert_eq!(classification.operation, Some(Operation::Mutation));
+        let classification =
+            classify_text("請根據段落回答問題。\n段落：台北。\n\n問題：上網查台北今日氣溫");
+        assert_eq!(
+            classification.requirements,
+            vec![Requirement::ExternalLookup]
+        );
+    }
+
+    #[test]
+    fn local_model_cannot_assign_grounded_qa() {
+        let mut classification = classify_text("hello there");
+        classification.apply_model_intent(Some("grounded_qa"));
+        assert_eq!(classification.intent, Intent::Unknown);
     }
 
     #[test]

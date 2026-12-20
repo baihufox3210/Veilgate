@@ -1,8 +1,9 @@
 # Veilgate AI Gateway (Rust)
 
-A privacy-first LLM gateway. Personal data is redacted before a request leaves
-for a cloud model and restored in the answer; simple requests stay on a local
-model, hard ones go to the cloud; every request is audited in a hash chain.
+A privacy-first LLM gateway. It masks detected personal data before a request
+goes to a cloud model and restores matching placeholders in the answer. Auto
+starts from the local default and uses measured quality, latency and cost
+profiles where they apply. Requests are recorded in an audit hash chain.
 
 It exposes an OpenAI-compatible HTTP API, stores accounts, usage and the audit
 chain in SQLite, routes with `routing.yaml`, and keeps provider keys encrypted

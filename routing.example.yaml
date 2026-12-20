@@ -1,6 +1,9 @@
 # Example routing configuration. Point ROUTING_CONFIG at a copy of this file.
 # Without ROUTING_CONFIG, LOCAL_* / CLOUD_* define one local and one cloud
 # provider. Auto uses local unless measured_auto qualifies a model.
+# To scope a measured profile to reading comprehension, use intent: grounded_qa
+# and set min_context_chars and max_context_chars to the validated request
+# length range. This range includes the full generation context.
 
 providers:
   - name: ollama

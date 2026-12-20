@@ -53,6 +53,75 @@ python3 benchmarks/compare.py \
 
 保留集 SHA-256 為 `fa981d37e1be9c511d3838eae0d704bfbf2c52c05e3f38832031388e21fd1dc7`，runner 為 `7ab57ee59351c93f61aff8674a90cf2d2e89945f5e6218373219e4c0002d1029`，release binary 為 `7874566e23f6b1133e7b87044acdf2c65cf1140f0d84a025524d7f3dedadf724`。當次 benchmark 已含 gateway 路由修正，管理介面的規則測試修正另以整合測試驗證。
 
+### DRCD 抽取式問答
+
+`prepare_drcd.py` 讀取 [台達 DRCD](https://github.com/DRCKnowledgeTeam/DRCD)（CC BY-SA 3.0）的官方開發與測試 JSON。只取 [選定的主題](drcd_topics.json)，排除兩份來源共有的條目標題及正規化後重複的問題。採固定種子抽樣，每篇最多取 `--per-article` 題。一半使用原段落（`short`），一半加入同篇相鄰段落（`long`）。產出前檢查兩集的正規化段落交集，並在 fixture 記錄來源、抽樣參數和雜湊。資料檔保存在 repo 外。
+
+```sh
+work_dir=$(mktemp -d)
+revision=b944790de5af02c5fbb7cd9cb1473d27d169eebf
+for split in dev test; do
+  curl -fLsS "https://raw.githubusercontent.com/DRCKnowledgeTeam/DRCD/$revision/DRCD_$split.json" \
+    -o "$work_dir/DRCD_$split.json"
+done
+python3 benchmarks/prepare_drcd.py --dev "$work_dir/DRCD_dev.json" --test "$work_dir/DRCD_test.json" \
+  --source-revision "$revision" --source-url https://github.com/DRCKnowledgeTeam/DRCD \
+  --allowlist benchmarks/drcd_topics.json --output-dir "$work_dir" \
+  --dev-count 60 --holdout-count 120 --per-article 4
+
+gateway_url=http://127.0.0.1:7126
+deployment='<Gateway commit、設備、模型與政策>'
+build='<release SHA-256>'
+run_qa() {
+  python3 benchmarks/compare.py --url "$gateway_url" --fixture "$work_dir/drcd-$1.json" \
+    --deployment "$deployment" --gateway-build "$build" --warmup 0 --repeats 1 \
+    --output "$work_dir/drcd-$1-report.json"
+}
+run_qa development
+python3 benchmarks/qa_routing.py freeze --fixture "$work_dir/drcd-development.json" \
+  --report "$work_dir/drcd-development-report.json" --output "$work_dir/decision.json"
+run_qa heldout
+python3 benchmarks/qa_routing.py validate --decision "$work_dir/decision.json" \
+  --fixture "$work_dir/drcd-heldout.json" --report "$work_dir/drcd-heldout-report.json" \
+  --output "$work_dir/validation.json"
+```
+
+請求內容包含提示詞、段落與問題。完整相符率（EM）比對 NFKC 正規化後的詞元序列，F1 比較詞元重疊，取各參考答案中的最高值。數字內的符號保留，例如 `1.5` 和 `1/5` 各自計分。簡繁、同義詞和多餘答句可能影響 EM。報告列出全樣本與成功子集、依長短文分組的品質、政策改派、失敗、實際 provider 和延遲。請求報告只保留分數與執行資訊。
+
+離線候選在每個開發切片有至少 25 個可配對成功輪次、指定第二模型 EM 達 80%、比本地多 10 個百分點、首段 p95 不超過 2 秒時，才將該切片分配給第二模型。保留集檢查兩條路徑是否都用到，及候選相對全本地與政策允許時使用第二模型的 EM 差。信賴區間按文章抽樣。離線比較沿用已觀測的延遲，導入前仍須以實際路由和正式供應商驗收。`compare.py` 的問答報告只記錄量測，候選設定由獨立校準步驟產生。
+
+#### 以固定第二模型用量驗證實際分流
+
+`grounded_qa` 是獨立的明確格式。請求須明示依內附段落回答，並分行標示「段落」與「問題」。profile 的 `min_context_chars` 和 `max_context_chars` 使用完整請求上下文長度，包含系統提示。隱私限定本地、使用者指定和有其他能力需求的請求保有優先權。
+
+`prepare_drcd.py` 可用 `--short-evidence-chars 150 --min-long-chars 650` 產生短證據和長文兩種操作情境。短證據取包含人工參考答案的完整句子，模擬使用者已提供直接相關段落的請求；長文包含同篇其他段落。可用 `--exclude-fixture` 排除之前已評估的保留集文章與問題。開啟 `--split-shared-articles` 時，兩份來源共有的文章按種子分配到其中一側，再檢查跨集段落重複。
+
+在開發集跑完三組後，使用 `qa_routing.py freeze --budgeted --second-generation-cost <每次第二模型生成成本>` 產生候選 `measured_auto`。先定的半量條件是 25 個共同成功輪次、第二模型 EM 至少 60% 且 F1 至少 0.75、EM 提升至少 10 個百分點、首段 p95 不超過 2 秒。兩種長度中最多選一種。設定只取已實測且辨識為 `grounded_qa` 的長度範圍，完整提示詞、模型及政策應與開發集相同。把候選設定放到隔離 Gateway，重跑未使用過的保留集，再用 `qa_routing.py validate --check-runtime` 核對實際初始路由、最終 provider、政策、品質和延遲。驗收同時比較全本地與同第二模型用量的隨機路由，並保留相對全第二模型的結果。
+
+#### 72 題新保留集的實際 Auto
+
+DRCD 續輪採種子 2027、兩份主題清單、每篇至多 5 題，排除先前 120 道保留題涉及的文章和問題。開發集 60 題來自 15 篇文章，新保留集 72 題來自 18 篇文章。Qwen2.5-1.5B 及 Qwen3-8B 皆為 Q4_K_M，在同一台 RTX 3070 的兩個 llama.cpp 進程執行。8B 透過測試 Gateway 的第二 provider 接入。凍結的 profile 涵蓋完整上下文 1,431–3,475 字元。
+
+| 72 題保留集 | 完全相符 | 平均 F1 | 首段 p95 |
+|---|---:|---:|---:|
+| 全 1.5B | 25／72 | 0.608 | 201 ms |
+| 實際 Auto | 42／72 | 0.784 | 557 ms |
+| 全 8B | 51／72 | 0.867 | 813 ms |
+
+Auto 的 72 題均識別為 `grounded_qa`，36 題由 1.5B、36 題由 8B 回答，初始路由與凍結設定完全一致。相對全 1.5B，Auto 提升 23.6 個百分點，按文章計算的 95% 區間為 +8.1 至 +39.0 個百分點。相對同額度隨機路由，點估計多 5.6 個百分點，區間為 −7.2 至 +16.7 個百分點。保留集無政策改派；另以同樣符合長度條件的合成案例，加入限定本地的合成 email 後確認只能走 1.5B。此配置在同機量測通過，外部網路延遲與供應商費用仍需依部署設定量測。
+
+#### 2026-12-20 隔離實跑
+
+以 `410c1bd` release Gateway、RTX 3070 Vulkan、兩個本機 llama.cpp 進程執行 Qwen2.5-0.5B 與 1.5B Q4_K_M。Gateway 以雲端角色呼叫第二模型的 loopback 位址。兩組共 180 題、540 次請求，保留集含 33 篇文章和 114 個共同輪次。下表 EM／F1 以 120 次請求為分母，首段 p95 取共同輪次。
+
+| 模式 | 完全相符 | 平均 F1 | 首段 p95 |
+|---|---:|---:|---:|
+| 指定 0.5B | 33／120 | 0.520 | 68 ms |
+| 指定 1.5B | 49／120 | 0.605 | 162 ms |
+| Auto | 33／120 | 0.519 | 68 ms |
+
+指定 1.5B 有 6 次因隱私判定改派本地。開發集的 1.5B 短文和長文 EM 各為 14／30、10／30，兩組皆欠品質下限，凍結候選維持全本地。保留集的候選相對政策允許時使用 1.5B 少 13.3 個百分點，文章群組 bootstrap 95% 區間為 −23.4 至 −2.5 個百分點。Auto 的規則分類在 120 題全為 `unknown`，須另驗證明確抽取意圖的辨識，再研究是否需要分流。此輪延遲來自同機，涵蓋單輪閱讀理解；客服、正式雲端網路與費用需分開量測。
+
 ## 初賽基線
 
 使用上述指令以 debug profile、內嵌 fixture、三輪函式量測重跑。延遲依機器和執行狀態而變。

@@ -123,6 +123,8 @@ pub struct MeasuredRoute {
     pub quality: f64,
     pub generation_cost_usd: f64,
     pub first_text_p95_ms: f64,
+    #[serde(default)]
+    pub min_context_chars: usize,
     pub max_context_chars: usize,
 }
 
@@ -259,6 +261,7 @@ impl RoutingConfig {
                         | "explain"
                         | "create"
                         | "compare"
+                        | "grounded_qa"
                 ) {
                     return Err(invalid(
                         "measured_auto: unsupported intent for evidence strategy",
@@ -267,6 +270,7 @@ impl RoutingConfig {
                 if profile.intent.is_empty()
                     || profile.samples == 0
                     || profile.max_context_chars == 0
+                    || profile.min_context_chars > profile.max_context_chars
                     || !(0.0..=1.0).contains(&profile.quality)
                     || !profile.generation_cost_usd.is_finite()
                     || profile.generation_cost_usd < 0.0
@@ -464,6 +468,33 @@ mod tests {
                 .cloud
                 .is_none()
         );
+    }
+
+    #[test]
+    fn grounded_qa_profiles_validate_context_range() {
+        let measured = |min: Value, max: usize| {
+            let mut profile = json!({"intent": "grounded_qa", "provider": "ollama", "model": "qwen",
+                "samples": 3, "quality": 0.9, "generation_cost_usd": 0.0,
+                "first_text_p95_ms": 100, "max_context_chars": max});
+            if !min.is_null() {
+                profile["min_context_chars"] = min;
+            }
+            config(
+                json!({"measured_auto": {"min_samples": 1, "min_quality": 0.5,
+                "max_first_text_p95_ms": 500, "profiles": [profile]}}),
+            )
+        };
+        let profile = |config: RoutingConfig| config.measured_auto.unwrap().profiles[0].clone();
+        assert_eq!(
+            profile(measured(Value::Null, 10).unwrap()).min_context_chars,
+            0
+        );
+        assert_eq!(
+            profile(measured(json!(10), 10).unwrap()).min_context_chars,
+            10
+        );
+        assert!(measured(json!(11), 10).is_err());
+        assert!(config(json!({})).unwrap().measured_auto.is_none());
     }
 
     #[test]
