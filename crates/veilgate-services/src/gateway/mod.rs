@@ -859,7 +859,7 @@ impl GatewayService {
                     if cascade::should_escalate(check, &classification)
                         && self.key_restriction(&principal).await.is_none()
                         && let Ok(provider) = self.provider_for(second_route)
-                        && locked(&self.cascade_budget).reserve(*config, Instant::now())
+                        && locked(&self.cascade_budget).reserve(*config, Instant::now(), check == GroundedAnswerCheck::LongVerbatim)
                     {
                         let mut route = second_route.clone();
                         route.rule = Some("auto.qa_escalated".into());

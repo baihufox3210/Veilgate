@@ -24,12 +24,12 @@ class AutoExperimentTests(unittest.TestCase):
         ambiguous = {**clear, "context": "遊客中心位於東門。遊客中心位於南門。"}
         self.assertGreater(priority(ambiguous, 1), priority(clear, 1))
 
-    def test_cascade_preserves_budget_and_excludes_policy_and_history(self):
+    def test_cascade_preserves_budget_and_excludes_policy(self):
         base = {"context": "甲乙丙", "question": "甲乙在哪裡？", "slice": "short"}
         cases = {"keep": base, "blocked": base, "retry": base, "history": {**base, "history": [1]}}
         trials = {key: trial(case, blocked=key == "blocked", verbatim=key == "keep")
                   for key, case in cases.items()}
-        self.assertEqual(choose(cases, trials, 1, "cascade", 0.5), {"retry"})
+        self.assertEqual(choose(cases, trials, 2, "cascade", 0.5), {"retry", "history"})
         self.assertEqual(choose(cases, trials, 0, "cascade", 1), set())
         result = evaluate(cases, trials, {"retry"}, cascade=True)
         self.assertEqual(result["exact"], 1)
@@ -38,6 +38,8 @@ class AutoExperimentTests(unittest.TestCase):
 
     def test_shadow_reports_missing_support_and_truncation(self):
         self.assertEqual(escalation_reason({"outcome": "success", "qa_abstained": True}), "abstained")
+        self.assertEqual(escalation_reason({"outcome": "success", "qa_answer_in_passage": True, "answer_tokens": 7}), "long_verbatim")
+        self.assertIsNone(escalation_reason({"outcome": "success", "qa_answer_in_passage": True, "answer_tokens": 6}))
         self.assertEqual(escalation_reason({"outcome": "success", "finish_reason": "length"}), "truncated")
         self.assertIsNone(escalation_reason({"outcome": "success", "qa_answer_in_passage": True}))
 

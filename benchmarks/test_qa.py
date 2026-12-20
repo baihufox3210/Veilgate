@@ -147,6 +147,12 @@ class ScoringTests(unittest.TestCase):
         for answer in ("1/5", "1:5", "-1.5", "1.5%"):
             self.assertFalse(score_qa(answer, ["1.5"])["exact_match"])
 
+    def test_lenient_match_accepts_small_wording_and_format_differences(self):
+        for answer in ("長達85天", "**85天**\n\n段落中提到85天", "85"):
+            self.assertTrue(score_qa(answer, ["85天"])["lenient_match"], answer)
+        for answer in ("經過長達85天的鬥爭最終成功", "資料不足", "8"):
+            self.assertFalse(score_qa(answer, ["85天"])["lenient_match"], answer)
+
     def test_f1_uses_chinese_characters_and_latin_tokens(self):
         self.assertAlmostEqual(score_qa("三棵樹", ["三棵"])["f1"], 0.8)
         self.assertAlmostEqual(score_qa("Lin", ["Lin Garden"])["f1"], 2 / 3)

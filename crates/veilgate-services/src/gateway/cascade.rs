@@ -32,8 +32,13 @@ impl Budget {
         self.credit >= 100 && self.attempts.len() < config.max_escalations_per_minute as usize
     }
 
-    pub(super) fn reserve(&mut self, config: GroundedQaCascade, now: Instant) -> bool {
-        if !self.available(config, now) {
+    pub(super) fn reserve(
+        &mut self,
+        config: GroundedQaCascade,
+        now: Instant,
+        spare_only: bool,
+    ) -> bool {
+        if !self.available(config, now) || (spare_only && self.credit < 200) {
             return false;
         }
         self.credit -= 100;
@@ -77,14 +82,12 @@ pub(super) fn eligible(
             .is_some_and(|evidence| evidence.passage_chars >= config.min_passage_chars)
         && request
             .messages
-            .iter()
-            .filter(|message| message.role == "user")
-            .count()
-            == 1
+            .last()
+            .is_some_and(|message| message.role == "user")
         && !request
             .messages
             .iter()
-            .any(|message| matches!(message.role.as_str(), "assistant" | "tool"))
+            .any(|message| message.role == "tool")
 }
 
 pub(super) fn should_escalate(
@@ -94,7 +97,8 @@ pub(super) fn should_escalate(
     match check {
         GroundedAnswerCheck::Empty
         | GroundedAnswerCheck::Truncated
-        | GroundedAnswerCheck::NotVerbatim => true,
+        | GroundedAnswerCheck::NotVerbatim
+        | GroundedAnswerCheck::LongVerbatim => true,
         GroundedAnswerCheck::Abstained => classification
             .grounded_evidence
             .is_some_and(|evidence| evidence.best_overlap > 0),
@@ -117,15 +121,35 @@ mod tests {
         let now = Instant::now();
         let mut budget = Budget::default();
         budget.observe(config);
-        assert!(!budget.reserve(config, now));
+        assert!(!budget.reserve(config, now, false));
         budget.observe(config);
-        assert!(budget.reserve(config, now));
-        assert!(!budget.reserve(config, now));
+        assert!(budget.reserve(config, now, false));
+        assert!(!budget.reserve(config, now, false));
         for _ in 0..6 {
             budget.observe(config);
         }
-        assert!(budget.reserve(config, now));
-        assert!(!budget.reserve(config, now + Duration::from_secs(59)));
-        assert!(budget.reserve(config, now + Duration::from_secs(60)));
+        assert!(budget.reserve(config, now, false));
+        assert!(!budget.reserve(config, now + Duration::from_secs(59), false));
+        assert!(budget.reserve(config, now + Duration::from_secs(60), false));
+    }
+
+    #[test]
+    fn spare_only_reservations_keep_one_escalation_in_reserve() {
+        let config = GroundedQaCascade {
+            max_escalation_percent: 50,
+            max_escalations_per_minute: 10,
+            min_passage_chars: 10,
+            escalation_timeout_ms: 4000,
+        };
+        let now = Instant::now();
+        let mut budget = Budget::default();
+        for _ in 0..3 {
+            budget.observe(config);
+        }
+        assert!(!budget.reserve(config, now, true));
+        budget.observe(config);
+        assert!(budget.reserve(config, now, true));
+        assert!(!budget.reserve(config, now, true));
+        assert!(budget.reserve(config, now, false));
     }
 }

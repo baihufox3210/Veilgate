@@ -41,7 +41,7 @@ defaults:
 # Enable after evaluating these providers on grounded QA. Only eligible Auto
 # requests earn escalation credit. Both limits apply per Gateway process.
 # grounded_qa_cascade:
-#   max_escalation_percent: 65
+#   max_escalation_percent: 80
 #   max_escalations_per_minute: 60
 #   min_passage_chars: 10
 #   escalation_timeout_ms: 4000

@@ -96,7 +96,7 @@ async fn cascade_keeps_the_local_answer_if_second_model_fails_or_policy_blocks_i
 }
 
 #[tokio::test]
-async fn cascade_does_not_resend_verbatim_answers_or_follow_ups() {
+async fn cascade_does_not_resend_verbatim_answers() {
     let stack = cascade_stack(100, 4000).await;
     mount_answer(&stack.local, "臺灣北部").await;
     mount_answer(&stack.cloud, "替代答案").await;
@@ -120,6 +120,48 @@ async fn cascade_does_not_resend_verbatim_answers_or_follow_ups() {
     assert_eq!(response.status(), 200);
     assert_eq!(response.headers()["x-veilgate-provider"], "local");
     assert!(generations(&stack.cloud).await.is_empty());
+}
+
+#[tokio::test]
+async fn cascade_escalates_long_verbatim_answers() {
+    let stack = cascade_stack(100, 4000).await;
+    mount_answer(&stack.local, "台北位於臺灣北部").await;
+    mount_answer(&stack.cloud, "臺灣北部").await;
+    for (provider, answer) in [("local", "台北位於臺灣北部"), ("cloud", "臺灣北部")] {
+        let response = stack
+            .chat(None, user(&reading("台北位於臺灣北部。這裡有不少公園。")))
+            .await;
+        assert_eq!(response.status(), 200);
+        assert_eq!(response.headers()["x-veilgate-provider"], provider);
+        let body: Value = response.json().await.unwrap();
+        assert_eq!(
+            body["veilgate"]["routing"]["grounded_qa_probe"]["check"],
+            "long_verbatim"
+        );
+        assert_eq!(body["choices"][0]["message"]["content"], answer);
+    }
+}
+
+#[tokio::test]
+async fn cascade_escalates_corrected_follow_ups() {
+    let stack = cascade_stack(100, 4000).await;
+    mount_answer(&stack.local, "我先等你確認").await;
+    mount_answer(&stack.cloud, "臺灣北部").await;
+    let response = stack
+        .chat(
+            None,
+            json!({"model": "veilgate-auto", "messages": [
+                {"role": "user", "content": "我的問題是日期嗎？先不要作答。"},
+                {"role": "assistant", "content": "我先等你確認最後的問題。"},
+                {"role": "user", "content": "更正，請以我下一則的問題與段落為準。"},
+                {"role": "user", "content": reading("台北位於臺灣北部。這裡有不少公園。")}
+            ]}),
+        )
+        .await;
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.headers()["x-veilgate-provider"], "cloud");
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body["choices"][0]["message"]["content"], "臺灣北部");
 }
 
 #[tokio::test]

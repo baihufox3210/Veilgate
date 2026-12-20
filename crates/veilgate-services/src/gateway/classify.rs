@@ -370,6 +370,7 @@ fn grounded_qa(text: &str) -> Option<(String, String, GroundedEvidence)> {
 #[serde(rename_all = "snake_case")]
 pub enum GroundedAnswerCheck {
     Verbatim,
+    LongVerbatim,
     Empty,
     Truncated,
     Abstained,
@@ -398,11 +399,28 @@ pub(super) fn grounded_answer_check(
         .any(|phrase| abstention.eq_ignore_ascii_case(phrase))
     {
         GroundedAnswerCheck::Abstained
+    } else if passage.contains(answer) && answer_tokens(answer) > MAX_SHORT_ANSWER_TOKENS {
+        GroundedAnswerCheck::LongVerbatim
     } else if passage.contains(answer) {
         GroundedAnswerCheck::Verbatim
     } else {
         GroundedAnswerCheck::NotVerbatim
     })
+}
+
+const MAX_SHORT_ANSWER_TOKENS: usize = 6;
+
+fn answer_tokens(text: &str) -> usize {
+    let mut count = 0;
+    let mut in_word = false;
+    for ch in text.chars() {
+        let cjk = matches!(ch, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{20000}'..='\u{3ffff}');
+        if cjk || (ch.is_alphanumeric() && !in_word) {
+            count += 1;
+        }
+        in_word = ch.is_alphanumeric() && !cjk;
+    }
+    count
 }
 
 fn grounded_evidence(passage: &str, question: &str) -> GroundedEvidence {

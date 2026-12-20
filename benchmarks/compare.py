@@ -76,6 +76,23 @@ def qa_tokens(text):
     return QA_TOKEN.findall(unicodedata.normalize("NFKC", text).casefold())
 
 
+def lenient_qa_match(content, references):
+    text = re.sub(r"\*\*|^#+.*$", "", content if isinstance(content, str) else "", flags=re.M).strip()
+    answer = qa_tokens(text.split("\n")[0] if text else "")
+
+    def inside(short, long):
+        return any(long[i:i + len(short)] == short for i in range(len(long) - len(short) + 1))
+
+    for reference in references:
+        expected = qa_tokens(reference)
+        if expected and answer and (
+            (inside(expected, answer) and len(answer) - len(expected) <= 4)
+            or (inside(answer, expected) and len(expected) - len(answer) <= 1)
+        ):
+            return True
+    return False
+
+
 def score_qa(content, references):
     answer = qa_tokens(content if isinstance(content, str) else "")
     f1 = 0.0
@@ -90,6 +107,7 @@ def score_qa(content, references):
         "f1": f1,
         "answer_empty": not answer,
         "answer_tokens": len(answer),
+        "lenient_match": lenient_qa_match(content, references),
     }
 
 

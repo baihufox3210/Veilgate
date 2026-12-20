@@ -41,8 +41,7 @@ def priority(case, weight):
 def eligible(case, modes):
     classification = modes["local"].get("classification") or {}
     return (
-        not case.get("history")
-        and modes["cloud"]["outcome"] not in POLICY
+        modes["cloud"]["outcome"] not in POLICY
         and classification.get("intent") == "grounded_qa"
         and classification.get("intent_source") == "rules"
         and classification.get("context") == "standalone"
@@ -64,6 +63,8 @@ def escalation_reason(row):
         return "abstained"
     if not row.get("qa_answer_in_passage"):
         return "not_verbatim"
+    if row.get("answer_tokens", 0) > 6:
+        return "long_verbatim"
     return None
 
 
@@ -85,7 +86,11 @@ def ranking(cases, trials, strategy, weight, abstention="always"):
             strategy != "cascade" or should_retry(case, trials[case_id]["local"], abstention)
         )
     ]
-    ranked.sort(key=lambda item: (-item[0], item[1]))
+    ranked.sort(key=lambda item: (
+        strategy == "cascade" and escalation_reason(trials[item[1]]["local"]) == "long_verbatim",
+        -item[0],
+        item[1],
+    ))
     return ranked
 
 
@@ -387,6 +392,7 @@ def native_runtime(args):
     return {
         "gateway_build": args.gateway_build, "baseline_report_sha256": digest, "cases": len(cases),
         "exact": sum(row_quality(row)[0] for row in outcomes.values()),
+        "lenient": sum(bool(row_quality(row)[0] or row.get("lenient_match")) for row in outcomes.values()),
         "mean_f1": sum(row_quality(row)[1] for row in outcomes.values()) / len(cases),
         "local_baseline_exact": sum(row_quality(modes["local"])[0] for modes in trials.values()),
         "prior_auto_exact": sum(row_quality(row)[0] for row in baseline.values()),
