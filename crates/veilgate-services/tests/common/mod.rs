@@ -249,6 +249,7 @@ pub async fn make_service(options: Options) -> Rig {
                 generation_cost_usd: 0.01,
                 first_text_p95_ms: 100.0,
                 min_context_chars: 0,
+                grounded_evidence: None,
                 max_context_chars: 10_000,
             }],
         });

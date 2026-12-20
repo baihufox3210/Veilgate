@@ -126,6 +126,15 @@ pub struct MeasuredRoute {
     #[serde(default)]
     pub min_context_chars: usize,
     pub max_context_chars: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grounded_evidence: Option<GroundedEvidence>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GroundedEvidence {
+    pub ambiguity_weight: f64,
+    pub min_priority: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -135,6 +144,20 @@ pub struct MeasuredAuto {
     pub min_quality: f64,
     pub max_first_text_p95_ms: f64,
     pub profiles: Vec<MeasuredRoute>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GroundedQaCascade {
+    pub max_escalation_percent: u32,
+    pub max_escalations_per_minute: u32,
+    pub min_passage_chars: usize,
+    #[serde(default = "default_escalation_timeout_ms")]
+    pub escalation_timeout_ms: u64,
+}
+
+fn default_escalation_timeout_ms() -> u64 {
+    4_000
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -149,6 +172,8 @@ pub struct RoutingConfig {
     pub show_thinking: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub measured_auto: Option<MeasuredAuto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grounded_qa_cascade: Option<GroundedQaCascade>,
 }
 
 impl RoutingConfig {
@@ -219,6 +244,22 @@ impl RoutingConfig {
             }
         }
 
+        if let Some(cascade) = self.grounded_qa_cascade
+            && (!(1..=100).contains(&cascade.max_escalation_percent)
+                || cascade.max_escalations_per_minute == 0
+                || cascade.min_passage_chars == 0
+                || !(1..=60_000).contains(&cascade.escalation_timeout_ms)
+                || self
+                    .defaults
+                    .cloud
+                    .as_ref()
+                    .and_then(|target| self.resolve(target))
+                    .is_none_or(|(provider, _)| provider.locality != Locality::Cloud))
+        {
+            return Err(invalid(
+                "grounded_qa_cascade: invalid limits or missing cloud default",
+            ));
+        }
         if let Some(auto) = &self.measured_auto {
             if auto.min_samples == 0
                 || !(0.0..=1.0).contains(&auto.min_quality)
@@ -276,6 +317,11 @@ impl RoutingConfig {
                     || profile.generation_cost_usd < 0.0
                     || !profile.first_text_p95_ms.is_finite()
                     || profile.first_text_p95_ms <= 0.0
+                    || profile.grounded_evidence.is_some_and(|evidence| {
+                        profile.intent != "grounded_qa"
+                            || !(0.0..=1.0).contains(&evidence.ambiguity_weight)
+                            || !(0.0..=1.0).contains(&evidence.min_priority)
+                    })
                     || !profiles.insert((&profile.provider, &model.id, &profile.intent))
                 {
                     return Err(invalid("measured_auto: invalid or duplicate model profile"));
@@ -381,6 +427,7 @@ pub fn config_from_settings(settings: &Settings, cloud_enabled: bool) -> Routing
         privacy: PrivacyConfig::default(),
         show_thinking: true,
         measured_auto: None,
+        grounded_qa_cascade: None,
     }
 }
 

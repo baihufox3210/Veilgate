@@ -110,6 +110,75 @@ DRCD 續輪採種子 2027、兩份主題清單、每篇至多 5 題，排除先�
 
 Auto 的 72 題均識別為 `grounded_qa`，36 題由 1.5B、36 題由 8B 回答，初始路由與凍結設定完全一致。相對全 1.5B，Auto 提升 23.6 個百分點，按文章計算的 95% 區間為 +8.1 至 +39.0 個百分點。相對同額度隨機路由，點估計多 5.6 個百分點，區間為 −7.2 至 +16.7 個百分點。保留集無政策改派；另以同樣符合長度條件的合成案例，加入限定本地的合成 email 後確認只能走 1.5B。此配置在同機量測通過，外部網路延遲與供應商費用仍需依部署設定量測。
 
+#### 擴充問答與升級實驗
+
+沿用上述官方來源與兩份主題清單，設定種子 2028、每篇最多 10 題、短證據上限 240 字和長文下限 500 字。排除前兩輪保留集中出現的文章與問題，再以 `prepare_qa_mix.py` 為兩集各加入 30 道無答案測試和 30 道多輪更正。180 道開發題與 300 道保留題原始問題由人工撰寫。衍生案例保留原文與來源題號，無答案案例詢問原文未提及的識別碼，更正案例在來源問答前加入合成對話。依文章分群估計信賴區間。
+
+比較三種做法。字數基線按段落長度排序。證據分流額外看問題相鄰字元在原文句子的重疊，以及最佳句與次佳句的差距。升級先看本地答案，依停止原因、是否逐字出現在原文、是否回答資料不足等訊號挑出候選。三種做法都使用開發集校準，保留集固定第二模型呼叫上限，並報告同實際呼叫量的字數與隨機基線。逐字出現在原文是可觀察的訊號，答案正確仍以人工參考答案評分。
+
+`grounded_evidence` 為可選的 Gateway profile 條件。設定 `ambiguity_weight` 和 `min_priority` 後，Auto 在既有的意圖、字數、可用性與政策檢查內比較證據分數。Gateway 也會對附段落問答的本地答覆回傳 `grounded_answer_check`，用於觀察升級條件。基準回放把兩次請求的時間相加；`live-cascade` 另在隔離 Gateway 順序實跑，記錄實際總時間與第二端呼叫量。
+
+```sh
+python3 benchmarks/prepare_drcd.py \
+  --dev "$work_dir/DRCD_dev.json" --test "$work_dir/DRCD_test.json" \
+  --source-revision b944790de5af02c5fbb7cd9cb1473d27d169eebf \
+  --source-url https://github.com/DRCKnowledgeTeam/DRCD \
+  --allowlist benchmarks/drcd_topics.json --allowlist benchmarks/drcd_topics_extra.json \
+  --output-dir "$base" --dev-count 180 --holdout-count 300 --per-article 10 \
+  --short-evidence-chars 240 --min-long-chars 500 --seed 2028 --split-shared-articles \
+  --exclude-fixture "$previous_v1_heldout" --exclude-fixture "$previous_v2_heldout"
+python3 benchmarks/prepare_qa_mix.py "$base" "$work_dir" --extra-per-scenario 30
+# 用 compare.py 各跑一次 development 和 heldout，保留兩端強制路由和 Auto。
+python3 benchmarks/qa_auto_experiment.py freeze \
+  --development-fixture "$work_dir/drcd-development.json" \
+  --development-report "$work_dir/development-report.json" \
+  --output "$work_dir/decision.json"
+python3 benchmarks/qa_auto_experiment.py validate \
+  --decision "$work_dir/decision.json" --heldout-fixture "$work_dir/drcd-heldout.json" \
+  --heldout-report "$work_dir/heldout-report.json" --output "$work_dir/validation.json"
+python3 benchmarks/qa_auto_experiment.py live-cascade --url "$gateway_url" \
+  --decision "$work_dir/decision.json" --heldout-fixture "$work_dir/drcd-heldout.json" \
+  --limit 48 --output "$work_dir/live-cascade.json"
+```
+
+隔離的同機 1.5B／8B 上共執行 1,800 次配對請求。360 題保留集中有 10 次指定 8B 的政策改派，仍保留在品質分母。下表的字數與升級列使用配對回放，Auto 列為上一版 Gateway 實際運行。
+
+| 方法 | 完全相符 | 8B 呼叫額度或實際次數 | 總時間 p95 |
+|---|---:|---:|---:|
+| 全 1.5B | 86／360 | 0 | 323 ms |
+| 現行 Auto | 139／360 | 111 | 1,038 ms |
+| 字數排序 | 181／360 | 180 | 1,700 ms |
+| 先本地，必要時升級 | 215／360 | 180 | 1,714 ms |
+
+證據權重在開發集選為 0，因而等同字數排序。升級比同額度字數分流多答對 34 題，按 53 篇文章抽樣的差值 95% 區間為 +3.3 至 +16.9 個百分點。再排除曾出現在上一輪開發集的三篇文章，剩下 331 題的結果為 198／331 對 165／331，兩者皆用 166 次第二模型額度。
+
+在 48 題串行抽測中，本地答對 14 題，升級後答對 32 題，總時間 p95 為 733 ms。24 次升級請求中，23 次由第二模型完成、1 次依政策改派本地。此輪模型在同機執行。多輪更正目前仍是弱點，現行本地僅 1／30 完全相符，事後診斷中強調本輪優先為 2／30，合併相鄰使用者輪次為 3／30。多輪仍需另行改善與驗收。
+
+#### Gateway 內建本地優先升級
+
+在 `ROUTING_CONFIG` 指定的設定檔啟用 `grounded_qa_cascade`，並將已評估的模型設定為 `defaults.local` 與 `defaults.cloud`。只有可外送、附明確段落與問題的單輪 Auto 請求適用。Gateway 先跑本地，遇到空白、截斷、非原文摘錄，或在原文有字詞匹配時回答資料不足，才可能升級。第二模型接收正常遮罩的原請求。額度充足時 Gateway 緩存答覆，讓串流只看到選定版本。第二端超時、失敗或無文字時送出本地答案。
+
+```yaml
+grounded_qa_cascade:
+  max_escalation_percent: 65
+  max_escalations_per_minute: 60
+  min_passage_chars: 10
+  escalation_timeout_ms: 4000
+```
+
+比例由符合條件的請求逐筆累積，另有每個 Gateway 進程的滑動一分鐘額度。多副本與重啟各自計算額度。每次升級扣除一個名額，上游 HTTP 重試依既有 provider 設定。所有符合條件的請求都先緩存本地答案並做檢查，需要升級但當下沒有額度時送出本地答案。當次回應的 `grounded_qa_probe` 可查看本地檢查、耗時、已知用量與升級結果。
+
+```sh
+python3 benchmarks/qa_auto_experiment.py native-runtime --url "$gateway_url" \
+  --gateway-build '<Gateway release SHA-256>' \
+  --heldout-fixture "$work_dir/drcd-heldout.json" \
+  --heldout-report "$work_dir/heldout-report.json" --output "$work_dir/native-cascade.json"
+```
+
+360 題保留集原生實跑，8B 與 1.5B 同機、壓測時每分鐘上限設為 1000：答對 196 題，8B 呼叫 155 次，逾時 1 次，總時間 p95 862 ms。同次請求依字數分配相同 155 次 8B 時為 167 題。升級後 8B 答對 119／154；另有 52 題觸發升級但比例額度用盡，維持本地答案。前一版只在額度足夠時才檢查本地答案，且 60 次／分鐘上限在壓測中提早耗盡，同組只答對 134 題。
+
+比例提高到 65% 後，同組答對 236 題，8B 呼叫 198 次，無逾時，總時間 p95 725 ms。同次請求依字數分配 198 次 8B 時為 191 題。升級後 8B 答對 161／198，觸發升級但額度用盡的剩 11 題。範例設定因此採 65%。
+
 #### 2026-12-20 隔離實跑
 
 以 `410c1bd` release Gateway、RTX 3070 Vulkan、兩個本機 llama.cpp 進程執行 Qwen2.5-0.5B 與 1.5B Q4_K_M。Gateway 以雲端角色呼叫第二模型的 loopback 位址。兩組共 180 題、540 次請求，保留集含 33 篇文章和 114 個共同輪次。下表 EM／F1 以 120 次請求為分母，首段 p95 取共同輪次。

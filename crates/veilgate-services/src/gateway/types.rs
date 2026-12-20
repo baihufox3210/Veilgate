@@ -78,6 +78,10 @@ pub struct Redaction {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct RoutingInfo {
     pub classification: super::RequestClassification,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grounded_answer_check: Option<super::classify::GroundedAnswerCheck>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grounded_qa_probe: Option<GroundedQaProbe>,
     pub classification_ms: f64,
     pub candidate_assessments: Vec<super::CandidateAssessment>,
     pub contains_personal_data: bool,
@@ -92,6 +96,17 @@ pub struct RoutingInfo {
     pub injection_signals: Vec<String>,
     pub output_findings: Vec<String>,
     pub redactions: Vec<Redaction>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct GroundedQaProbe {
+    pub check: super::classify::GroundedAnswerCheck,
+    pub elapsed_ms: f64,
+    pub usage: Option<TokenUsage>,
+    pub escalation_attempted: bool,
+    pub escalation_selected: bool,
+    pub escalation_timed_out: bool,
+    pub unselected_usage: Option<TokenUsage>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]

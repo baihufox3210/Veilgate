@@ -56,6 +56,11 @@ pub(super) fn select(
                 .contains(&classification.context_chars)
             || profile.quality < config.min_quality
             || profile.first_text_p95_ms > config.max_first_text_p95_ms
+            || profile.grounded_evidence.is_some_and(|rule| {
+                classification.grounded_evidence.is_none_or(|evidence| {
+                    evidence.priority(rule.ambiguity_weight) < rule.min_priority
+                })
+            })
             || !engine.is_available(&profile.provider)
         {
             continue;
@@ -75,21 +80,25 @@ pub(super) fn select(
         let baseline = same_model(&route, &default);
         if best
             .as_ref()
-            .is_none_or(|(best_order, best_is_default, _)| {
+            .is_none_or(|(best_order, best_is_default, _, _)| {
                 order < *best_order || (order == *best_order && baseline && !best_is_default)
             })
         {
-            best = Some((order, baseline, route));
+            best = Some((order, baseline, route, profile.grounded_evidence.is_some()));
         }
     }
 
     match best {
-        Some((_, _, mut route)) => {
+        Some((_, _, mut route, uses_grounded_evidence)) => {
             if has_privacy_rule {
                 route.reason = default.reason;
                 route.rule = default.rule;
             } else {
-                route.reason = "Lowest measured generation cost among available models meeting quality and first-text latency targets.".into();
+                route.reason = if uses_grounded_evidence {
+                    "The passage evidence and length meet this model's measured routing profile."
+                } else {
+                    "Lowest measured generation cost among available models meeting quality and first-text latency targets."
+                }.into();
                 route.rule = Some("auto.evidence".into());
             }
             route

@@ -4,6 +4,8 @@
 # To scope a measured profile to reading comprehension, use intent: grounded_qa
 # and set min_context_chars and max_context_chars to the validated request
 # length range. This range includes the full generation context.
+# An optional grounded_evidence map can weigh evidence ambiguity against
+# passage length. Calibrate ambiguity_weight and min_priority on development data.
 
 providers:
   - name: ollama
@@ -35,6 +37,14 @@ providers:
 defaults:
   local: {provider: ollama}                          # first model when omitted
   cloud: {provider: gemini, model: gemini-2.5-flash}
+
+# Enable after evaluating these providers on grounded QA. Only eligible Auto
+# requests earn escalation credit. Both limits apply per Gateway process.
+# grounded_qa_cascade:
+#   max_escalation_percent: 65
+#   max_escalations_per_minute: 60
+#   min_passage_chars: 10
+#   escalation_timeout_ms: 4000
 
 # Show the model's thinking, apart from its answer (default: true).
 show_thinking: true

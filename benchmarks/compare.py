@@ -34,6 +34,7 @@ QA_SLICES = ("short", "long")
 CJK = "\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003ffff"
 QA_TOKEN = re.compile(r"[-+]?\d+(?:[.,:/-]\d+)*%?" + f"|[{CJK}]|[^\\W_{CJK}]+")
 QA_PAIRS = (("local", "cloud"), ("auto", "local"), ("auto", "cloud"))
+QA_NO_ANSWER = "資料不足"
 
 
 def http(base, path, body=None):
@@ -104,7 +105,17 @@ def validate_qa(case):
     for field in ("context", "question"):
         if not isinstance(case.get(field), str) or not case[field].strip():
             raise ValueError(f"{case['id']}: {field} must be nonempty text")
+    if "history" in case and (
+        not isinstance(case["history"], list) or not case["history"] or any(
+            not isinstance(message, dict) or message.get("role") != ("user" if i % 2 == 0 else "assistant")
+            or not isinstance(message.get("content"), str) or not message["content"].strip()
+            for i, message in enumerate(case["history"])
+        )
+    ):
+        raise ValueError(f"{case['id']}: invalid QA history")
     references = case.get("references")
+    if case.get("scenario") == "unanswerable" and references == [QA_NO_ANSWER]:
+        return
     if not isinstance(references, list) or not references or not all(
         isinstance(item, str) and qa_tokens(item) and item in case["context"] for item in references
     ):
@@ -141,7 +152,10 @@ def validate_cases(cases, kind="ticket"):
 
 def case_messages(case, prompt, kind="ticket"):
     if kind == "qa":
-        return [{"role": "user", "content": f"{prompt}段落：\n{case['context']}\n\n問題：{case['question']}"}]
+        return [
+            *case.get("history", []),
+            {"role": "user", "content": f"{prompt}段落：\n{case['context']}\n\n問題：{case['question']}"},
+        ]
     if "ticket" in case:
         return [{"role": "user", "content": prompt + case["ticket"]}]
     messages = case["messages"]
@@ -184,10 +198,13 @@ def request_case(base, mode, case, repeat, prompt=PROMPT, *, kind="ticket", save
                     row["classification_ms"] = event["classification_ms"]
                     row["gateway_analysis_ms"] = event.get("analysis_ms")
                 if event["type"] == "routed":
-                    row["initial_provider"] = event.get("provider")
-                    row["candidate_assessments"] = event.get("candidate_assessments")
+                    row.setdefault("initial_provider", event.get("provider"))
+                    if "candidate_assessments" in event:
+                        row["candidate_assessments"] = event["candidate_assessments"]
                 if event["type"] == "generation_started":
                     stage = "generation"
+                    if attempt is not None and "duration_ms" not in attempt:
+                        attempt["duration_ms"] = elapsed - attempt["started_ms"]
                     row["configured_model"] = event.get("model")
                     attempt = {
                         "provider": event.get("provider"), "provider_name": event.get("provider_name"),
@@ -226,11 +243,25 @@ def request_case(base, mode, case, repeat, prompt=PROMPT, *, kind="ticket", save
                         outcome = "route_mismatch"
                 usage = result.get("usage") or {}
                 performance = result.get("performance") or {}
-                if attempt is not None:
-                    attempt.update(
-                        outcome="completed", duration_ms=elapsed - attempt["started_ms"],
+                probe = routing.get("grounded_qa_probe") or {}
+                final_attempt = attempt
+                if probe.get("escalation_attempted") and len(row["generation_attempts"]) == 2:
+                    local_attempt, second_attempt = row["generation_attempts"]
+                    local_attempt.update(outcome="completed", usage=probe.get("usage"))
+                    if not probe.get("escalation_selected"):
+                        second_attempt.update(
+                            outcome="timed_out" if probe.get("escalation_timed_out") else "not_selected",
+                            duration_ms=elapsed - second_attempt["started_ms"],
+                            usage=probe.get("unselected_usage"),
+                        )
+                        final_attempt = local_attempt
+                if final_attempt is not None:
+                    finalized_ms = final_attempt.get("duration_ms", elapsed - final_attempt["started_ms"])
+                    final_attempt.update(
+                        outcome="completed", duration_ms=finalized_ms,
                         usage=usage.get("generation"),
                     )
+                    row["configured_model"] = final_attempt.get("model")
                 row.update(
                     outcome=outcome,
                     request_id=result["id"],
@@ -248,6 +279,13 @@ def request_case(base, mode, case, repeat, prompt=PROMPT, *, kind="ticket", save
                 )
                 if kind == "qa":
                     row.update(score_qa(result["content"], case["references"]))
+                    answer = result["content"] or ""
+                    row["qa_answer_in_passage"] = bool(answer.strip()) and answer.strip() in case["context"]
+                    row["qa_abstained"] = qa_tokens(answer) == qa_tokens(QA_NO_ANSWER)
+                    if routing.get("grounded_answer_check"):
+                        row["grounded_answer_check"] = routing["grounded_answer_check"]
+                    if routing.get("grounded_qa_probe"):
+                        row["grounded_qa_probe"] = routing["grounded_qa_probe"]
                 else:
                     row.update(score_answer(result["content"], case["expected"]))
                 if review_issues and row.get("json_parsed") and not row["field_matches"]["issue"]:

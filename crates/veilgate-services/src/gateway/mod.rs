@@ -1,4 +1,5 @@
 mod analyze;
+mod cascade;
 mod classify;
 mod generate;
 mod helpers;
@@ -41,12 +42,14 @@ use crate::analyzer::Analyzer;
 use crate::pricing::{Price, PriceBook};
 
 pub use classify::{
-    AttachmentReference, CandidateAssessment, CandidateStatus, Context, Disposition, Intent,
-    IntentSource, Operation, RequestClassification, Requirement, classify as classify_request,
+    AttachmentReference, CandidateAssessment, CandidateStatus, Context, Disposition,
+    GroundedAnswerCheck, GroundedEvidence, Intent, IntentSource, Operation, RequestClassification,
+    Requirement, classify as classify_request,
 };
 pub use helpers::{ANALYSIS_BATCH_SEPARATOR, message_texts, user_texts};
 pub use types::{
-    ChatRequest, ChatResponse, GatewayEvent, PerformanceStats, Redaction, RoutingInfo, UsageStats,
+    ChatRequest, ChatResponse, GatewayEvent, GroundedQaProbe, PerformanceStats, Redaction,
+    RoutingInfo, UsageStats,
 };
 
 pub const READINESS_CACHE_SECONDS: f64 = 10.0;
@@ -203,6 +206,7 @@ pub struct GatewayService {
     breakers: Mutex<HashMap<String, CircuitBreaker>>,
     readiness: Mutex<(Option<Instant>, Option<String>)>,
     analysis_cache: Mutex<AnalysisCache>,
+    cascade_budget: Mutex<cascade::Budget>,
 }
 
 struct CancelGuard {
@@ -266,6 +270,7 @@ impl GatewayService {
             breakers: Mutex::new(HashMap::new()),
             readiness: Mutex::new((None, None)),
             analysis_cache: Mutex::new(cache),
+            cascade_budget: Mutex::new(cascade::Budget::default()),
         })
     }
 
@@ -617,14 +622,18 @@ impl GatewayService {
                 r.analysis_ms = analysis_ms;
             });
 
+            let cloud_blocked = force_local.is_some() || !self.cloud_allowed(&analysis);
+            let cascade_config = self.engine.config().grounded_qa_cascade
+                .filter(|config| !cloud_blocked && cascade::eligible(*config, &request, &classification, &options));
+            let skip_measured = cascade_config.is_some();
             let mut prepared = if has_slow_finders() {
                 let (service, req, ana, off) = (self.clone(), request.clone(), analysis.clone(), principal.redact_off.clone());
                 let request_classification = classification.clone();
-                tokio::task::spawn_blocking(move || service.prepare(&req, &ana, &off, &request_classification))
+                tokio::task::spawn_blocking(move || service.prepare(&req, &ana, &off, &request_classification, skip_measured))
                     .await
                     .map_err(|e| GatewayError::Unexpected(e.to_string()))??
             } else {
-                self.prepare(&request, &analysis, &principal.redact_off, &classification)?
+                self.prepare(&request, &analysis, &principal.redact_off, &classification, skip_measured)?
             };
             if let Some((reason, rule)) = &force_local
                 && prepared.route.rule.as_deref() != Some("privacy.never_cloud")
@@ -632,20 +641,37 @@ impl GatewayService {
                 prepared.route.reason = reason.clone();
                 prepared.route.rule = Some(rule.clone());
             }
-            let cloud_blocked = force_local.is_some()
-                || !self.cloud_allowed(&analysis);
+            let cascade_candidate = cascade_config.and_then(|config| {
+                if prepared.locality() != Locality::Local
+                    || prepared.route.rule.as_deref().is_some_and(|rule| rule.starts_with("privacy."))
+                {
+                    return None;
+                }
+                let route = self.engine.default_route(Locality::Cloud)?;
+                if self.settings.enforce_model_capabilities
+                    && classification.incompatible_payload(&route.model).is_some()
+                {
+                    return None;
+                }
+                locked(&self.cascade_budget).observe(config);
+                Some((config, route))
+            });
+            if cascade_candidate.is_some() {
+                prepared.route.rule = Some("auto.qa_local_first".into());
+                prepared.route.reason = "Checking the local answer before considering the second model.".into();
+            }
             let candidates = classify::assess_candidates(
                 &self.engine, &request, &classification, cloud_blocked,
             );
             with_record(&record, |r| r.redacted_values = prepared.vault_len() as i64);
             note_route(&record, &prepared);
             let output_action = self.settings.output_pii_action;
-            let guard: Option<SharedGuard> = if output_action != OutputPiiAction::Off {
-                let allowed = self.allowed_output_values(&request, &analysis, &prepared);
-                Some(Arc::new(Mutex::new(OutputGuard::new(&allowed, output_action == OutputPiiAction::Redact))))
-            } else {
-                None
-            };
+            let allowed_output = (output_action != OutputPiiAction::Off)
+                .then(|| self.allowed_output_values(&request, &analysis, &prepared));
+            let make_guard = || allowed_output.as_ref().map(|allowed| {
+                Arc::new(Mutex::new(OutputGuard::new(allowed, output_action == OutputPiiAction::Redact)))
+            });
+            let mut guard = make_guard();
             yield GatewayEvent::new("routed", json!({
                 "provider": prepared.locality(),
                 "provider_name": prepared.route.provider.name,
@@ -670,8 +696,12 @@ impl GatewayService {
             let mut attempt: Option<PreparedChat> = Some(prepared.clone());
             let mut fallback_from: Option<Locality> = None;
             let mut result: Option<generate::Generated> = None;
+            let mut local_answer = None;
+            let mut grounded_qa_probe: Option<GroundedQaProbe> = None;
+            let mut extra_generation_cost = 0.0;
             let mut first_text_ms = None;
             while let Some(current) = attempt.take() {
+                let escalating = local_answer.is_some();
                 let prepare_fallback = || {
                     if fallback_from.is_none() {
                         self.fallback_for(&request, &current).map(|next| {
@@ -683,6 +713,10 @@ impl GatewayService {
                     }
                 };
                 if !self.breaker_allows(&current.route.provider.name) {
+                    if escalating {
+                        result = local_answer.take();
+                        break;
+                    }
                     let Some(next) = prepare_fallback()? else {
                         Err(GatewayError::ProviderUnavailable(format!(
                             "The {} provider is temporarily unavailable",
@@ -705,12 +739,36 @@ impl GatewayService {
                 }));
                 let mut emitted_text = false;
                 let mut failure: Option<GatewayError> = None;
+                let attempt_guard = if escalating { make_guard() } else { guard.clone() };
+                let deadline = if escalating {
+                    cascade_candidate.as_ref().map(|(config, _)| {
+                        tokio::time::Instant::now() + Duration::from_millis(config.escalation_timeout_ms)
+                    })
+                } else {
+                    None
+                };
+                let mut timed_out = false;
                 {
-                    let mut generating = Box::pin(self.generate(current.clone(), request.clone(), stream, options.clone(), guard.clone()));
-                    while let Some(item) = generating.next().await {
+                    let mut generating = Box::pin(self.generate(current.clone(), request.clone(), stream, options.clone(), attempt_guard.clone()));
+                    loop {
+                        let item = if let Some(deadline) = deadline {
+                            match tokio::time::timeout_at(deadline, generating.next()).await {
+                                Ok(item) => item,
+                                Err(_) => {
+                                    timed_out = true;
+                                    break;
+                                }
+                            }
+                        } else {
+                            generating.next().await
+                        };
+                        let Some(item) = item else { break; };
                         match item {
                             Ok(generate::Item::Done(done)) => result = Some(done),
                             Ok(generate::Item::Event(event)) => {
+                                if cascade_candidate.is_some() {
+                                    continue;
+                                }
                                 // Tool calls may have side effects, so they must not be replayed.
                                 emitted_text |= matches!(event.kind.as_str(), "delta" | "tool_call" | "tool_result");
                                 if stream && event.kind == "delta" && first_text_ms.is_none()
@@ -730,7 +788,21 @@ impl GatewayService {
                         }
                     }
                 }
+                if timed_out {
+                    result = local_answer.take();
+                    if let Some(probe) = &mut grounded_qa_probe {
+                        probe.escalation_timed_out = true;
+                    }
+                    break;
+                }
                 if let Some(error) = failure {
+                    if escalating {
+                        if matches!(error, GatewayError::ProviderOutage { .. } | GatewayError::ProviderTimeout(_)) {
+                            self.breaker_failure(&current.route.provider.name);
+                        }
+                        result = local_answer.take();
+                        break;
+                    }
                     if matches!(error, GatewayError::ProviderOutage { .. } | GatewayError::ProviderTimeout(_)) {
                         self.breaker_failure(&current.route.provider.name);
                         let next = if emitted_text { None } else { prepare_fallback()? };
@@ -752,10 +824,72 @@ impl GatewayService {
                     Err(error)?;
                 }
                 self.breaker_success(&current.route.provider.name);
+                if escalating {
+                    if result.as_ref().is_some_and(|done| !done.content.trim().is_empty()) {
+                        if let Some(probe) = &mut grounded_qa_probe {
+                            probe.escalation_selected = true;
+                        }
+                        if let Some(local) = local_answer.as_ref() {
+                            extra_generation_cost = self.attempt_cost(&prepared, local);
+                        }
+                        guard = attempt_guard;
+                        note_route(&record, &current);
+                        prepared = current;
+                    } else {
+                        if let Some(second) = result.as_ref() {
+                            extra_generation_cost = self.attempt_cost(&current, second);
+                            if let Some(probe) = &mut grounded_qa_probe {
+                                probe.unselected_usage = second.usage;
+                            }
+                        }
+                        result = local_answer.take();
+                    }
+                    break;
+                }
+                if let Some((config, second_route)) = &cascade_candidate
+                    && let Some(done) = &result
+                    && let Some(check) = classify::grounded_answer_check(&request, &done.content, done.finish_reason.as_deref())
+                {
+                    let mut probe = GroundedQaProbe {
+                        check, elapsed_ms: generation_started.elapsed().as_secs_f64() * 1000.0,
+                        usage: done.usage, escalation_attempted: false, escalation_selected: false,
+                        escalation_timed_out: false,
+                        unselected_usage: None,
+                    };
+                    if cascade::should_escalate(check, &classification)
+                        && self.key_restriction(&principal).await.is_none()
+                        && let Ok(provider) = self.provider_for(second_route)
+                        && locked(&self.cascade_budget).reserve(*config, Instant::now())
+                    {
+                        let mut route = second_route.clone();
+                        route.rule = Some("auto.qa_escalated".into());
+                        route.reason = "The local answer needed a second model to check the passage.".into();
+                        attempt = Some(PreparedChat { route, provider, ..current.clone() });
+                        local_answer = result.take();
+                        probe.escalation_attempted = true;
+                        grounded_qa_probe = Some(probe);
+                        continue;
+                    }
+                    grounded_qa_probe = Some(probe);
+                }
                 prepared = current;
                 break;
             }
             let result = result.ok_or_else(|| GatewayError::Unexpected("Model provider returned no result".into()))?;
+            if stream && cascade_candidate.is_some() {
+                yield GatewayEvent::new("routed", json!({
+                    "provider": prepared.locality(), "provider_name": prepared.route.provider.name,
+                    "model": prepared.public_model(), "rule": prepared.route.rule,
+                    "reason": prepared.route.reason, "redacted_values": prepared.vault_len(),
+                }));
+                if !result.reasoning.is_empty() {
+                    yield GatewayEvent::new("thinking_delta", json!({"content": result.reasoning}));
+                }
+                if !result.content.is_empty() {
+                    first_text_ms = Some(total_started.elapsed().as_secs_f64() * 1000.0);
+                    yield GatewayEvent::new("delta", json!({"content": result.content}));
+                }
+            }
             let content = result.content;
             let resolved_model = prepared.route.model.alias.clone().unwrap_or(result.model);
             let generation_ms = generation_started.elapsed().as_secs_f64() * 1000.0;
@@ -772,6 +906,13 @@ impl GatewayService {
                 r.injection_signals.clone()
             });
             let preview = prepared.upstream_preview(&request, &options);
+            let grounded_answer_check = if classification.intent == Intent::GroundedQa
+                && prepared.locality() == Locality::Local
+            {
+                classify::grounded_answer_check(&request, &content, result.finish_reason.as_deref())
+            } else {
+                None
+            };
             let response = ChatResponse {
                 id: with_record(&record, |r| r.id.clone()),
                 model: resolved_model,
@@ -783,6 +924,8 @@ impl GatewayService {
                 upstream_preview_omitted: preview.and_then(Result::err),
                 routing: RoutingInfo {
                     classification,
+                    grounded_answer_check,
+                    grounded_qa_probe,
                     classification_ms,
                     candidate_assessments: candidates,
                     contains_personal_data: analysis.contains_personal_data,
@@ -808,15 +951,46 @@ impl GatewayService {
             };
             let snapshot = with_record(&record, |r| {
                 self.fill_record(r, &response, &prepared);
+                r.cost_usd += extra_generation_cost;
                 r.clone()
             });
             self.save(&snapshot).await;
+            if let Some(probe) = grounded_qa_probe
+                && probe.escalation_attempted
+                && let Some(store) = &self.usage_store
+                && let Err(error) = store.append_audit("request.qa_escalation", Some(&snapshot.id), &json!({
+                    "probe": probe,
+                    "extra_generation_cost_usd": extra_generation_cost,
+                })).await
+            {
+                tracing::error!(%error, "Could not audit grounded QA escalation");
+            }
             yield GatewayEvent::result(response);
         }
     }
 
     async fn key_restriction(&self, principal: &Principal) -> Option<(String, String)> {
         crate::budget::key_restriction(self.usage_store.as_ref(), principal).await
+    }
+
+    fn attempt_cost(&self, prepared: &PreparedChat, done: &generate::Generated) -> f64 {
+        let Some(usage) = done.usage else {
+            return 0.0;
+        };
+        let model = &prepared.route.model;
+        let prices = self.prices.read().unwrap_or_else(|p| p.into_inner());
+        let price = prices.resolve(
+            &[&model.id, model.alias.as_deref().unwrap_or(""), &done.model],
+            prepared.locality() == Locality::Local,
+            model.input_cost_per_million,
+            model.output_cost_per_million,
+        );
+        token_cost(
+            usage.prompt_tokens,
+            usage.completion_tokens,
+            price.input,
+            price.output,
+        )
     }
 
     fn fill_record(
@@ -1037,6 +1211,7 @@ impl GatewayService {
         analysis: &RequestAnalysis,
         redact_off: &[String],
         classification: &RequestClassification,
+        skip_measured: bool,
     ) -> Result<PreparedChat, GatewayError> {
         let mut route = self.route(request, analysis)?;
         if route.locality() == Locality::Cloud && !redactable(analysis) {
@@ -1053,13 +1228,17 @@ impl GatewayService {
                 rule: Some("privacy.unredactable".into()),
             };
         }
-        let route = measured::select(
-            &self.engine,
-            request,
-            classification,
-            route,
-            self.cloud_allowed(analysis),
-        );
+        let route = if skip_measured {
+            route
+        } else {
+            measured::select(
+                &self.engine,
+                request,
+                classification,
+                route,
+                self.cloud_allowed(analysis),
+            )
+        };
         let provider = self.provider_for(&route)?;
         let mut vault = RedactionVault::new(
             &analysis.personal_data_values,

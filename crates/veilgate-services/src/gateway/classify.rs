@@ -89,6 +89,8 @@ pub struct RequestClassification {
     pub disposition: Disposition,
     pub current_user_chars: usize,
     pub context_chars: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grounded_evidence: Option<GroundedEvidence>,
     #[serde(default)]
     pub secondary_intents: Vec<Intent>,
     #[serde(default)]
@@ -97,6 +99,23 @@ pub struct RequestClassification {
     pub operation: Option<Operation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_intent: Option<Intent>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroundedEvidence {
+    pub passage_chars: usize,
+    pub best_overlap: usize,
+    pub second_overlap: usize,
+    pub question_pairs: usize,
+}
+
+impl GroundedEvidence {
+    pub(super) fn priority(self, ambiguity_weight: f64) -> f64 {
+        let length = (self.passage_chars as f64 / 1500.0).min(1.0);
+        let margin =
+            (self.best_overlap - self.second_overlap) as f64 / self.question_pairs.max(1) as f64;
+        (1.0 - ambiguity_weight) * length + ambiguity_weight * (1.0 - margin)
+    }
 }
 
 impl RequestClassification {
@@ -288,7 +307,7 @@ fn label_body<'a>(line: &'a str, labels: &[&str]) -> Option<&'a str> {
     })
 }
 
-fn grounded_qa(text: &str) -> Option<(String, String)> {
+fn grounded_sections(text: &str) -> Option<(String, String, String)> {
     let lines: Vec<&str> = text.lines().collect();
     let passage = lines
         .iter()
@@ -297,18 +316,24 @@ fn grounded_qa(text: &str) -> Option<(String, String)> {
         .iter()
         .rposition(|line| label_body(line, QUESTION_LABELS).is_some())
         .filter(|question| *question > passage)?;
-    let instruction = unquoted_instruction(&lines[..passage].join("\n").trim().to_lowercase());
-    let has_article = std::iter::once(label_body(lines[passage], PASSAGE_LABELS)?)
+    let instruction = lines[..passage].join("\n");
+    let article = std::iter::once(label_body(lines[passage], PASSAGE_LABELS)?)
         .chain(lines[passage + 1..question].iter().copied())
-        .any(|line| !line.trim().is_empty());
+        .collect::<Vec<_>>()
+        .join("\n");
     let asked = std::iter::once(label_body(lines[question], QUESTION_LABELS)?)
         .chain(lines[question + 1..].iter().copied())
         .collect::<Vec<_>>()
-        .join("\n")
-        .trim()
-        .to_lowercase();
+        .join("\n");
+    Some((instruction, article, asked))
+}
+
+fn grounded_qa(text: &str) -> Option<(String, String, GroundedEvidence)> {
+    let (instruction, article, asked) = grounded_sections(text)?;
+    let instruction = unquoted_instruction(&instruction.trim().to_lowercase());
+    let asked = asked.trim().to_lowercase();
     let directive = strip_polite(&instruction);
-    (has_article
+    (!article.trim().is_empty()
         && !asked.is_empty()
         && contains_any(&instruction, ANSWER_VERBS)
         && contains_any(&instruction, PASSAGE_LABELS)
@@ -334,7 +359,84 @@ fn grounded_qa(text: &str) -> Option<(String, String)> {
             ],
         )
         && intent(&instruction) == Intent::Unknown)
-        .then(|| (instruction.trim().to_owned(), unquoted_instruction(&asked)))
+        .then(|| {
+            let question = unquoted_instruction(&asked);
+            let evidence = grounded_evidence(article.trim(), &question);
+            (instruction.trim().to_owned(), question, evidence)
+        })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GroundedAnswerCheck {
+    Verbatim,
+    Empty,
+    Truncated,
+    Abstained,
+    NotVerbatim,
+}
+
+pub(super) fn grounded_answer_check(
+    request: &ChatRequest,
+    answer: &str,
+    finish_reason: Option<&str>,
+) -> Option<GroundedAnswerCheck> {
+    let message = request
+        .messages
+        .iter()
+        .rfind(|message| message.role == "user")?;
+    let text = super::helpers::message_texts(std::slice::from_ref(message)).join("\n");
+    let (_, passage, _) = grounded_sections(&text)?;
+    let answer = answer.trim();
+    let abstention = answer.trim_end_matches(['。', '.', '！', '!']);
+    Some(if finish_reason == Some("length") {
+        GroundedAnswerCheck::Truncated
+    } else if answer.is_empty() {
+        GroundedAnswerCheck::Empty
+    } else if ["資料不足", "资料不足", "insufficient information"]
+        .iter()
+        .any(|phrase| abstention.eq_ignore_ascii_case(phrase))
+    {
+        GroundedAnswerCheck::Abstained
+    } else if passage.contains(answer) {
+        GroundedAnswerCheck::Verbatim
+    } else {
+        GroundedAnswerCheck::NotVerbatim
+    })
+}
+
+fn grounded_evidence(passage: &str, question: &str) -> GroundedEvidence {
+    use std::collections::HashSet;
+
+    fn pairs(text: &str) -> impl Iterator<Item = (char, char)> + '_ {
+        let letters = text.chars().flat_map(char::to_lowercase);
+        letters
+            .clone()
+            .zip(letters.skip(1))
+            .filter(|(left, right)| left.is_alphanumeric() && right.is_alphanumeric())
+    }
+
+    let question: HashSet<_> = pairs(question).collect();
+    let mut best = 0;
+    let mut second = 0;
+    for sentence in passage.split(['。', '！', '？', '；', '\n', '.', '!', '?', ';']) {
+        let matching: HashSet<_> = pairs(sentence)
+            .filter(|pair| question.contains(pair))
+            .collect();
+        let count = matching.len();
+        if count > best {
+            second = best;
+            best = count;
+        } else if count > second {
+            second = count;
+        }
+    }
+    GroundedEvidence {
+        passage_chars: passage.chars().count(),
+        best_overlap: best,
+        second_overlap: second,
+        question_pairs: question.len(),
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -755,8 +857,8 @@ pub fn classify(request: &ChatRequest) -> RequestClassification {
     let first = unquoted_instruction(&lines.next().unwrap_or_default().to_lowercase());
     let first_anchor = anchor(&first);
     let grounded = grounded_qa(&text);
-    let question = grounded.as_ref().map(|(_, question)| question.as_str());
-    let instruction = if let Some((instruction, _)) = &grounded {
+    let question = grounded.as_ref().map(|(_, question, _)| question.as_str());
+    let instruction = if let Some((instruction, _, _)) = &grounded {
         instruction.clone()
     } else if intent(&first) == Intent::Unknown
         && matches!(first_anchor, None | Some(Anchor::WholeConversation))
@@ -858,6 +960,7 @@ pub fn classify(request: &ChatRequest) -> RequestClassification {
             .iter()
             .map(|text| text.chars().count())
             .sum(),
+        grounded_evidence: grounded.map(|(_, _, evidence)| evidence),
         secondary_intents,
         attachment_reference,
         operation,
@@ -1096,6 +1199,16 @@ mod tests {
             assert!(classification.secondary_intents.is_empty());
             assert_eq!(classification.operation, None);
         }
+    }
+
+    #[test]
+    fn grounded_evidence_distinguishes_clear_and_ambiguous_matches() {
+        let question = "遊客中心位於哪裡";
+        let clear = grounded_evidence("遊客中心位於東門。售票時間到下午四點。", question);
+        let ambiguous = grounded_evidence("遊客中心位於東門。遊客中心位於南門。", question);
+        assert!(clear.best_overlap > clear.second_overlap);
+        assert_eq!(ambiguous.best_overlap, ambiguous.second_overlap);
+        assert!(clear.priority(0.5) < ambiguous.priority(0.5));
     }
 
     #[test]

@@ -416,7 +416,12 @@ async fn create_chat_completion(
                 let id = event.data.get("request_id").map(plain).unwrap_or_default();
                 completion_id = format!("chatcmpl-veilgate-{id}");
             }
-            "routed" => routing = Value::Object(event.data.clone()),
+            "routed" => {
+                if let Some(routed_model) = event.data.get("model").and_then(Value::as_str) {
+                    model = routed_model.to_owned();
+                }
+                routing = Value::Object(event.data.clone());
+            }
             "fallback" => {
                 routing["provider"] = event.data.get("to").cloned().unwrap_or(Value::Null);
                 routing["fallback_from"] = event.data.get("from").cloned().unwrap_or(Value::Null);
