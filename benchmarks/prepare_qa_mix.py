@@ -55,16 +55,20 @@ def main():
     parser.add_argument("source", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--extra-per-scenario", type=int, required=True)
+    parser.add_argument("--heldout-extra-per-scenario", type=int)
     parser.add_argument("--seed", type=int, default=2028)
     args = parser.parse_args()
-    if args.extra_per_scenario < 0 or inside_repo(args.output):
+    extras = {"development": args.extra_per_scenario, "heldout": args.heldout_extra_per_scenario}
+    if extras["heldout"] is None:
+        extras["heldout"] = args.extra_per_scenario
+    if min(extras.values()) < 0 or inside_repo(args.output):
         parser.error("provide a nonnegative stress case count and an output outside the repository")
     args.output.mkdir(parents=True, exist_ok=True)
     fixtures = []
     for split in ("development", "heldout"):
         input_path = args.source / f"drcd-{split}.json"
         source = json.loads(input_path.read_bytes())
-        fixture = extend(source, args.seed, args.extra_per_scenario)
+        fixture = extend(source, args.seed, extras[split])
         fixture["provenance"]["original_fixture_sha256"] = hashlib.sha256(input_path.read_bytes()).hexdigest()
         validate_cases(fixture["cases"], "qa")
         fixtures.append(fixture)

@@ -206,6 +206,65 @@ python3 benchmarks/qa_auto_experiment.py native-runtime --url "$gateway_url" \
 
 雲端階段延遲低，總延遲主要來自 RX 550 上的本地模型，且測試期間同一張 GPU 還有另一個常駐 llama-server。本地優先升級需要本地端能快速處理長段落；本地硬體較慢時，長段落或多輪請求宜直接交給第二模型。
 
+#### 5,000 題規模
+
+在原有 600 題（開發與保留集，89 篇文章）之外，另建立 4,400 題的第四版題庫，文章與段落都不與舊版重疊。舊 600 題已用於調校，視為開發資料；第四版保留集（4,040 題）未曾用於任何調校。
+
+| 資料 | 題數 | 組成 |
+|---|---:|---|
+| 舊版開發與保留集 | 600 | 真人題 480、無答案 60、更正 60 |
+| 第四版開發集 | 360 | 真人題 300、無答案 30、更正 30，72 篇文章 |
+| 第四版保留集 | 4,040 | 真人題 3,200、無答案 300、更正 300、LLM 難題 240，742 篇文章 |
+| **合計** | **5,000** | 真人題 4,000、衍生 780、LLM 難題 240 |
+
+真人題取自 DRCD 的 train、dev 與 test，開發集來自官方 test，保留集來自 train 與 dev 合併後的新文章，兩邊用 `--split-shared-articles` 分配共有條目。每篇最多 5 題，一半用原段落，一半加入相鄰段落。主題清單除原有兩份外，新增 [drcd_topics_v3.json](drcd_topics_v3.json)：對 train、dev、test 中尚未列入的 1,899 個條目，由 Claude Haiku 5.5 依標題與開頭片段，以相同類別篩選（地理、藝術、教育、科學、交通、文化），排除政治、軍事、宗教、犯罪暴力、情色、醫療與人物傳記，保留 1,204 個，結果需人工抽查。
+
+`generate_hard_qa.py` 以 Claude Sonnet 5.5 針對保留集的段落，出需要綜合兩處以上資訊、比較數字或排除干擾選項的問題。答案必須逐字出現在段落、不能出現在問題中，並由 Claude Haiku 5.5 獨立作答，正規化後完全一致才收錄。報告列為 `hard_generated`，此類題目的標準答案由模型提供，應與真人題分開解讀。
+
+```sh
+python3 benchmarks/prepare_drcd.py \
+  --dev "$pool/DRCD_test.json" --test "$pool/DRCD_train_dev.json" \
+  --source-revision b944790de5af02c5fbb7cd9cb1473d27d169eebf \
+  --source-url https://github.com/DRCKnowledgeTeam/DRCD \
+  --allowlist benchmarks/drcd_topics.json --allowlist benchmarks/drcd_topics_extra.json \
+  --allowlist benchmarks/drcd_topics_v3.json --output-dir "$base" \
+  --dev-count 300 --holdout-count 3200 --per-article 5 \
+  --short-evidence-chars 240 --min-long-chars 500 --seed 2029 --split-shared-articles \
+  --exclude-fixture "$v3/drcd-development.json" --exclude-fixture "$v3/drcd-heldout.json"
+python3 benchmarks/prepare_qa_mix.py "$base" "$mix" --seed 2029 \
+  --extra-per-scenario 30 --heldout-extra-per-scenario 300
+python3 benchmarks/generate_hard_qa.py "$mix/drcd-heldout.json" "$out/drcd-heldout.json" \
+  --count 240 --key-file "$litellm_key_file"
+```
+
+`$pool/DRCD_train_dev.json` 由官方 train 與 dev 的 `data` 陣列合併而成。第一次生成 5 題的試跑中 16 個候選有 5 題通過，正式執行 432 個候選收錄 240 題。
+
+#### 第二模型比較（5,000 題）
+
+在第四版 4,400 題上，對 1.5B、Qwen3-8B Q4_K_M、qwen4 與 Claude Sonnet 5.5 各收集一次答案，再以離線回放套用升級規則（逐字出現在原文、資料不足、截斷、超過 6 個詞元的摘錄，以及比例額度）。8B 與 1.5B 跑在 DGX Spark（llama.cpp CUDA，4 個請求並行）；qwen4 與 Sonnet 經 litellm 呼叫。
+
+保留集 4,040 題，95% 區間以文章為單位自助重抽樣 300 次，排序以 5 種隨機到達順序平均：
+
+| 做法 | 完全相符 | 寬鬆相符 | Sonnet 呼叫 | Sonnet 費用 |
+|---|---:|---:|---:|---:|
+| 1.5B | 21.5% | 24.1% | – | – |
+| qwen4 | 68.5% | 83.5% | – | – |
+| Qwen3-8B | 75.0% [73.7, 76.3] | 84.2% | – | – |
+| Sonnet 5.5 | 75.4% [73.9, 77.3] | 85.0% | 4,040 | $9.68 |
+| 1.5B → Sonnet（80%） | 73.9% | 83.7% | 3,155 | $7.99 |
+| 8B → qwen4 | 77.6% [76.0, 79.0] | 87.6% | 0 | $0 |
+| 8B → Sonnet | 78.6% [77.3, 80.1] | 88.0% | 951 | $2.57 |
+| 8B → qwen4 → Sonnet | **79.0%** [77.6, 80.4] | **88.6%** | 811 | $2.10 |
+| 參考：任一模型答對 | 86.7% | – | – | – |
+
+費用由回報的詞元數與每百萬詞元 $2／$10 的定價估算，不含 qwen4 與 8B。360 題開發集趨勢相同：8B 單獨 83.3%，8B → Sonnet 約 87%。
+
+1.5B 的答案有 78% 被標為需要升級，升級策略省下的呼叫不多，而且 1.5B 答對的題目數太少，不如直接用 8B 作為第一關。8B 的答案只有 23.5% 被標為需要升級，且單輪完全相符與 Sonnet 相當，寬鬆相符只差 0.8 個百分點。分情境結果（8B → Sonnet）：原文摘錄 76.4%、無答案 100%、更正 73.7%、LLM 難題 87.5%。
+
+延遲：8B 在 Spark 上單請求順序量測 150 題，中位數 149 ms、p95 785 ms，輸入詞元 p50 134、p95 2,355。並行 4 個請求且與其他進程共用 GPU 時的延遲高出數倍，不代表部署延遲。
+
+限制：以上為離線回放，每次請求只量一次，並未經過 Gateway；回放的額度規則與 Gateway 不完全相同（例如沒有每分鐘上限）。Gateway 目前一次只升級一層，三層串接需要另外實作或由 litellm 備援處理。
+
 #### 答錯原因與 80% 額度
 
 保留集另外直接收集 1.5B、qwen4 與 Claude Haiku 5.5 的答案。Haiku 需在請求加上 `thinking: {"type": "disabled"}`，否則 160 個輸出詞元會被思考用完而回傳空白。
