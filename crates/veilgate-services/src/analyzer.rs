@@ -1,12 +1,15 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
+use tokio::time::timeout;
 use veilgate_core::error::GatewayError;
 use veilgate_core::message::ChatMessage;
-use veilgate_core::model::Reasoning;
-use veilgate_privacy::analyzer::{analysis_messages, parse_analysis};
+use veilgate_core::model::{Locality, Reasoning};
+use veilgate_core::usage::TokenUsage;
+use veilgate_privacy::analyzer::{analysis_messages, is_validated_chinese_name, parse_analysis};
 use veilgate_privacy::pii::redact_personal_data;
 use veilgate_privacy::schemas::RequestAnalysis;
 use veilgate_providers::provider::reasoning_text;
@@ -36,6 +39,77 @@ pub struct RequestAnalyzer {
     model: String,
     reasoning: Reasoning,
     max_tokens: Option<u64>,
+    name_recheck: bool,
+}
+
+const NAME_RECHECK_TIMEOUT: Duration = Duration::from_secs(2);
+const NAME_RECHECK_REMINDER: &str = "\nName focus: a placeholder such as [EMAIL] or [PHONE] beside a human name does not remove the name; still report the name. People acting as actors, assignees, contacts, recipients or reviewers in ordinary task prose count as names. Organizations, places and public codes do not.\nExample input: 請把會議紀錄寄給王小明 [EMAIL]\nExample output: {\"contains_personal_data\": true, \"personal_data_types\": [\"person_name\", \"email\"], \"personal_data_values\": [\"王小明\"]}";
+
+fn contains_han(text: &str) -> bool {
+    text.chars().any(|c| ('\u{4E00}'..='\u{9FFF}').contains(&c))
+}
+
+fn merge_usage(first: Option<TokenUsage>, second: Option<TokenUsage>) -> Option<TokenUsage> {
+    match (first, second) {
+        (Some(a), Some(b)) => Some(TokenUsage {
+            prompt_tokens: a.prompt_tokens + b.prompt_tokens,
+            completion_tokens: a.completion_tokens + b.completion_tokens,
+            total_tokens: a.total_tokens + b.total_tokens,
+        }),
+        (a, b) => a.or(b),
+    }
+}
+
+impl RequestAnalyzer {
+    pub fn with_name_recheck(mut self, enabled: bool) -> Self {
+        self.name_recheck = enabled;
+        self
+    }
+
+    async fn with_recheck(&self, user_input: &str, primary: RequestAnalysis) -> RequestAnalysis {
+        if !self.name_recheck
+            || self.provider.locality() != Locality::Local
+            || !contains_han(user_input)
+            || primary
+                .personal_data_types
+                .iter()
+                .any(|t| t == "person_name")
+            || primary
+                .personal_data_values
+                .iter()
+                .any(|v| is_validated_chinese_name(v))
+        {
+            return primary;
+        }
+        let Ok(Ok(second)) = timeout(
+            NAME_RECHECK_TIMEOUT,
+            self.complete_analysis(user_input, None, Some(NAME_RECHECK_REMINDER)),
+        )
+        .await
+        else {
+            return primary;
+        };
+        let mut merged = primary;
+        merged.usage = merge_usage(merged.usage.take(), second.usage);
+        let mut added = false;
+        for value in second.personal_data_values {
+            if is_validated_chinese_name(&value) && !merged.personal_data_values.contains(&value) {
+                merged.personal_data_values.push(value);
+                added = true;
+            }
+        }
+        if added {
+            if !merged
+                .personal_data_types
+                .iter()
+                .any(|t| t == "person_name")
+            {
+                merged.personal_data_types.push("person_name".into());
+            }
+            merged.contains_personal_data = true;
+        }
+        merged
+    }
 }
 
 impl RequestAnalyzer {
@@ -50,6 +124,7 @@ impl RequestAnalyzer {
             model: model.into(),
             reasoning: reasoning.unwrap_or_default(),
             max_tokens,
+            name_recheck: false,
         }
     }
 }
@@ -57,7 +132,8 @@ impl RequestAnalyzer {
 #[async_trait]
 impl Analyzer for RequestAnalyzer {
     async fn analyze(&self, user_input: &str) -> Result<RequestAnalysis, GatewayError> {
-        self.complete_analysis(user_input, None).await
+        let primary = self.complete_analysis(user_input, None, None).await?;
+        Ok(self.with_recheck(user_input, primary).await)
     }
 
     async fn analyze_with_intent(
@@ -65,7 +141,10 @@ impl Analyzer for RequestAnalyzer {
         user_input: &str,
         intent: &IntentInput,
     ) -> Result<RequestAnalysis, GatewayError> {
-        self.complete_analysis(user_input, Some(intent)).await
+        let primary = self
+            .complete_analysis(user_input, Some(intent), None)
+            .await?;
+        Ok(self.with_recheck(user_input, primary).await)
     }
 }
 
@@ -74,8 +153,14 @@ impl RequestAnalyzer {
         &self,
         user_input: &str,
         intent: Option<&IntentInput>,
+        reminder: Option<&str>,
     ) -> Result<RequestAnalysis, GatewayError> {
         let mut messages = analysis_messages(user_input);
+        if let Some(reminder) = reminder
+            && let Some(system) = messages[0].content.as_str()
+        {
+            messages[0].content = Value::String(format!("{system}{reminder}"));
+        }
         if let Some(intent) = intent
             && let Some(system) = messages[0].content.as_str()
         {
@@ -134,11 +219,11 @@ impl RequestAnalyzer {
             completion.usage(),
         );
         if let Err(error) = &analysis {
-            let began: String = content.chars().take(200).collect();
+            let length = content.chars().count();
             tracing::warn!(
-                "The analysis model's reply could not be used ({error}). It began: {began:?}. \
-                 A model that thinks first may need thinking turned off for the analysis \
-                 step, or a larger ANALYSIS_MAX_TOKENS."
+                "The analysis model's reply could not be used ({error}). It was {length} \
+                 characters long. A model that thinks first may need thinking turned off \
+                 for the analysis step, or a larger ANALYSIS_MAX_TOKENS."
             );
         }
         analysis.map(|mut analysis| {

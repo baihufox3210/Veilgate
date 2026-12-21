@@ -117,6 +117,31 @@ fn only_administrators_see_or_change_models() {
 }
 
 #[test]
+fn rules_is_the_default_and_saving_it_keeps_the_analysis_model() {
+    run(async {
+        let env = ModelsEnv::new().await;
+        assert_eq!(env.get().await.json()["config"]["analysis_mode"], "rules");
+
+        let saved = env
+            .put(body(json!({
+                "analysis_mode": "hybrid",
+                "local": merged(local(), json!({"analysis_model": "qwen3:1.7b"})),
+            })))
+            .await;
+        assert_eq!(saved.code(), 200);
+        let disabled = env.put(json!({"analysis_mode": "rules"})).await;
+        assert_eq!(disabled.code(), 200);
+        let config = env.get().await.json()["config"].clone();
+        assert_eq!(config["analysis_mode"], "rules");
+        assert_eq!(config["local"]["analysis_model"], "qwen3:1.7b");
+
+        let updated = env.put(json!({"local": {"alias": "Local"}})).await;
+        assert_eq!(updated.code(), 200);
+        assert_eq!(updated.json()["config"]["analysis_mode"], "rules");
+    });
+}
+
+#[test]
 fn saved_models_drive_the_gateway_without_a_restart() {
     run(async {
         let env = ModelsEnv::new().await;

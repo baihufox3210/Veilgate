@@ -115,7 +115,7 @@ impl RuleEngine {
             .privacy
             .never_cloud
             .iter()
-            .filter(|t| analysis.personal_data_types.contains(t))
+            .filter(|t| analysis.reports_never_cloud_type(t))
             .map(String::as_str)
             .collect();
         blocked.sort_unstable();

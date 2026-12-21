@@ -9,7 +9,9 @@ use veilgate_config::settings::{AnalysisMode, OutputPiiAction};
 use veilgate_core::error::GatewayError;
 use veilgate_core::message::ChatMessage;
 use veilgate_core::model::Locality;
-use veilgate_privacy::pii::{PersonalDataMatch, clear_registered_finders, register_finder};
+use veilgate_privacy::pii::{
+    FindOptions, PersonalDataMatch, clear_registered_finders, find_personal_data, register_finder,
+};
 use veilgate_privacy::redaction::placeholder::PLACEHOLDER_INSTRUCTION;
 use veilgate_privacy::schemas::RequestAnalysis;
 use veilgate_providers::ProviderError;
@@ -837,7 +839,7 @@ fn personal_data_inside_chinese_text_is_redacted_and_restored() {
         let analyzer = FakeAnalyzer::new(RequestAnalysis {
             contains_personal_data: true,
             personal_data_types: vec!["name".into(), "taiwan_mobile".into()],
-            personal_data_values: vec!["王小明".into()],
+            personal_data_values: vec!["Alice Chen".into()],
             semantic_intent: None,
             usage: None,
         });
@@ -845,20 +847,26 @@ fn personal_data_inside_chinese_text_is_redacted_and_restored() {
         let rig = make_service(Options {
             analyzer: Some(analyzer),
             cloud: Some(cloud.clone()),
+            tweak: hybrid(),
             ..Options::default()
         })
         .await;
+        let text = "請通知Alice Chen，電話0912345678";
+        let baseline = find_personal_data(text, &FindOptions::default());
+        assert!(baseline.iter().all(|m| !m.value.contains("Alice")));
+        assert!(baseline.iter().any(|m| m.value == "0912345678"));
         let response = rig
             .service
-            .chat(cloud_user("請通知王小明，電話0912345678"), None, None)
+            .chat(cloud_user(text), None, None)
             .await
             .unwrap();
+        assert_eq!(rig.analyzer.inputs(), [text]);
         let sent = cloud.messages(0);
         assert_eq!(
             sent.as_array().unwrap().last().unwrap()["content"],
             "請通知[PERSONAL_DATA_1]，電話[TAIWAN_MOBILE_1]"
         );
-        assert_eq!(response.content, "已通知王小明（0912345678）");
+        assert_eq!(response.content, "已通知Alice Chen（0912345678）");
     });
 }
 

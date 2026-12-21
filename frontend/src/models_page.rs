@@ -117,7 +117,7 @@ fn apply(form: &mut Form, response: &Value) {
     form.cloud_enabled = config["cloud_enabled"].as_bool().unwrap_or(false);
     form.analysis_mode = config["analysis_mode"]
         .as_str()
-        .unwrap_or("hybrid")
+        .unwrap_or("rules")
         .to_string();
 }
 
@@ -517,8 +517,16 @@ pub fn ModelsPage(on_saved: EventHandler<()>) -> Element {
                     f.open.push(id);
                 }, "+ Add a model" }
             }
-            Fold { title: "Request analysis", hint: if current.analysis_mode == "hybrid" { "Fast" } else { "Thorough" },
+            Fold { title: "Request analysis", hint: match current.analysis_mode.as_str() {
+                    "hybrid" => "Fast",
+                    "llm" => "Thorough",
+                    _ => "Rules only",
+                },
                 div { class: "mode-options", role: "radiogroup", "aria-label": "How requests are analyzed",
+                    label { class: if current.analysis_mode == "rules" { "selected" } else { "" },
+                        input { r#type: "radio", name: "analysis-mode", checked: current.analysis_mode == "rules", onchange: move |_| form.write().analysis_mode = "rules".into() }
+                        span { b { "Rules only" } small { "Uses built-in privacy rules without calling the analysis model." } }
+                    }
                     label { class: if current.analysis_mode == "hybrid" { "selected" } else { "" },
                         input { r#type: "radio", name: "analysis-mode", checked: current.analysis_mode == "hybrid", onchange: move |_| form.write().analysis_mode = "hybrid".into() }
                         span { b { "Fast" } small { "Uses built-in privacy rules for local-only requests when Auto has no measured profiles." } }

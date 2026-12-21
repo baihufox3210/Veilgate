@@ -598,7 +598,7 @@ button:focus-visible,a:focus-visible,textarea:focus-visible{outline:3px solid #7
 .switch input:checked+span{background:var(--green-dark)}
 .switch input:checked+span::after{transform:translateX(14px)}
 .switch input:focus-visible+span{outline:3px solid #78b99a66;outline-offset:2px}
-.mode-options{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:0}
+.mode-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:0}
 .mode-options label{display:flex;gap:8px;border:1px solid #e1e9e6;border-radius:10px;padding:10px;cursor:pointer;transition:border-color .2s,background .2s}
 .mode-options label.selected{border-color:#5aa584;background:#f0f8f4}
 .mode-options input{margin:2px 0 0;accent-color:var(--green-dark)}

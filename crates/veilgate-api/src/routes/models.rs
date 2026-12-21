@@ -119,9 +119,12 @@ impl Validate for ModelsUpdate {
         }
         if map
             .get("analysis_mode")
-            .is_some_and(|v| !matches!(v.as_str(), Some("hybrid" | "llm")))
+            .is_some_and(|v| !matches!(v.as_str(), Some("rules" | "hybrid" | "llm")))
         {
-            checks.fail("analysis_mode", "Input should be 'hybrid' or 'llm'");
+            checks.fail(
+                "analysis_mode",
+                "Input should be 'rules', 'hybrid' or 'llm'",
+            );
         }
         match map.get("extra") {
             None => {}
@@ -275,7 +278,7 @@ async fn save_models(
         "local": local,
         "cloud_enabled": map.get("cloud_enabled").cloned().unwrap_or(json!(false)),
         "cloud": cloud,
-        "analysis_mode": map.get("analysis_mode").cloned().unwrap_or(json!("hybrid")),
+        "analysis_mode": map.get("analysis_mode").cloned().unwrap_or(json!(saved.analysis_mode)),
         "show_thinking": map.get("show_thinking").cloned().unwrap_or(json!(true)),
         "extra": extra,
         "order": map.get("order").cloned().unwrap_or(json!([])),

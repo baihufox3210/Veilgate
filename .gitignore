@@ -9,3 +9,11 @@
 secret.key
 frontend/target
 frontend/dist
+__pycache__/
+/docs/yuxiu/*.aux
+/docs/yuxiu/*.fdb_latexmk
+/docs/yuxiu/*.fls
+/docs/yuxiu/*.log
+/docs/yuxiu/*.out
+/docs/yuxiu/*.synctex.gz
+/docs/yuxiu/*.xdv

@@ -168,6 +168,7 @@ impl AppState {
         if !models.local.base.model.is_empty() {
             let mut settings = settings;
             settings.analysis_mode = match models.analysis_mode {
+                StoredAnalysisMode::Rules => AnalysisMode::Rules,
                 StoredAnalysisMode::Hybrid => AnalysisMode::Hybrid,
                 StoredAnalysisMode::Llm => AnalysisMode::Llm,
             };
@@ -185,12 +186,10 @@ impl AppState {
             non_empty(&settings.local_base_url),
         )?;
         Ok(GatewayService::new(GatewayParts {
-            analyzer: Arc::new(RequestAnalyzer::new(
-                local.clone(),
-                settings.local_model.clone(),
-                None,
-                None,
-            )),
+            analyzer: Arc::new(
+                RequestAnalyzer::new(local.clone(), settings.local_model.clone(), None, None)
+                    .with_name_recheck(settings.analysis_name_recheck),
+            ),
             local_provider: local,
             cloud_provider: None,
             routing: None,
@@ -243,7 +242,8 @@ impl AppState {
             analysis_model.id.clone(),
             Some(analysis_model.reasoning),
             (settings.analysis_max_tokens > 0).then_some(settings.analysis_max_tokens),
-        );
+        )
+        .with_name_recheck(settings.analysis_name_recheck);
         let local = providers[&local_provider.name].clone();
         Ok(GatewayService::new(GatewayParts {
             settings,

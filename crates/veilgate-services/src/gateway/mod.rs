@@ -1263,7 +1263,7 @@ impl GatewayService {
                 .privacy
                 .never_cloud
                 .iter()
-                .any(|kind| analysis.personal_data_types.contains(kind))
+                .any(|kind| analysis.reports_never_cloud_type(kind))
     }
 
     fn redacted_messages(

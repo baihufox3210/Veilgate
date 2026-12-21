@@ -49,7 +49,11 @@ defaults:
 # Show the model's thinking, apart from its answer (default: true).
 show_thinking: true
 
-# The analysis model sees unredacted text, so it must be a local provider.
+# Analysis receives text after rule-based masking, so it can still see personal
+# data the rules missed. It must use a local provider. In hybrid mode this model
+# can supply additional values to mask before a request goes to the cloud.
+# To use a smaller analysis-only model, list it under a local provider and
+# select it here. It can differ from defaults.local and defaults.cloud.
 analysis: {provider: ollama, model: qwen2.5:7b}
 
 privacy:

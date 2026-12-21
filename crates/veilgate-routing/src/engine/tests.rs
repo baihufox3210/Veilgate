@@ -46,6 +46,53 @@ fn never_cloud_overrides_explicit_cloud_and_model_choices() {
     }
 }
 
+fn person_name_config() -> RoutingConfig {
+    RoutingConfig::from_value(json!({
+        "providers": [
+            {"name": "ollama", "locality": "local", "models": [{"id": "qwen"}]},
+            {"name": "gemini", "locality": "cloud", "api_key": "k",
+             "models": [{"id": "flash"}, {"id": "pro"}]},
+        ],
+        "defaults": {"local": {"provider": "ollama"}, "cloud": {"provider": "gemini"}},
+        "analysis": {"provider": "ollama"},
+        "privacy": {"never_cloud": ["person_name"]},
+    }))
+    .unwrap()
+}
+
+#[test]
+fn never_cloud_person_name_matches_model_alias_with_grounded_value() {
+    let engine = RuleEngine::new(person_name_config());
+    let mut aliased = analysis();
+    aliased.contains_personal_data = true;
+    aliased.personal_data_types = vec!["name".into(), "email".into()];
+    aliased.personal_data_values = vec!["Alice Chen".into()];
+    for (selection, model) in [
+        (Selection::Auto, None),
+        (Selection::Auto, Some("pro")),
+        (Selection::Cloud, None),
+    ] {
+        let route = engine.decide(&aliased, selection, model).unwrap();
+        assert_eq!(route.locality(), Locality::Local);
+        assert_eq!(route.rule.as_deref(), Some("privacy.never_cloud"));
+        assert!(route.reason.contains("person_name"));
+    }
+}
+
+#[test]
+fn never_cloud_person_name_ignores_unrelated_name_like_types() {
+    let engine = RuleEngine::new(person_name_config());
+    let mut other = analysis();
+    other.contains_personal_data = true;
+    other.personal_data_types = vec!["username".into(), "company name".into()];
+    other.personal_data_values = vec!["acme".into()];
+    let route = engine
+        .decide(&other, Selection::Cloud, Some("pro"))
+        .unwrap();
+    assert_eq!(route.locality(), Locality::Cloud);
+    assert_eq!(route.rule, None);
+}
+
 #[test]
 fn pinned_model_and_unknown_model_override() {
     let engine = RuleEngine::new(config());

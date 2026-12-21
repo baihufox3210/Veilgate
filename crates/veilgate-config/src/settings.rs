@@ -68,6 +68,7 @@ pub struct Settings {
     pub pii_ner_score_threshold: f64,
     pub analysis_mode: AnalysisMode,
     pub analysis_max_tokens: u64,
+    pub analysis_name_recheck: bool,
     pub analysis_cache_size: u64,
     pub analysis_cache_ttl_seconds: f64,
     pub injection_action: InjectionAction,
@@ -118,8 +119,9 @@ impl Default for Settings {
             pii_ner_language: "zh".into(),
             pii_ner_spacy_model: "zh_core_web_sm".into(),
             pii_ner_score_threshold: 0.5,
-            analysis_mode: AnalysisMode::Hybrid,
+            analysis_mode: AnalysisMode::Rules,
             analysis_max_tokens: 1024,
+            analysis_name_recheck: false,
             analysis_cache_size: 256,
             analysis_cache_ttl_seconds: 600.0,
             injection_action: InjectionAction::Flag,
@@ -254,7 +256,7 @@ mod tests {
         assert_eq!(s.app_name, "Veilgate");
         assert_eq!(s.local_api_key, "local");
         assert_eq!(s.usage_db_path, "data/veilgate.db");
-        assert_eq!(s.analysis_mode, AnalysisMode::Hybrid);
+        assert_eq!(s.analysis_mode, AnalysisMode::Rules);
         assert_eq!(s.injection_action, InjectionAction::Flag);
         assert_eq!(s.output_pii_action, OutputPiiAction::Off);
         assert_eq!(s.rate_limit_requests, 60);

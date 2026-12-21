@@ -88,6 +88,7 @@ impl ExtraModel {
 #[serde(rename_all = "lowercase")]
 pub enum StoredAnalysisMode {
     #[default]
+    Rules,
     Hybrid,
     Llm,
 }
@@ -284,10 +285,10 @@ pub fn from_settings(settings: &Settings) -> StoredModels {
             ..CloudModel::default()
         },
         cloud_enabled: !settings.cloud_api_key.is_empty() && !settings.cloud_model.is_empty(),
-        analysis_mode: if settings.analysis_mode == AnalysisMode::Llm {
-            StoredAnalysisMode::Llm
-        } else {
-            StoredAnalysisMode::Hybrid
+        analysis_mode: match settings.analysis_mode {
+            AnalysisMode::Rules => StoredAnalysisMode::Rules,
+            AnalysisMode::Hybrid => StoredAnalysisMode::Hybrid,
+            AnalysisMode::Llm => StoredAnalysisMode::Llm,
         },
         ..StoredModels::default()
     }

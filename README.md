@@ -59,6 +59,12 @@ Auto uses the local default when no measured profile qualifies. Provider selecti
 and privacy settings apply to manual and automatic requests. See
 [the benchmark and profile format](benchmarks/README.md).
 
+Request analysis defaults to `ANALYSIS_MODE=rules`. Rules-only mode keeps privacy
+masking active and skips the analysis model. For dashboard-managed models, use
+**Models → Request analysis** to choose **Rules only**, **Fast**, or **Thorough**.
+Existing saved modes take precedence over the default. With a routing file,
+set `ANALYSIS_MODE=hybrid` or `ANALYSIS_MODE=llm` to enable model analysis.
+
 For existing routing files, remove `rules` and `measured_auto.strategy`.
 Use `veilgate-auto` for automatic OpenAI model selection and
 `provider_selection` for the native chat API.

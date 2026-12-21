@@ -1,0 +1,50 @@
+{
+  "single": [
+    "{name} 已完成本週的版本審查，請協助確認變更紀錄。",
+    "會議改到下週三下午兩點，請 {name} 留意時程調整。",
+    "包裹已交由櫃台代收，請 {name} 憑證件領取。",
+    "{name} 同意本次帳號綁定流程，系統將於今日更新設定。",
+    "Please ask {name} to review the pull request before Friday.",
+    "聯絡人 {name} 負責本案的排程確認，請於週五前回覆。",
+    "請 {name} 代為簽收本季的稽核報告影本。",
+    "Reminder: {name} is scheduled to present the Q3 summary on Monday.",
+    "{name} 已於系統中確認授權範圍，相關權限將於明日生效。",
+    "物流通知：{name} 的寄件單已建立，預計三個工作天內送達。"
+  ],
+  "multi": [
+    "請 {name} 於週五前回覆，聯絡信箱：{email}",
+    "審查人 {name}，如需討論請撥打 {mobile}。",
+    "{name} 的排程更新已寄至 {email}，請留意。",
+    "配送地址更正為 {address}，收件人 {name}。",
+    "本案窗口 {name} 可於辦公時間致電 {landline} 洽詢。",
+    "{name} 同意授權條款，確認信已寄至 {email}，行動電話 {mobile}。",
+    "廠商代表 {name}，地址 {address}，請於本週內安排勘查。",
+    "Please contact {name} at {email} regarding the schedule change.",
+    "{name} 的聯絡電話為 {landline}，請協助轉告會議時間。",
+    "請 {name} 確認送貨地點 {address} 是否正確。"
+  ],
+  "repeated": [
+    "{name} 已提交初稿，{name} 將於明天下午補充說明。",
+    "{name} 負責審查，若有疑問請直接聯繫 {name} 的助理。",
+    "{name} 收到通知後，已將回覆寄至 {email}，{name} 會再確認。",
+    "{name} 同意條款，{name} 的授權紀錄已於今日更新。",
+    "代理人 {name} 與 {name} 的同事將負責週一的排程。",
+    "{name} 的包裹已抵達，{name} 可於櫃台領取，電話 {mobile}。",
+    "Hi {name}, {name} will forward the deck once confirmed.",
+    "{name} 已完成簽核，{name} 請於明日上午確認簽核結果。",
+    "{name} 負責的送貨時段改為下午，{name} 將以 {landline} 通知。",
+    "{name} 會議紀錄初稿已完成，請 {name} 於週五前審閱。"
+  ],
+  "negative": [
+    "報告編號 {ref} 已於 2026 年 12 月 20 日公告，詳見各機關網站。",
+    "衛生局將於本週五更新 {ref} 的檢驗進度，請留意公告。",
+    "The vendor team has closed ticket {ref} after the patch was verified.",
+    "市立圖書館北區分館的展覽說明已更新，參考編號 {ref}。",
+    "本季採購案 {ref} 進入第二階段評選，預計下月公布結果。",
+    "教育部轉發之研討會資料，文件編號 {ref}，請各校參考。",
+    "系統維護公告：服務單 {ref} 已於凌晨完成更新。",
+    "此次修正涵蓋 {ref} 版本之安全性更新，詳見發布說明。",
+    "【公告】{ref} 專案進度表已上傳至團隊共享區。",
+    "Quarterly report {ref} is now available on the public portal."
+  ]
+}

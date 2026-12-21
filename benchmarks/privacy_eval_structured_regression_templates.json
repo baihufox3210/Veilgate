@@ -1,0 +1,82 @@
+{
+  "single": {
+    "passport": [
+      "Passport No.: {value}",
+      "護照號碼：{value}",
+      "Passport number {value} was verified at the front desk.",
+      "Traveler details - Document type: P, Document no.: {value}, Issuing country: TWN",
+      "Audit row | event=id_check | doc=passport | passport_no={value} | result=pass",
+      "申請人護照資料如下，護照號碼 {value}，有效期限請見附件。",
+      "Bilingual form / 雙語表單: Passport No. 護照號碼: {value}",
+      "The visitor declared that the passport number on file is {value} and asked us to update the reservation record."
+    ],
+    "nhi_card": [
+      "NHI card no: {value}",
+      "健保卡號：{value}",
+      "Insurance record | ins_type=NHI | card_number={value} | status=active",
+      "病患於掛號時提供之健保卡號為 {value}，請於櫃台核對後保留影本。",
+      "Patient intake form. National Health Insurance card number: {value}. Please bring the card to your next visit.",
+      "雙語表單 / Bilingual form — 健保卡號 NHI Card No.: {value}",
+      "The clinic's staff entered NHI card {value} into the scheduling system before the appointment started.",
+      "Referral letter: 病人健保IC卡號 {value} 已於 2026-03-02 驗證完成。"
+    ],
+    "taiwan_ubn": [
+      "統一編號：{value}",
+      "UBN: {value}",
+      "Invoice header | seller_ubn={value} | currency=TWD",
+      "本公司統一編號為 {value}，請於請款單上載明。",
+      "Vendor onboarding form. Business registration (UBN): {value}. Attach the company seal impression.",
+      "雙語 / Bilingual: 統一編號 Unified Business No.: {value}",
+      "Per the quotation dated 2026-11-05, the supplier's tax ID {value} must match the contract header.",
+      "The procurement log records that the buyer entered 統一編號 {value} for the electronic invoice batch."
+    ],
+    "taiwan_resident_certificate": [
+      "居留證號：{value}",
+      "ARC No.: {value}",
+      "Visa application | resident_certificate_no={value} | purpose=employment",
+      "外籍員工於報到時提供居留證號 {value}，人事部門已建檔。",
+      "Onboarding checklist: Residence certificate number {value}. Original document must be presented in person.",
+      "雙語表單 Bilingual form — 居留證號 / Residence Certificate No.: {value}",
+      "The employer confirmed that the resident certificate number recorded for the contractor is {value} and matches the file.",
+      "Foreign student registration: 居留證號碼 {value} was entered during the enrollment review on 2026-09-14."
+    ],
+    "password": [
+      "Password: {value}",
+      "密碼：{value}",
+      "config | db_password={value} | host=internal-test",
+      "Use the temporary password {value} for your first login, then change it immediately.",
+      "Account setup form. Initial password: {value}. Expires in 24 hours.",
+      "雙語 / Bilingual: 登入密碼 Login Password: {value}",
+      "The support ticket states the reset password provided to the user was {value}, which should be rotated after this incident review.",
+      "Audit row | action=credential_update | field=passwd | value={value} | actor=svc-batch"
+    ],
+    "credit_card": [
+      "Credit card number: {value}",
+      "信用卡號：{value}",
+      "payment_method=card | pan={value} | auth=pending",
+      "客戶於結帳時輸入之信用卡卡號為 {value}，系統僅保留末四碼。",
+      "Billing form. Card number (CC No.): {value}. Cardholder name as printed.",
+      "雙語表單 / Bilingual: 信用卡號 Card Number: {value}",
+      "The refund request references the card ending digits, but the full card number on the original transaction was {value}, which we cannot store.",
+      "Subscription renewal failed because the card number {value} was declined by the issuing bank."
+    ]
+  },
+  "negative": [
+    "Reference ID: {ref}",
+    "See public guidance at the Ministry of the Interior website, document {ref}.",
+    "Status: archived. Record {ref} closed on 2026-06-30.",
+    "The Ministry of Finance publishes tax notices under reference {ref}.",
+    "Static documentation section 3.2 describes field names only; example ticket {ref}.",
+    "Field name: customer_id. Sample placeholder reference {ref} with no real value.",
+    "Build pipeline completed successfully for job {ref} on 2026-12-01.",
+    "The public library catalog entry {ref} is available to all visitors.",
+    "Changelog entry {ref}: updated the formatting of the dashboard legend.",
+    "Ticket {ref} was reopened and assigned to the documentation team.",
+    "Weather station report {ref} lists daily rainfall totals for Taipei.",
+    "Policy page {ref} explains general accessibility standards for public websites.",
+    "Status code 200 returned for request {ref} during the health check.",
+    "Meeting minutes {ref} record a decision to standardize date formats.",
+    "The user guide {ref} lists supported browsers and keyboard shortcuts.",
+    "Release notes for version {ref} mention performance improvements only."
+  ]
+}
