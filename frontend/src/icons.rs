@@ -23,6 +23,7 @@ pub const SEARCH: &str = "M11 17a6 6 0 1 0 0-12 6 6 0 0 0 0 12ZM20 20l-4.7-4.7";
 pub const CHART: &str = "M5 20v-8M12 20V5M19 20v-5";
 pub const SEND: &str = "M12 19V5.5M6 11.5l6-6 6 6";
 pub const STOP: &str = "M8 7h8a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1Z";
+pub const PLUS: &str = "M12 5.5v13M5.5 12h13";
 pub const BACK: &str = "m14.5 6-6 6 6 6";
 pub const USER: &str =
     "M12 12a3.8 3.8 0 1 0 0-7.6 3.8 3.8 0 0 0 0 7.6ZM4.8 20a7.2 7.2 0 0 1 14.4 0";

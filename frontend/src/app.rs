@@ -15,6 +15,7 @@ use crate::device::use_phone_provider;
 use crate::export::download_conversation;
 use crate::icons;
 use crate::overview::Overview;
+use crate::pages::use_pages;
 use crate::request_log::text_of;
 use crate::route_panel::{ModelsStatus, RoutePanel};
 use crate::selection::Selection;
@@ -99,7 +100,8 @@ pub fn App(
     on_dismiss_notice: EventHandler<()>,
 ) -> Element {
     let mut chat = use_chat();
-    let phone = use_phone_provider().get();
+    let device = use_phone_provider();
+    let phone = device.get();
     let mut view = use_signal(|| View::Chat);
     let mut drawer_open = use_signal(|| false);
     let mut sidebar_open = use_signal(|| local_get(SIDEBAR_KEY).as_deref() != Some("closed"));
@@ -115,7 +117,7 @@ pub fn App(
     let mut enabled_tools = use_signal(|| read_json_list(TOOLS_KEY));
     let mut share_open = use_signal(|| false);
     let mut prompt_open = use_signal(|| false);
-    let mut settings_page = use_signal(|| None::<SettingsPage>);
+    let pages = use_pages(device);
     let mut copy_notice = use_signal(|| None::<String>);
     let abort: AbortSlot = use_hook(|| Rc::new(RefCell::new(None)));
 
@@ -141,7 +143,7 @@ pub fn App(
     });
 
     // Settings can change the tools, so they are read again when it closes.
-    let settings_open = settings_page().is_some();
+    let settings_open = pages.current().is_some();
     let user_id = user.as_ref().map(|u| u.id.clone());
     use_effect(use_reactive!(|(settings_open, user_id)| {
         let _ = &user_id;
@@ -405,7 +407,7 @@ pub fn App(
 
     let is_busy = busy();
     let phase = (chat.phase)();
-    let in_settings = settings_page();
+    let in_settings = pages.current();
     let in_overview = view() == View::Overview && !phone;
     let (local_model, cloud_model) = configured();
     let status = models_status();
@@ -442,7 +444,7 @@ pub fn App(
                 Settings {
                     user: user.clone(),
                     page,
-                    on_page_change: move |p| settings_page.set(Some(p)),
+                    pages,
                     on_user_change: move |u| on_user_change.call(u),
                     on_sign_out: {
                         let store = store.clone();
@@ -454,7 +456,6 @@ pub fn App(
                             });
                         }
                     },
-                    on_close: move |_| settings_page.set(None),
                     on_models_saved: move |_| models_version += 1,
                     on_delete_account,
                     deleting_account,
@@ -472,10 +473,10 @@ pub fn App(
                 on_select: select_conversation,
                 on_delete: move |ids| deletion.set(Some(Deletion::Conversations(ids))),
                 on_close: move |_| if phone { drawer_open.set(false) } else { sidebar_open.set(false) },
-                on_open_settings: move |_| { settings_page.set(Some(SettingsPage::General)); drawer_open.set(false); },
+                on_open_settings: move |_| { pages.go(if phone { SettingsPage::Index } else { SettingsPage::General }); drawer_open.set(false); },
                 on_open_admin: is_admin.then(|| {
-                    let first = if user.is_some() { SettingsPage::Users } else { SettingsPage::Prompt };
-                    EventHandler::new(move |_| { settings_page.set(Some(first)); drawer_open.set(false); })
+                    let first = if phone { SettingsPage::Index } else if user.is_some() { SettingsPage::Users } else { SettingsPage::Prompt };
+                    EventHandler::new(move |_| { pages.go(first); drawer_open.set(false); })
                 }),
             }
             div { class: "drawer-scrim", onclick: move |_| drawer_open.set(false), "aria-hidden": "true" }
@@ -557,7 +558,7 @@ pub fn App(
                                 on_inspect: (!phone).then(|| EventHandler::new(move |turn_id| { chat.inspected.set(Some(turn_id)); route_open.set(true); })),
                             }
                         } else {
-                            EmptyChat { ready: models_ready(), can_set_up: is_admin && !phone, is_admin, on_open_models: move |_| settings_page.set(Some(SettingsPage::Models)) }
+                            EmptyChat { ready: models_ready(), is_admin, on_open_models: move |_| pages.go(SettingsPage::Models) }
                         }
                         if picking.is_some() && has_turns {
                             div { class: "dock",
@@ -590,7 +591,7 @@ pub fn App(
                                 tool_options: tool_options(),
                                 enabled_tools: enabled_tools(),
                                 on_tools_change: move |names| enabled_tools.set(names),
-                                on_open_tools: move |_| settings_page.set(Some(SettingsPage::Tools)),
+                                on_open_tools: move |_| pages.go(SettingsPage::Tools),
                             }
                         }
                     }

@@ -4,6 +4,7 @@ use serde_json::json;
 
 use crate::api;
 use crate::request_log::data_label;
+use crate::rows::{Foot, Group, TextBox};
 
 #[derive(Clone, PartialEq)]
 pub struct Status {
@@ -24,6 +25,14 @@ impl Status {
             ok: false,
             message: message.into(),
         })
+    }
+}
+
+pub fn usd(value: f64) -> String {
+    if value > 0.0 && value < 1.0 {
+        format!("${value:.4}")
+    } else {
+        format!("${value:.2}")
     }
 }
 
@@ -51,11 +60,10 @@ struct PromptBody {
 #[component]
 pub fn PromptEditor(
     title: String,
-    #[props(default)] description: String,
     path: String,
     max_length: usize,
     placeholder: String,
-    #[props(default)] first: bool,
+    #[props(default = 3)] rows: u32,
 ) -> Element {
     let mut saved = use_signal(|| None::<String>);
     let mut fallback = use_signal(String::new);
@@ -77,10 +85,8 @@ pub fn PromptEditor(
         });
     });
 
-    let save_path = path.clone();
-    let save = move |e: Event<FormData>| {
-        e.prevent_default();
-        let path = save_path.clone();
+    let save = move |_| {
+        let path = path.clone();
         working.set(true);
         state.set(None);
         spawn(async move {
@@ -102,27 +108,28 @@ pub fn PromptEditor(
     };
 
     let count = text().chars().count();
-    let unchanged = saved().as_deref() == Some(text().trim());
+    let changed = saved().is_some_and(|s| s != text().trim());
+    let can_restore = !fallback().is_empty() && text() != fallback();
     rsx! {
-        form { class: if first { "settings-section prompt-editor first" } else { "settings-section prompt-editor" }, onsubmit: save,
-            h3 { "{title}" }
-            if !description.is_empty() { p { "{description}" } }
-            textarea {
-                value: "{text}",
-                rows: "5",
-                maxlength: "{max_length}",
-                placeholder: "{placeholder}",
-                "aria-label": "{title}",
+        Group { title: "{title}", value: if count > 0 { format!("{count} of {max_length} characters") } else { String::new() }, class: "prompt-editor",
+            TextBox {
+                value: text(),
+                label: title.clone(),
+                placeholder,
+                rows,
+                max_length: Some(max_length),
                 disabled: saved().is_none(),
-                oninput: move |e| { text.set(e.value()); state.set(None); },
+                on_input: move |value| { text.set(value); state.set(None); },
             }
-            div { class: "probe-row",
-                button { class: "button", r#type: "submit", disabled: working() || saved().is_none() || unchanged, if working() { "Saving…" } else { "Save" } }
-                if !fallback().is_empty() && text() != fallback() {
-                    button { class: "text-action", r#type: "button", onclick: move |_| { text.set(fallback()); state.set(None); }, "Restore default" }
+            if changed || can_restore || state().is_some() {
+                Foot { status: state(),
+                    if can_restore {
+                        button { class: "button", r#type: "button", onclick: move |_| { text.set(fallback()); state.set(None); }, "Restore default" }
+                    }
+                    if changed {
+                        button { class: "button primary", r#type: "button", onclick: save, disabled: working(), if working() { "Saving…" } else { "Save" } }
+                    }
                 }
-                if count * 5 > max_length * 4 { span { class: "char-count", "{count} / {max_length}" } }
-                Probe { status: state() }
             }
         }
     }
@@ -150,6 +157,7 @@ pub fn NumberStepper(
     placeholder: String,
     label: String,
     #[props(default)] whole: bool,
+    #[props(default)] unit: String,
 ) -> Element {
     let nudged = |direction: i32| {
         let next = match value.parse::<f64>().ok() {
@@ -179,6 +187,7 @@ pub fn NumberStepper(
                     if e.key() == Key::ArrowDown { e.prevent_default(); on_change.call(down_key.clone()); }
                 },
             }
+            if !unit.is_empty() { span { class: "stepper-unit", "{unit}" } }
             span { class: "stepper-arrows",
                 button { r#type: "button", tabindex: "-1", onclick: move |_| on_change.call(up.clone()), "aria-label": "Increase {lower}", svg { view_box: "0 0 12 12", "aria-hidden": "true", dangerous_inner_html: "<path d=\"m3 7.5 3-3 3 3\"/>" } }
                 button { r#type: "button", tabindex: "-1", onclick: move |_| on_change.call(down.clone()), disabled: at_min, "aria-label": "Decrease {lower}", svg { view_box: "0 0 12 12", "aria-hidden": "true", dangerous_inner_html: "<path d=\"m3 4.5 3 3 3-3\"/>" } }
@@ -187,24 +196,25 @@ pub fn NumberStepper(
     }
 }
 
+/// What each kind looks like, short enough to stand under its name.
 fn example(kind: &str) -> &'static str {
     match kind {
         "email" => "name@example.com",
         "taiwan_mobile" => "0912-345-678",
         "taiwan_landline" => "02-1234-5678",
         "taiwan_id" => "A123456789",
-        "taiwan_resident_certificate" => "resident certificate number",
-        "taiwan_ubn" => "business number (統編)",
-        "passport" => "passport number",
-        "nhi_card" => "NHI card number",
+        "taiwan_resident_certificate" => "A812345678",
+        "taiwan_ubn" => "12345678 (統編)",
+        "passport" => "312345678",
+        "nhi_card" => "0000 1234 5678",
         "credit_card" => "4111 1111 1111 1111",
-        "address" => "台北市信義區松仁路 100 號",
+        "address" => "松仁路 100 號",
         "api_key" => "sk-…, AKIA…, ghp_…",
-        "jwt" => "eyJ… access tokens",
-        "private_key" => "PEM private keys",
+        "jwt" => "eyJ…",
+        "private_key" => "PEM key files",
         "password" => "password=…",
         "person_name" => "Alex Chen, 王小明",
-        "other" => "Anything else the analysis model points out",
+        "other" => "Found by the model",
         _ => "",
     }
 }
@@ -217,12 +227,11 @@ struct RedactionBody {
     off: Option<Vec<String>>,
 }
 
+/// Which kinds of personal data are replaced before anything leaves the server.
 #[component]
 pub fn RedactionSettings(
     title: String,
-    #[props(default)] description: String,
     path: String,
-    #[props(default)] first: bool,
     #[props(default)] on_saved: Option<EventHandler<Vec<String>>>,
     #[props(default)] initial_off: Option<Vec<String>>,
     #[props(default)] types: Option<Vec<String>>,
@@ -282,7 +291,7 @@ pub fn RedactionSettings(
                     state.set(Status::ok(if list.is_empty() {
                         "Saved"
                     } else {
-                        "Saved. The unchecked ones are sent as written."
+                        "Saved. The others are sent as written."
                     }));
                     if let Some(handler) = on_saved {
                         handler.call(list);
@@ -294,14 +303,20 @@ pub fn RedactionSettings(
         });
     };
 
+    let total = kinds().map_or(0, |k| k.len());
+    let summary = if total == 0 {
+        String::new()
+    } else if current.is_empty() {
+        format!("All {total}")
+    } else {
+        format!("{} of {total}", total.saturating_sub(current.len()))
+    };
     rsx! {
-        div { class: if first { "settings-section redaction-settings first" } else { "settings-section redaction-settings" },
-            h3 { "{title}" }
-            if !description.is_empty() { p { "{description}" } }
+        Group { title, value: summary, class: "masks",
             if let (Some(list), Some(_)) = (kinds(), off()) {
-                div { class: "redaction-grid",
+                div { class: "mask-grid",
                     for kind in list {
-                        label { key: "{kind}", title: "{example(&kind)}", class: if current.contains(&kind) { "off" } else { "" },
+                        label { key: "{kind}", class: if current.contains(&kind) { "off" },
                             input {
                                 r#type: "checkbox",
                                 checked: !current.contains(&kind),
@@ -315,17 +330,20 @@ pub fn RedactionSettings(
                                     }
                                 },
                             }
-                            b { {data_label(&kind)} }
+                            span { class: "row-text", b { {data_label(&kind)} } small { {example(&kind)} } }
                         }
                     }
                 }
             }
-            div { class: "probe-row",
-                button { class: "button", r#type: "button", onclick: save, disabled: working() || !changed, if working() { "Saving…" } else { "Save" } }
-                if kinds().is_some() && off().is_some() {
-                    button { class: "text-action", r#type: "button", onclick: move |_| { off.set(Some(Vec::new())); state.set(None); }, disabled: current.is_empty(), "Mask everything" }
+            if changed || !current.is_empty() || state().is_some() {
+                Foot { status: state(),
+                    if !current.is_empty() {
+                        button { class: "button", r#type: "button", onclick: move |_| { off.set(Some(Vec::new())); state.set(None); }, "Mask everything" }
+                    }
+                    if changed {
+                        button { class: "button primary", r#type: "button", onclick: save, disabled: working(), if working() { "Saving…" } else { "Save" } }
+                    }
                 }
-                Probe { status: state() }
             }
         }
     }

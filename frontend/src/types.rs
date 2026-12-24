@@ -401,6 +401,8 @@ pub struct Preview {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsPage {
+    /// The list of pages, which only a phone shows by itself.
+    Index,
     General,
     Account,
     Tools,
@@ -413,8 +415,22 @@ pub enum SettingsPage {
 }
 
 impl SettingsPage {
+    pub const ALL: [SettingsPage; 10] = [
+        SettingsPage::Index,
+        SettingsPage::General,
+        SettingsPage::Account,
+        SettingsPage::Tools,
+        SettingsPage::Users,
+        SettingsPage::SignIn,
+        SettingsPage::Prompt,
+        SettingsPage::Models,
+        SettingsPage::Privacy,
+        SettingsPage::Keys,
+    ];
+
     pub fn label(self) -> &'static str {
         match self {
+            SettingsPage::Index => "Settings",
             SettingsPage::General => "General",
             SettingsPage::Account => "Account",
             SettingsPage::Tools => "Tools",

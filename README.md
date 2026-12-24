@@ -21,9 +21,8 @@ docker compose up -d --build
 ```
 
 Open <http://localhost:7126>. The first account becomes the administrator.
-Set up models under **Admin → Models** in the dashboard, on a computer: that
-page needs a wide screen. Sign-in with Google or another OpenID provider is
-under **Admin → Sign-in**. Data lives in the
+Set up models under **Admin → Models** in the dashboard. Sign-in with Google or
+another OpenID provider is under **Admin → Sign-in**. Data lives in the
 `veilgate-data` volume (`veilgate.db` and `secret.key`; back them up together).
 
 ### From source

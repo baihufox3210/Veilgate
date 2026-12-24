@@ -1,5 +1,5 @@
-//! Phones get the chat, its history and the settings. The routing panel, the
-//! overview, demos and the setup of models need the room of a computer screen.
+//! Phones get the chat, its history and all the settings. The routing panel,
+//! the overview and demos need the room of a computer screen.
 
 use std::rc::Rc;
 

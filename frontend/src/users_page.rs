@@ -4,8 +4,9 @@ use serde_json::json;
 
 use crate::api::{self, User};
 use crate::common::Avatar;
+use crate::rows::{Drawer, Field, Foot, Group, Row, Toggle};
 use crate::util::{confirm, copy_text, format_with};
-use crate::widgets::{ErrorBox, NumberStepper, Probe, Status};
+use crate::widgets::{usd, ErrorBox, NumberStepper, Status};
 
 const GOOGLE_ISSUER: &str = "https://accounts.google.com";
 
@@ -42,18 +43,6 @@ struct Password {
     password: String,
 }
 
-fn usd(value: f64) -> String {
-    if value < 1.0 {
-        format!("${value:.4}")
-    } else {
-        format!("${value:.2}")
-    }
-}
-
-fn day(seconds: Option<f64>) -> String {
-    seconds.map_or("Never".to_string(), |s| format_with(s, "medium", None))
-}
-
 #[component]
 pub fn UsersPage(current_user_id: Option<String>) -> Element {
     let mut accounts = use_signal(|| None::<Vec<Account>>);
@@ -61,6 +50,7 @@ pub fn UsersPage(current_user_id: Option<String>) -> Element {
     let mut budgets = use_signal(std::collections::HashMap::<String, String>::new);
     let mut reset_for = use_signal(|| None::<(String, String, bool)>);
     let mut working = use_signal(String::new);
+    let mut open_user = use_signal(|| None::<String>);
 
     let load = Callback::new(move |()| {
         spawn(async move {
@@ -110,82 +100,82 @@ pub fn UsersPage(current_user_id: Option<String>) -> Element {
         },
     );
 
+    let list = accounts().unwrap_or_default();
+    let cost: f64 = list.iter().map(|a| a.month_cost_usd).sum();
     rsx! {
-        div { class: "settings-section first",
-            p { "Past their monthly budget, a person only gets the local model." }
-            if let Some((name, password, copied)) = reset_for() {
-                div { class: "created-key", role: "status",
-                    b { "New password for {name}, shown only once:" }
-                    code { "{password}" }
-                    span { class: "profile-actions",
-                        button { class: "button", r#type: "button", onclick: { let name = name.clone(); let password = password.clone(); move |_| { let (name, password) = (name.clone(), password.clone()); spawn(async move { let ok = copy_text(&password).await; reset_for.set(Some((name, password, ok))); }); } }, if copied { "Copied" } else { "Copy" } }
-                        button { class: "text-action", r#type: "button", onclick: move |_| reset_for.set(None), "Done" }
-                    }
+        ErrorBox { message: error() }
+        if let Some((name, password, copied)) = reset_for() {
+            div { class: "secret", role: "status",
+                b { "The new password for {name} is shown only once" }
+                code { "{password}" }
+                span { class: "secret-actions",
+                    button { class: "button", r#type: "button", onclick: { let name = name.clone(); let password = password.clone(); move |_| { let (name, password) = (name.clone(), password.clone()); spawn(async move { let ok = copy_text(&password).await; reset_for.set(Some((name, password, ok))); }); } }, if copied { "Copied" } else { "Copy" } }
+                    button { class: "button", r#type: "button", onclick: move |_| reset_for.set(None), "Done" }
                 }
             }
-            ErrorBox { message: error() }
-            match accounts() {
-                None => rsx! { p { class: "key-empty", "Loading…" } },
-                Some(list) => rsx! {
-                    ul { class: "user-list",
-                        for account in list {
-                            {
-                                let id = account.user.id.clone();
-                                let name = account.user.username.clone();
-                                let is_self = current_user_id.as_deref() == Some(id.as_str());
-                                let budget = budgets().get(&id).cloned().unwrap_or_default();
-                                let saved_budget = account.monthly_budget_usd.map(|b| b.to_string()).unwrap_or_default();
-                                let busy = working() == id;
-                                let admin = account.user.is_admin;
-                                let disabled = account.disabled;
-                                let subtitle = format!("{}{}{} · last sign-in {}", if admin { "Administrator" } else { "Member" }, if account.user.sso { " · SSO" } else { "" }, if disabled { " · disabled" } else { "" }, day(account.last_login_at));
-                                let patch_id = id.clone();
-                                let patch = move |body: serde_json::Value| act.call((patch_id.clone(), "PATCH", format!("/v1/veilgate/users/{patch_id}"), Some(body), None));
-                                rsx! {
-                                    li { key: "{id}", class: if disabled { "disabled" } else { "" },
-                                        div { class: "user-main",
-                                            Avatar { user: account.user.clone(), class: "small" }
-                                            span { class: "user-name", b { {if is_self { format!("{name} (you)") } else { name.clone() }} } small { "{subtitle}" } }
-                                            span { class: "user-usage", b { "{usd(account.month_cost_usd)}" } small { "{account.month_requests} req · {account.month_cloud} cloud" } }
+        }
+        if !list.is_empty() {
+            Group { title: "People", value: format!("{}, {} this month", if list.len() == 1 { "1 account".to_string() } else { format!("{} accounts", list.len()) }, usd(cost)),
+                for account in list {
+                    {
+                        let id = account.user.id.clone();
+                        let name = account.user.username.clone();
+                        let is_self = current_user_id.as_deref() == Some(id.as_str());
+                        let budget = budgets().get(&id).cloned().unwrap_or_default();
+                        let saved_budget = account.monthly_budget_usd.map(|b| b.to_string()).unwrap_or_default();
+                        let busy = working() == id;
+                        let admin = account.user.is_admin;
+                        let disabled = account.disabled;
+                        let mut about = vec![if admin { "Administrator".to_string() } else { "Member".to_string() }];
+                        if disabled { about.push("disabled".into()); }
+                        if account.user.sso { about.push("single sign-on".into()); }
+                        if let Some(limit) = account.monthly_budget_usd { about.push(format!("{} a month", usd(limit))); }
+                        about.extend(account.last_login_at.map(|at| format!("last signed in {}", format_with(at, "medium", None))));
+                        let patch_id = id.clone();
+                        let patch = move |body: serde_json::Value| act.call((patch_id.clone(), "PATCH", format!("/v1/veilgate/users/{patch_id}"), Some(body), None));
+                        let toggle_id = id.clone();
+                        rsx! {
+                            Drawer { key: "{id}", title: name.clone(), badge: if is_self { "You" } else { "" }, hint: about.join(", "),
+                                value: usd(account.month_cost_usd), more: format!("{} req, {} cloud", account.month_requests, account.month_cloud), dim: disabled,
+                                lead: rsx! { Avatar { user: account.user.clone() } },
+                                open: open_user().as_ref() == Some(&id),
+                                on_toggle: move |()| { let next = (open_user.peek().as_ref() != Some(&toggle_id)).then(|| toggle_id.clone()); open_user.set(next); },
+                                Field { label: "Monthly cloud budget", hint: "Past it, only the local model answers",
+                                    span { class: "field-row",
+                                        NumberStepper { value: budget.clone(), on_change: { let id = id.clone(); move |v: String| { budgets.write().insert(id.clone(), v); } }, min: 0.0, decimals: 2, placeholder: "No limit", label: format!("Monthly budget for {name}"), unit: "USD" }
+                                        if budget != saved_budget {
+                                            button { class: "button primary", r#type: "button", disabled: busy, onclick: { let patch = patch.clone(); let budget = budget.clone(); move |_| patch(json!({"monthly_budget_usd": budget.parse::<f64>().ok()})) }, "Save" }
                                         }
-                                        div { class: "user-controls",
-                                            span { class: "user-budget",
-                                                NumberStepper { value: budget.clone(), on_change: { let id = id.clone(); move |v: String| { budgets.write().insert(id.clone(), v); } }, min: 0.0, decimals: 2, placeholder: "No budget", label: format!("Monthly budget for {name}") }
-                                                if budget != saved_budget {
-                                                    button { class: "button", r#type: "button", disabled: busy, onclick: { let patch = patch.clone(); let budget = budget.clone(); move |_| patch(json!({"monthly_budget_usd": budget.parse::<f64>().ok()})) }, "Save" }
-                                                }
+                                    }
+                                }
+                                if !is_self {
+                                    div { class: "row-actions",
+                                        button { r#type: "button", class: "button", disabled: busy, onclick: { let patch = patch.clone(); move |_| patch(json!({"is_admin": !admin})) }, if admin { "Remove admin" } else { "Make admin" } }
+                                        button { r#type: "button", class: "button", disabled: busy, onclick: { let patch = patch.clone(); move |_| patch(json!({"disabled": !disabled})) }, if disabled { "Enable" } else { "Disable" } }
+                                        button { r#type: "button", class: "button", disabled: busy, onclick: {
+                                            let (id, name) = (id.clone(), name.clone());
+                                            move |_| {
+                                                if !confirm(&format!("Reset {name}'s password? They will be signed out everywhere.")) { return; }
+                                                let name = name.clone();
+                                                let show = Callback::new(move |text: String| {
+                                                    if let Ok(p) = serde_json::from_str::<Password>(&text) { reset_for.set(Some((name.clone(), p.password, false))); }
+                                                });
+                                                act.call((id.clone(), "POST", format!("/v1/veilgate/users/{id}/reset-password"), None, Some(show)));
                                             }
-                                            if !is_self {
-                                                span { class: "user-actions",
-                                                    button { class: "text-action", disabled: busy, onclick: { let patch = patch.clone(); move |_| patch(json!({"is_admin": !admin})) }, if admin { "Remove admin" } else { "Make admin" } }
-                                                    button { class: "text-action", disabled: busy, onclick: { let patch = patch.clone(); move |_| patch(json!({"disabled": !disabled})) }, if disabled { "Enable" } else { "Disable" } }
-                                                    button { class: "text-action", disabled: busy, onclick: {
-                                                        let (id, name) = (id.clone(), name.clone());
-                                                        move |_| {
-                                                            if !confirm(&format!("Reset {name}'s password? They will be signed out everywhere.")) { return; }
-                                                            let name = name.clone();
-                                                            let show = Callback::new(move |text: String| {
-                                                                if let Ok(p) = serde_json::from_str::<Password>(&text) { reset_for.set(Some((name.clone(), p.password, false))); }
-                                                            });
-                                                            act.call((id.clone(), "POST", format!("/v1/veilgate/users/{id}/reset-password"), None, Some(show)));
-                                                        }
-                                                    }, "Reset password" }
-                                                    button { class: "text-action", disabled: busy, onclick: {
-                                                        let (id, name) = (id.clone(), name.clone());
-                                                        move |_| {
-                                                            if !confirm(&format!("Delete {name}? Their sessions, usage records and feedback are removed. This cannot be undone.")) { return; }
-                                                            act.call((id.clone(), "DELETE", format!("/v1/veilgate/users/{id}"), None, None));
-                                                        }
-                                                    }, "Delete" }
-                                                }
+                                        }, "Reset password" }
+                                        button { r#type: "button", class: "button", disabled: busy, onclick: {
+                                            let (id, name) = (id.clone(), name.clone());
+                                            move |_| {
+                                                if !confirm(&format!("Delete {name}? Their sessions, usage records and feedback are removed. This cannot be undone.")) { return; }
+                                                act.call((id.clone(), "DELETE", format!("/v1/veilgate/users/{id}"), None, None));
                                             }
-                                        }
+                                        }, "Delete" }
                                     }
                                 }
                             }
                         }
                     }
-                },
+                }
             }
         }
     }
@@ -255,7 +245,7 @@ pub fn SignInPage() -> Element {
             }
         });
     });
-    let mut toggle = move |allow: bool| {
+    let toggle = move |allow: bool| {
         allow_sign_up.set(Some(allow));
         working.set(true);
         error.set(String::new());
@@ -270,18 +260,11 @@ pub fn SignInPage() -> Element {
     };
 
     rsx! {
-        div { class: "settings-section first",
-            div { class: "section-head",
-                h3 { "New accounts" }
-                if let Some(allow) = allow_sign_up() {
-                    label { class: "switch",
-                        input { r#type: "checkbox", checked: allow, disabled: working(), onchange: move |e| toggle(e.checked()) }
-                        span { "aria-hidden": "true" }
-                        if allow { "Anyone can sign up" } else { "Closed" }
-                    }
-                }
+        ErrorBox { message: error() }
+        if let Some(allow) = allow_sign_up() {
+            Group {
+                Toggle { label: "Anyone can create an account", checked: allow, disabled: working(), on_change: toggle }
             }
-            ErrorBox { message: error() }
         }
         SsoSection {}
     }
@@ -309,7 +292,7 @@ fn SsoSection() -> Element {
     });
 
     if !error().is_empty() {
-        return rsx! { div { class: "settings-section", h3 { "Single sign-on (OAuth)" } ErrorBox { message: error() } } };
+        return rsx! { ErrorBox { message: error() } };
     }
     let Some(current) = saved() else {
         return rsx! {};
@@ -337,7 +320,7 @@ fn SsoSection() -> Element {
         spawn(async move {
             match api::call_json::<Sso>("PUT", "/v1/veilgate/sso", Some(body())).await {
                 Ok(sso) => {
-                    status.set(Status::ok(if sso.enabled { "Saved" } else { "Saved." }));
+                    status.set(Status::ok("Saved"));
                     form.set(to_form(&sso));
                     saved.set(Some(sso));
                 }
@@ -377,72 +360,63 @@ fn SsoSection() -> Element {
         status.set(None);
     };
     let secret_placeholder = if f.clear_secret {
-        "Secret will be removed"
+        "Will be removed"
     } else if current.client_secret_set {
         "Saved. Type to replace"
     } else {
-        "From your provider (optional for public clients)"
+        "Not needed for public clients"
     };
     let callback = current.callback_url.clone();
+    let changed = f != to_form(&current);
 
     rsx! {
-        div { class: "settings-section sso-section",
-            div { class: "section-head",
-                h3 { "Single sign-on (OAuth)" }
-                label { class: "switch",
-                    input { r#type: "checkbox", checked: f.enabled, onchange: move |e| { form.write().enabled = e.checked(); status.set(None); } }
-                    span { "aria-hidden": "true" }
-                    if f.enabled { "On" } else { "Off" }
+        if google && current.client_id.is_empty() {
+            ol { class: "how-to",
+                li { "Open " a { href: "https://console.cloud.google.com/apis/credentials", target: "_blank", rel: "noreferrer", "Credentials in Google Cloud Console" } " and create an OAuth client ID for a web application." }
+                li { "Add the callback URL below to its authorized redirect URIs. Google only takes " code { "https://" } " addresses and " code { "localhost" } "." }
+                li { "Copy the client ID and secret here, turn single sign-on on, and save." }
+            }
+        }
+        Group { title: "Single sign-on (OAuth)", class: "sso",
+            Toggle { label: "Single sign-on", checked: f.enabled, on_change: move |on| { form.write().enabled = on; status.set(None); } }
+            Row { label: "Provider",
+                div { class: "segmented", role: "radiogroup", "aria-label": "Provider",
+                    button { r#type: "button", role: "radio", "aria-checked": "{google}", class: if google { "selected" }, onclick: move |_| choose(true), "Google" }
+                    button { r#type: "button", role: "radio", "aria-checked": "{!google}", class: if !google { "selected" }, onclick: move |_| choose(false), "Other OpenID" }
                 }
             }
-            div { class: "segmented sso-provider", role: "radiogroup", "aria-label": "Sign-in provider",
-                button { r#type: "button", role: "radio", class: if google { "selected" } else { "" }, onclick: move |_| choose(true), "Google" }
-                button { r#type: "button", role: "radio", class: if !google { "selected" } else { "" }, onclick: move |_| choose(false), "Other OpenID provider" }
+            div { class: "row field",
+                span { class: "row-text", b { "Callback URL" } small { "Register it with the provider" } }
+                span { class: "field-input field-row",
+                    code { "{current.callback_url}" }
+                    button { r#type: "button", class: "button", onclick: move |_| { let url = callback.clone(); spawn(async move { copied.set(copy_text(&url).await); }); }, if copied() { "Copied" } else { "Copy" } }
+                }
             }
-            if google {
-                ol { class: "sso-steps",
-                    li { "Open " a { href: "https://console.cloud.google.com/apis/credentials", target: "_blank", rel: "noreferrer", "Google Cloud Console → APIs & Services → Credentials" } ". If asked, set up the OAuth consent screen first (" i { "Internal" } " limits sign-in to your Google Workspace)." }
-                    li { b { "Create credentials → OAuth client ID" } ", application type " b { "Web application" } "." }
-                    li { "Under " b { "Authorized redirect URIs" } ", add the callback URL below. Google needs an " code { "https://" } " address (or " code { "localhost" } ")." }
-                    li { "Copy the " b { "Client ID" } " and " b { "Client secret" } " here, turn single sign-on on and save." }
-                }
-            } else {
-                p { "Register the callback URL with your provider, then fill in what it gives you." }
+            if !google {
+                Field { label: "Issuer URL", input { value: "{f.issuer}", placeholder: "https://login.microsoftonline.com/<tenant-id>/v2.0", spellcheck: "false", oninput: move |e| { form.write().issuer = e.value(); status.set(None); } } }
             }
-            div { class: "callback-row",
-                span { "Callback URL" }
-                code { "{current.callback_url}" }
-                button { r#type: "button", class: "text-action", onclick: move |_| { let url = callback.clone(); spawn(async move { copied.set(copy_text(&url).await); }); }, if copied() { "Copied" } else { "Copy" } }
-            }
-            div { class: "model-fields",
-                if !google {
-                    label { "Issuer URL" input { value: "{f.issuer}", placeholder: "https://login.microsoftonline.com/<tenant-id>/v2.0", spellcheck: "false", oninput: move |e| { form.write().issuer = e.value(); status.set(None); } } }
-                }
-                label { "Client ID" input { value: "{f.client_id}", spellcheck: "false", oninput: move |e| { form.write().client_id = e.value(); status.set(None); } } }
-                label { "Client secret"
-                    span { class: "field-row",
-                        input { r#type: "password", value: "{f.client_secret}", placeholder: "{secret_placeholder}", autocomplete: "off", oninput: move |e| { let mut w = form.write(); w.client_secret = e.value(); w.clear_secret = false; } }
-                        if current.client_secret_set && !f.clear_secret && f.client_secret.is_empty() {
-                            button { r#type: "button", class: "text-action", onclick: move |_| form.write().clear_secret = true, "Remove" }
-                        }
-                    }
-                }
-                label { "Button label" input { value: "{f.button_label}", maxlength: "40", placeholder: if google { "Sign in with Google" } else { "Sign in with SSO" }, oninput: move |e| { form.write().button_label = e.value(); status.set(None); } } }
-                label { "Allowed email domains " small { "separated by commas, empty for any" }
-                    input { value: "{f.domains}", placeholder: if google { "your-company.com (empty: any Google account)" } else { "example.com" }, spellcheck: "false", oninput: move |e| { form.write().domains = e.value(); status.set(None); } }
-                }
-                label { class: "check-row", input { r#type: "checkbox", checked: f.auto_create, onchange: move |e| { form.write().auto_create = e.checked(); status.set(None); } } " Create an account the first time someone signs in" }
-                details { class: "advanced",
-                    summary { "Advanced" }
-                    label { "Callback URL override " small { "behind a proxy that changes the address" }
-                        input { value: "{f.redirect_uri}", placeholder: "{current.callback_url}", spellcheck: "false", oninput: move |e| { form.write().redirect_uri = e.value(); status.set(None); } }
+            Field { label: "Client ID", input { value: "{f.client_id}", spellcheck: "false", oninput: move |e| { form.write().client_id = e.value(); status.set(None); } } }
+            Field { label: "Client secret",
+                span { class: "field-row",
+                    input { r#type: "password", value: "{f.client_secret}", placeholder: "{secret_placeholder}", autocomplete: "off", oninput: move |e| { let mut w = form.write(); w.client_secret = e.value(); w.clear_secret = false; } }
+                    if current.client_secret_set && !f.clear_secret && f.client_secret.is_empty() {
+                        button { r#type: "button", class: "button", onclick: move |_| form.write().clear_secret = true, "Remove" }
                     }
                 }
             }
-            div { class: "probe-row",
+            Field { label: "Button label", input { value: "{f.button_label}", maxlength: "40", placeholder: if google { "Sign in with Google" } else { "Sign in with SSO" }, oninput: move |e| { form.write().button_label = e.value(); status.set(None); } } }
+            Field { label: "Allowed e-mail domains", hint: "Separated by commas",
+                input { value: "{f.domains}", placeholder: "Any", spellcheck: "false", oninput: move |e| { form.write().domains = e.value(); status.set(None); } }
+            }
+            Field { label: "Callback URL override", hint: "Behind a proxy that changes the address",
+                input { value: "{f.redirect_uri}", placeholder: "Not needed", spellcheck: "false", oninput: move |e| { form.write().redirect_uri = e.value(); status.set(None); } }
+            }
+            Toggle { label: "Create an account at the first sign-in", checked: f.auto_create, on_change: move |on| { form.write().auto_create = on; status.set(None); } }
+            Foot { status: status(),
                 button { r#type: "button", class: "button", onclick: test, disabled: working() || f.issuer.trim().is_empty(), "Check provider" }
-                button { r#type: "button", class: "button primary", onclick: save, disabled: working(), if working() { "Saving…" } else { "Save single sign-on" } }
-                Probe { status: status() }
+                if changed {
+                    button { r#type: "button", class: "button primary", onclick: save, disabled: working(), if working() { "Saving…" } else { "Save" } }
+                }
             }
         }
     }

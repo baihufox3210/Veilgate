@@ -488,27 +488,19 @@ pub fn Thread(
 
 /// The page before the first message of a conversation.
 #[component]
-pub fn EmptyChat(
-    ready: bool,
-    can_set_up: bool,
-    is_admin: bool,
-    on_open_models: EventHandler<()>,
-) -> Element {
+pub fn EmptyChat(ready: bool, is_admin: bool, on_open_models: EventHandler<()>) -> Element {
     rsx! {
         div { class: "greeting",
             if ready {
                 img { src: "/kiri-avatar.webp", alt: "", width: "56", height: "56" }
                 h2 { "What are you working on?" }
-            } else if can_set_up {
+            } else if is_admin {
                 h2 { "Set up a model to start chatting" }
                 p { "Any model server you run will do, such as Ollama, LM Studio or vLLM." }
                 button { r#type: "button", class: "button primary", onclick: move |_| on_open_models.call(()), "Set up models" }
             } else {
                 h2 { "No model is set up yet" }
-                p {
-                    if is_admin { "Open Veilgate on a computer to set one up. You can chat here after that." }
-                    else { "Ask an administrator to set one up. You can chat here after that." }
-                }
+                p { "Ask an administrator to set one up. You can chat here after that." }
             }
         }
     }

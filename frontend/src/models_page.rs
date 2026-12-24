@@ -4,9 +4,9 @@ use dioxus::prelude::*;
 use serde_json::{json, Value};
 
 use crate::api;
-use crate::common::Icon;
-use crate::icons;
+use crate::common::RouteMark;
 use crate::request_log::text_of;
+use crate::rows::{AddRow, Drawer, Field, Foot, Group, Row, Toggle};
 use crate::util::random_hex;
 use crate::widgets::{ErrorBox, NumberStepper, Probe, Status};
 
@@ -44,6 +44,43 @@ struct Form {
     open: Vec<String>,
     cloud_enabled: bool,
     analysis_mode: String,
+}
+
+impl Draft {
+    /// Which model this is and which machine it runs on.
+    fn summary(&self) -> String {
+        if self.model.is_empty() {
+            return "Not set up".into();
+        }
+        let host = self
+            .base_url
+            .split_once("://")
+            .map_or(self.base_url.as_str(), |(_, rest)| rest)
+            .split('/')
+            .next()
+            .unwrap_or_default();
+        let model = if host.is_empty() {
+            self.model.clone()
+        } else {
+            format!("{} on {host}", self.model)
+        };
+        if self.alias.is_empty() {
+            model
+        } else {
+            format!("{}, {model}", self.alias)
+        }
+    }
+}
+
+impl Form {
+    /// Whether anything but which models are open differs.
+    fn edited(&self, saved: &Form) -> bool {
+        let closed = |form: &Form| Form {
+            open: Vec::new(),
+            ..form.clone()
+        };
+        closed(self) != closed(saved)
+    }
 }
 
 #[derive(Clone, PartialEq, Default)]
@@ -152,16 +189,6 @@ fn connection(draft: &Draft, kind: &str) -> Value {
 }
 
 #[component]
-fn Fold(title: String, #[props(default)] hint: String, children: Element) -> Element {
-    rsx! {
-        details { class: "settings-section fold",
-            summary { h3 { "{title}" } if !hint.is_empty() { small { "{hint}" } } }
-            {children}
-        }
-    }
-}
-
-#[component]
 fn ConnectionFields(
     id: String,
     locality: String,
@@ -171,6 +198,7 @@ fn ConnectionFields(
     models: Vec<String>,
     probe: ProbeState,
     on_probe: EventHandler<&'static str>,
+    children: Element,
 ) -> Element {
     let is_cloud = locality == "cloud";
     let list_id = format!("{}-models", id.replace(':', "-"));
@@ -202,58 +230,54 @@ fn ConnectionFields(
         d.model.clone()
     };
     rsx! {
-        div { class: "model-fields",
-            label { "Base URL"
-                input { value: "{d.base_url}", oninput: move |e| { let v = e.value(); set.call(Box::new(move |x| x.base_url = v.clone())) }, placeholder: if is_cloud { "https://api.example.com/v1" } else { "http://localhost:11434/v1" }, spellcheck: "false" }
-            }
-            label { "API key"
-                span { class: "field-row",
-                    input { r#type: "password", value: "{d.api_key.clone().unwrap_or_default()}", oninput: move |e| { let v = e.value(); set.call(Box::new(move |x| x.api_key = Some(v.clone()))) }, placeholder: "{key_placeholder}", autocomplete: "off" }
-                    if d.has_key && d.api_key.as_deref() != Some("") {
-                        button { r#type: "button", class: "text-action", onclick: move |_| set.call(Box::new(|x| x.api_key = Some(String::new()))), "Remove" }
-                    }
+        Field { label: "Base URL",
+            input { value: "{d.base_url}", oninput: move |e| { let v = e.value(); set.call(Box::new(move |x| x.base_url = v.clone())) }, placeholder: if is_cloud { "https://api.example.com/v1" } else { "http://localhost:11434/v1" }, spellcheck: "false" }
+        }
+        Field { label: "API key",
+            span { class: "field-row",
+                input { r#type: "password", value: "{d.api_key.clone().unwrap_or_default()}", oninput: move |e| { let v = e.value(); set.call(Box::new(move |x| x.api_key = Some(v.clone()))) }, placeholder: "{key_placeholder}", autocomplete: "off" }
+                if d.has_key && d.api_key.as_deref() != Some("") {
+                    button { r#type: "button", class: "button", onclick: move |_| set.call(Box::new(|x| x.api_key = Some(String::new()))), "Remove" }
                 }
             }
-            label { "Model"
-                span { class: "field-row",
-                    input { value: "{d.model}", list: "{list_id}", oninput: move |e| { let v = e.value(); set.call(Box::new(move |x| x.model = v.clone())) }, placeholder: "Type or load the model name", spellcheck: "false" }
-                    button { r#type: "button", class: "button", onclick: move |_| on_probe.call("list"), disabled: !can_list, "Load models" }
-                }
-                datalist { id: "{list_id}", for model in models.iter() { option { key: "{model}", value: "{model}" } } }
+        }
+        Field { label: "Model",
+            span { class: "field-row",
+                input { value: "{d.model}", list: "{list_id}", oninput: move |e| { let v = e.value(); set.call(Box::new(move |x| x.model = v.clone())) }, placeholder: "Name on the server", spellcheck: "false" }
+                button { r#type: "button", class: "button", onclick: move |_| on_probe.call("list"), disabled: !can_list, "Load list" }
             }
-            label { "Alias " small { "optional" }
-                input { value: "{d.alias}", oninput: move |e| { let v = e.value(); set.call(Box::new(move |x| x.alias = v.clone())) }, placeholder: "{model_placeholder}" }
+            datalist { id: "{list_id}", for model in models.iter() { option { key: "{model}", value: "{model}" } } }
+        }
+        Field { label: "Shown as", hint: "Optional",
+            input { value: "{d.alias}", oninput: move |e| { let v = e.value(); set.call(Box::new(move |x| x.alias = v.clone())) }, placeholder: "{model_placeholder}" }
+        }
+        if is_main && !is_cloud {
+            Field { label: "Analysis model", hint: "Optional, a smaller one is faster",
+                input { value: "{d.analysis_model}", list: "{list_id}", oninput: move |e| { let v = e.value(); set.call(Box::new(move |x| x.analysis_model = v.clone())) }, placeholder: "{analysis_placeholder}", spellcheck: "false" }
             }
-            if is_main && !is_cloud {
-                label { "Analysis model " small { "optional, a smaller one is faster" }
-                    input { value: "{d.analysis_model}", list: "{list_id}", oninput: move |e| { let v = e.value(); set.call(Box::new(move |x| x.analysis_model = v.clone())) }, placeholder: "{analysis_placeholder}", spellcheck: "false" }
-                }
-                label { "Embedding model " small { "optional, for /v1/embeddings" }
-                    input { value: "{d.embedding_model}", list: "{list_id}", oninput: move |e| { let v = e.value(); set.call(Box::new(move |x| x.embedding_model = v.clone())) }, placeholder: "e.g. nomic-embed-text", spellcheck: "false" }
-                }
+            Field { label: "Embedding model", hint: "Optional, for /v1/embeddings",
+                input { value: "{d.embedding_model}", list: "{list_id}", oninput: move |e| { let v = e.value(); set.call(Box::new(move |x| x.embedding_model = v.clone())) }, placeholder: "e.g. nomic-embed-text", spellcheck: "false" }
             }
-            label { "Thinking"
-                select { value: "{d.think_level}", onchange: move |e| { let v = e.value(); set.call(Box::new(move |x| x.think_level = v.clone())) },
-                    for (value, label) in [("default", "Default"), ("off", "Off"), ("low", "Low"), ("medium", "Medium"), ("high", "High")] {
-                        option { key: "{value}", value, selected: d.think_level == value, "{label}" }
-                    }
-                }
-            }
-            if is_cloud {
-                div { class: "cost-row",
-                    label { "Input $ / 1M tokens"
-                        NumberStepper { value: d.input_cost.clone(), on_change: move |v: String| set.call(Box::new(move |x| x.input_cost = v.clone())), min: 0.0, decimals: 2, placeholder: "0", label: "Input price" }
-                    }
-                    label { "Output $ / 1M tokens"
-                        NumberStepper { value: d.output_cost.clone(), on_change: move |v: String| set.call(Box::new(move |x| x.output_cost = v.clone())), min: 0.0, decimals: 2, placeholder: "0", label: "Output price" }
-                    }
+        }
+        Field { label: "Thinking",
+            select { value: "{d.think_level}", onchange: move |e| { let v = e.value(); set.call(Box::new(move |x| x.think_level = v.clone())) },
+                for (value, label) in [("default", "Default"), ("off", "Off"), ("low", "Low"), ("medium", "Medium"), ("high", "High")] {
+                    option { key: "{value}", value, selected: d.think_level == value, "{label}" }
                 }
             }
-            div { class: "probe-row",
-                button { r#type: "button", class: "button", onclick: move |_| on_probe.call("test"), disabled: !can_test, if probe.working { "Testing…" } else { "Test connection" } }
-                if probe.ok == Some(true) { span { class: "probe ok", "✓ {probe.message}" } }
-                if probe.ok == Some(false) { span { class: "probe error", "{probe.message}" } }
+        }
+        if is_cloud {
+            Field { label: "Input price", hint: "For 1M tokens",
+                NumberStepper { value: d.input_cost.clone(), on_change: move |v: String| set.call(Box::new(move |x| x.input_cost = v.clone())), min: 0.0, decimals: 2, placeholder: "From the price list", label: "Input price", unit: "USD" }
             }
+            Field { label: "Output price", hint: "For 1M tokens",
+                NumberStepper { value: d.output_cost.clone(), on_change: move |v: String| set.call(Box::new(move |x| x.output_cost = v.clone())), min: 0.0, decimals: 2, placeholder: "From the price list", label: "Output price", unit: "USD" }
+            }
+        }
+        div { class: "row-actions",
+            {children}
+            button { r#type: "button", class: "button", onclick: move |_| on_probe.call("test"), disabled: !can_test, if probe.working { "Testing…" } else { "Test connection" } }
+            Probe { status: probe.ok.map(|ok| Status { ok, message: probe.message.clone() }) }
         }
     }
 }
@@ -261,6 +285,7 @@ fn ConnectionFields(
 #[component]
 pub fn ModelsPage(on_saved: EventHandler<()>) -> Element {
     let mut form = use_signal(Form::default);
+    let mut saved = use_signal(Form::default);
     let mut load_error = use_signal(String::new);
     let mut models = use_signal(HashMap::<String, Vec<String>>::new);
     let mut probes = use_signal(HashMap::<String, ProbeState>::new);
@@ -270,18 +295,21 @@ pub fn ModelsPage(on_saved: EventHandler<()>) -> Element {
     use_hook(move || {
         spawn(async move {
             match api::load::<Value>("/v1/veilgate/models").await {
-                Ok(response) => apply(&mut form.write(), &response),
+                Ok(response) => {
+                    apply(&mut form.write(), &response);
+                    saved.set(form.peek().clone());
+                }
                 Err(e) => load_error.set(e),
             }
         });
     });
 
     if !load_error().is_empty() {
-        return rsx! { div { class: "settings-section first", ErrorBox { message: load_error() } } };
+        return rsx! { ErrorBox { message: load_error() } };
     }
     let current = form();
     if !current.loaded {
-        return rsx! { div { class: "settings-section first", p { "Loading…" } } };
+        return rsx! {};
     }
     let read_only = current.source == "routing_file";
     let mut ids: Vec<String> = vec!["local".into(), "cloud".into()];
@@ -346,7 +374,7 @@ pub fn ModelsPage(on_saved: EventHandler<()>) -> Element {
                             working: false,
                             ok: Some(true),
                             message: format!(
-                                "{} models found; pick one in the Model field",
+                                "{} models found, pick one in the Model field",
                                 list.len()
                             ),
                         },
@@ -405,6 +433,7 @@ pub fn ModelsPage(on_saved: EventHandler<()>) -> Element {
             match api::call_json::<Value>("PUT", "/v1/veilgate/models", Some(body)).await {
                 Ok(response) => {
                     apply(&mut form.write(), &response);
+                    saved.set(form.peek().clone());
                     save_state.set(Status::ok("Saved"));
                     on_saved.call(());
                 }
@@ -423,120 +452,140 @@ pub fn ModelsPage(on_saved: EventHandler<()>) -> Element {
     } else {
         None
     };
+    let changed = current.edited(&saved());
     rsx! {
-        fieldset { class: "models-page", disabled: read_only,
-            if let Some(note) = note { p { class: "models-note", "{note}" } }
-            if read_only { p { class: "models-note", "Set in the ROUTING_CONFIG file." } }
-            div { class: "settings-section first",
-                h3 { "Models" }
-                div { class: "rule-list",
-                    for id in ordered.clone() {
-                        {
-                            let extra = current.extras.iter().find(|e| e.id == id).cloned();
-                            let locality = if id == "cloud" { "cloud".to_string() } else { extra.as_ref().map_or("local".to_string(), |e| e.locality.clone()) };
-                            let draft = if id == "local" { current.local.clone() } else if id == "cloud" { current.cloud.clone() } else { extra.as_ref().map(|e| e.draft.clone()).unwrap_or_default() };
-                            let title = match &extra {
-                                Some(e) if !e.name.is_empty() => e.name.clone(),
-                                Some(_) => "Unnamed model".to_string(),
-                                None if id == "local" => "Local model".to_string(),
-                                None => "Cloud model".to_string(),
-                            };
-                            let expanded = read_only || current.open.contains(&id);
-                            let position = ordered.iter().position(|n| *n == id).unwrap_or(0);
-                            let probe_key = if extra.is_some() { format!("extra:{id}") } else { id.clone() };
-                            let subtitle = if !draft.alias.is_empty() { draft.alias.clone() } else if !draft.model.is_empty() { draft.model.clone() } else { "Not set up".to_string() };
-                            let move_id = id.clone();
-                            let toggle_id = id.clone();
-                            let move_order = ordered.clone();
-                            let move_order_down = ordered.clone();
-                            let move_id_down = id.clone();
-                            rsx! {
-                                div { key: "{id}", class: "rule-card model-card",
-                                    div { class: "model-head",
-                                        button { r#type: "button", class: "icon-button", disabled: position == 0, "aria-label": "Move {title} up", title: "Move up",
-                                            onclick: move |_| { let mut next = move_order.clone(); next.swap(position, position - 1); let _ = &move_id; form.write().order = next; }, "↑" }
-                                        button { r#type: "button", class: "icon-button", disabled: position + 1 >= ordered.len(), "aria-label": "Move {title} down", title: "Move down",
-                                            onclick: move |_| { let mut next = move_order_down.clone(); next.swap(position, position + 1); let _ = &move_id_down; form.write().order = next; }, "↓" }
-                                        button { r#type: "button", class: "model-toggle", "aria-expanded": "{expanded}", onclick: move |_| { let open = toggled(&form.peek().open, &toggle_id); form.write().open = open; },
-                                            b { "{title}" }
-                                            span { class: "model-badge {locality}", if locality == "local" { "Local" } else { "Cloud" } }
-                                            small { "{subtitle}" }
-                                            Icon { d: icons::CHEVRON }
-                                        }
-                                        if id == "cloud" {
-                                            label { class: "switch",
-                                                input { r#type: "checkbox", checked: current.cloud_enabled, onchange: move |e| form.write().cloud_enabled = e.checked() }
-                                                span { "aria-hidden": "true" }
-                                                if current.cloud_enabled { "On" } else { "Off" }
+        fieldset { disabled: read_only,
+            if let Some(note) = note { p { class: "note", "{note}" } }
+            if read_only { p { class: "note", "Set in the ROUTING_CONFIG file." } }
+            Group { title: "Models",
+                for id in ordered.clone() {
+                    {
+                        let extra = current.extras.iter().find(|e| e.id == id).cloned();
+                        let locality = if id == "cloud" { "cloud".to_string() } else { extra.as_ref().map_or("local".to_string(), |e| e.locality.clone()) };
+                        let draft = if id == "local" { current.local.clone() } else if id == "cloud" { current.cloud.clone() } else { extra.as_ref().map(|e| e.draft.clone()).unwrap_or_default() };
+                        let title = match &extra {
+                            Some(e) if !e.name.is_empty() => e.name.clone(),
+                            Some(_) => "Unnamed model".to_string(),
+                            None if id == "local" => "Local model".to_string(),
+                            None => "Cloud model".to_string(),
+                        };
+                        let expanded = read_only || current.open.contains(&id);
+                        let position = ordered.iter().position(|n| *n == id).unwrap_or(0);
+                        let probe_key = if extra.is_some() { format!("extra:{id}") } else { id.clone() };
+                        let off = id == "cloud" && !current.cloud_enabled;
+                        let state = if off { "Off" } else if locality == "local" { "Local" } else { "Cloud" };
+                        let toggle_id = id.clone();
+                        let (up, down) = (ordered.clone(), ordered.clone());
+                        rsx! {
+                            Drawer { key: "{id}", title, hint: draft.summary(), more: state, dim: off,
+                                lead: rsx! { RouteMark { route: locality.clone() } },
+                                open: expanded,
+                                on_toggle: move |()| { let open = toggled(&form.peek().open, &toggle_id); form.write().open = open; },
+                                if let Some(extra) = extra.clone() {
+                                    Field { label: "Name",
+                                        input { value: "{extra.name}", placeholder: "e.g. Code model", maxlength: "60",
+                                            oninput: { let id = extra.id.clone(); move |e| { let v = e.value(); if let Some(x) = form.write().extras.iter_mut().find(|x| x.id == id) { x.name = v; } } } }
+                                    }
+                                    Row { label: "Runs",
+                                        div { class: "segmented", role: "radiogroup", "aria-label": "Where it runs",
+                                            for value in ["local", "cloud"] {
+                                                button { r#type: "button", key: "{value}", role: "radio", "aria-checked": "{extra.locality == value}", class: if extra.locality == value { "selected" },
+                                                    onclick: { let id = extra.id.clone(); move |_| { if let Some(x) = form.write().extras.iter_mut().find(|x| x.id == id) { x.locality = value.to_string(); } } },
+                                                    if value == "local" { "Local" } else { "Cloud" } }
                                             }
                                         }
                                     }
-                                    if expanded {
-                                        if let Some(extra) = extra.clone() {
-                                            div { class: "rule-head",
-                                                input { value: "{extra.name}", placeholder: "Name, e.g. Code model", "aria-label": "Model name", maxlength: "60",
-                                                    oninput: { let id = extra.id.clone(); move |e| { let v = e.value(); if let Some(x) = form.write().extras.iter_mut().find(|x| x.id == id) { x.name = v; } } } }
-                                                div { class: "segmented", role: "radiogroup", "aria-label": "Where it runs",
-                                                    for value in ["local", "cloud"] {
-                                                        button { r#type: "button", key: "{value}", role: "radio", class: if extra.locality == value { "selected" } else { "" },
-                                                            onclick: { let id = extra.id.clone(); move |_| { if let Some(x) = form.write().extras.iter_mut().find(|x| x.id == id) { x.locality = value.to_string(); } } },
-                                                            if value == "local" { "Local" } else { "Cloud" } }
-                                                    }
-                                                }
-                                                button { r#type: "button", class: "text-action",
-                                                    onclick: { let id = extra.id.clone(); move |_| { let mut f = form.write(); f.extras.retain(|x| x.id != id); } }, "Remove" }
-                                            }
+                                }
+                                ConnectionFields {
+                                    id: probe_key.clone(),
+                                    locality: locality.clone(),
+                                    is_main: extra.is_none(),
+                                    draft: draft.clone(),
+                                    on_change: {
+                                        let id = id.clone();
+                                        move |next: Draft| {
+                                            let mut f = form.write();
+                                            if id == "local" { f.local = next; } else if id == "cloud" { f.cloud = next; } else if let Some(x) = f.extras.iter_mut().find(|x| x.id == id) { x.draft = next; }
                                         }
-                                        ConnectionFields {
-                                            id: probe_key.clone(),
-                                            locality: locality.clone(),
-                                            is_main: extra.is_none(),
-                                            draft: draft.clone(),
-                                            on_change: {
-                                                let id = id.clone();
-                                                move |next: Draft| {
-                                                    let mut f = form.write();
-                                                    if id == "local" { f.local = next; } else if id == "cloud" { f.cloud = next; } else if let Some(x) = f.extras.iter_mut().find(|x| x.id == id) { x.draft = next; }
-                                                }
-                                            },
-                                            models: models().get(&probe_key).cloned().unwrap_or_default(),
-                                            probe: probes().get(&probe_key).cloned().unwrap_or_default(),
-                                            on_probe: { let key = probe_key.clone(); move |kind| probe_for.call((key.clone(), kind)) },
-                                        }
+                                    },
+                                    models: models().get(&probe_key).cloned().unwrap_or_default(),
+                                    probe: probes().get(&probe_key).cloned().unwrap_or_default(),
+                                    on_probe: { let key = probe_key.clone(); move |kind| probe_for.call((key.clone(), kind)) },
+                                    button { r#type: "button", class: "button", disabled: position == 0,
+                                        onclick: move |_| { let mut next = up.clone(); next.swap(position, position - 1); form.write().order = next; }, "Move up" }
+                                    button { r#type: "button", class: "button", disabled: position + 1 >= ordered.len(),
+                                        onclick: move |_| { let mut next = down.clone(); next.swap(position, position + 1); form.write().order = next; }, "Move down" }
+                                    if let Some(extra) = extra {
+                                        button { r#type: "button", class: "button", onclick: move |_| form.write().extras.retain(|x| x.id != extra.id), "Remove" }
                                     }
                                 }
                             }
                         }
                     }
                 }
-                button { r#type: "button", class: "button add-rule", onclick: move |_| {
-                    let id = format!("m{}", random_hex(4));
-                    let mut f = form.write();
-                    f.extras.push(Extra { id: id.clone(), name: String::new(), locality: "cloud".into(), draft: Draft { think_level: "default".into(), ..Default::default() } });
-                    let mut order = ordered.clone();
-                    order.push(id.clone());
-                    f.order = order;
-                    f.open.push(id);
-                }, "+ Add a model" }
+                if !read_only {
+                    AddRow { label: "Add a model", on_add: move |()| {
+                        let id = format!("m{}", random_hex(4));
+                        let mut f = form.write();
+                        f.extras.push(Extra { id: id.clone(), name: String::new(), locality: "cloud".into(), draft: Draft { think_level: "default".into(), ..Default::default() } });
+                        let mut order = ordered.clone();
+                        order.push(id.clone());
+                        f.order = order;
+                        f.open.push(id);
+                    } }
+                }
             }
-            Fold { title: "Request analysis", hint: if current.analysis_mode == "hybrid" { "Fast" } else { "Thorough" },
-                div { class: "mode-options", role: "radiogroup", "aria-label": "How requests are analyzed",
-                    label { class: if current.analysis_mode == "hybrid" { "selected" } else { "" },
-                        input { r#type: "radio", name: "analysis-mode", checked: current.analysis_mode == "hybrid", onchange: move |_| form.write().analysis_mode = "hybrid".into() }
-                        span { b { "Fast" } small { "Built-in rules, when the cloud is out of the question" } }
-                    }
-                    label { class: if current.analysis_mode == "llm" { "selected" } else { "" },
-                        input { r#type: "radio", name: "analysis-mode", checked: current.analysis_mode == "llm", onchange: move |_| form.write().analysis_mode = "llm".into() }
-                        span { b { "Thorough" } small { "The local model checks every message" } }
+            Group { title: "Routing",
+                Toggle { label: "Use the cloud model", hint: "Off, every message stays on your server", checked: current.cloud_enabled, disabled: read_only, on_change: move |on| form.write().cloud_enabled = on }
+                for (mode, label, hint) in [
+                    ("hybrid", "Fast analysis", "Built-in rules decide whenever the cloud is out of the question"),
+                    ("llm", "Thorough analysis", "The local model checks every message"),
+                ] {
+                    label { key: "{mode}", class: "row toggle",
+                        span { class: "row-text", b { "{label}" } small { "{hint}" } }
+                        input { r#type: "radio", name: "analysis-mode", checked: current.analysis_mode == mode, onchange: move |_| form.write().analysis_mode = mode.into() }
                     }
                 }
             }
-            if !read_only {
-                div { class: "models-save",
-                    Probe { status: save_state() }
-                    button { r#type: "button", class: "button primary", onclick: save, disabled: saving(), if saving() { "Saving…" } else { "Save models" } }
+            if changed || save_state().is_some() {
+                div { class: "save-bar",
+                    Foot { status: save_state().filter(|s| !(changed && s.ok)),
+                        if changed {
+                            button { r#type: "button", class: "button", onclick: move |_| { let mut back = saved.peek().clone(); back.open = form.peek().open.clone(); form.set(back); save_state.set(None); }, "Undo" }
+                            button { r#type: "button", class: "button primary", onclick: save, disabled: saving(), if saving() { "Saving…" } else { "Save models" } }
+                        }
+                    }
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_model_says_which_and_where() {
+        let mut draft = Draft::default();
+        assert_eq!(draft.summary(), "Not set up");
+        draft.model = "qwen2.5:7b".into();
+        draft.base_url = "http://192.168.1.4:11434/v1".into();
+        assert_eq!(draft.summary(), "qwen2.5:7b on 192.168.1.4:11434");
+        draft.alias = "House model".into();
+        assert_eq!(
+            draft.summary(),
+            "House model, qwen2.5:7b on 192.168.1.4:11434"
+        );
+    }
+
+    #[test]
+    fn opening_a_model_is_not_a_change() {
+        let saved = Form::default();
+        let mut form = saved.clone();
+        form.open.push("local".into());
+        assert!(!form.edited(&saved));
+        form.cloud_enabled = true;
+        assert!(form.edited(&saved));
     }
 }
