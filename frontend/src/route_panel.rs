@@ -134,7 +134,7 @@ fn outcome(phase: Phase, route: &RouteInfo, selection: &str) -> (&'static str, S
         (_, Phase::Failed, _) => ("Not answered", String::new()),
         (_, _, "local") => ("Stays on your server", String::new()),
         (_, _, "cloud") => ("Goes to the cloud", String::new()),
-        _ => ("Local or cloud", "Chosen after the check".into()),
+        _ => ("Local or cloud", String::new()),
     }
 }
 

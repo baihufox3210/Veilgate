@@ -343,7 +343,6 @@ pub struct UsageStats {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ToolOption {
     pub name: String,
-    pub description: String,
     pub group: &'static str,
 }
 

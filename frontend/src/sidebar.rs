@@ -6,6 +6,7 @@ use crate::api::User;
 use crate::common::{Avatar, Brand, Icon, SelectionBar, Spinner};
 use crate::device::use_phone;
 use crate::icons;
+use crate::motion::use_glide;
 use crate::selection::Selection;
 use crate::store::Store;
 use crate::types::{Conversation, SyncStatus};
@@ -108,6 +109,7 @@ pub fn Sidebar(
         .iter()
         .flat_map(|(_, items)| items.iter().map(|c| c.id.clone()))
         .collect();
+    use_glide(".history :is(h2,.chat-row)", order.clone());
     // Only what is listed counts, so a search never deletes hidden chats.
     let picking = picked();
     let chosen = picking
@@ -189,7 +191,7 @@ pub fn Sidebar(
                             onkeydown: move |event| if event.key() == Key::Escape && !query.peek().is_empty() { event.prevent_default(); query.set(String::new()); },
                         }
                     }
-                    button { r#type: "button", class: "icon-button", class: if picking.is_some() { "on" }, disabled: busy, "aria-pressed": "{picking.is_some()}", "aria-label": "Select chats", title: "Pick chats to delete",
+                    button { r#type: "button", class: "icon-button", class: if picking.is_some() { "on" }, disabled: busy, "aria-pressed": "{picking.is_some()}", "aria-label": "Select chats", title: "Select chats",
                         onclick: move |_| { let next = if picked().is_some() { None } else { Some(Selection::default()) }; picked.set(next); },
                         Icon { d: icons::SELECT }
                     }
@@ -207,8 +209,7 @@ pub fn Sidebar(
                     section { key: "{label}", "aria-label": "{label}",
                         h2 { "{label}" }
                         ul {
-                            for conversation in items {
-                                {
+                            {items.into_iter().map(|conversation| {
                                     let id = conversation.id.clone();
                                     let title = conversation.title.clone();
                                     let active = active_id.as_ref() == Some(&id);
@@ -242,8 +243,7 @@ pub fn Sidebar(
                                             }
                                         }
                                     }
-                                }
-                            }
+                                })}
                         }
                     }
                 }

@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use crate::api::{self, AuthStatus, User};
 use crate::common::{Avatar, Icon};
 use crate::icons;
-use crate::rows::{Drawer, Field, Foot, Group, Row};
+use crate::rows::{Drawer, Field, Foot, Group, Row, RowText};
 use crate::util::{click_element, confirm, format_with, object_url, revoke_object_url};
 use crate::widgets::{ErrorBox, Probe, Status};
 
@@ -73,17 +73,11 @@ fn SsoRow(user: User, on_user_change: EventHandler<User>) -> Element {
     };
 
     let name = if google { "Google" } else { "Single sign-on" };
-    let hint = if !user.sso {
-        String::new()
-    } else if !user.has_password {
-        "Set a password before you unlink it.".to_string()
-    } else {
-        user.email.clone().unwrap_or_default()
-    };
     rsx! {
-        Row { label: name, hint,
+        Row { label: name,
             Probe { status: state() }
             if user.sso {
+                if !user.has_password { span { "Needs a password first" } }
                 button { r#type: "button", class: "button", onclick: unlink, disabled: working() || !user.has_password, "Unlink" }
             } else if sso().is_some() {
                 button { r#type: "button", class: "button", onclick: link, disabled: working(), if working() { "Opening…" } else { "Link" } }
@@ -141,15 +135,15 @@ fn PasswordRow(has_password: bool, on_password_set: EventHandler<()>) -> Element
     };
 
     rsx! {
-        Drawer { title: "Password", value: if has_password { "Set" } else { "Not set" }, open: open(), on_toggle: move |()| open.toggle(),
+        Drawer { title: "Password", value: if has_password { "" } else { "Not set" }, open: open(), on_toggle: move |()| open.toggle(),
             form { onsubmit: submit,
                 if has_password {
                     Field { label: "Current password",
                         input { r#type: "password", value: "{current}", oninput: move |e| current.set(e.value()), autocomplete: "current-password", required: true }
                     }
                 }
-                Field { label: "New password", hint: "8 characters or more",
-                    input { r#type: "password", value: "{next}", oninput: move |e| next.set(e.value()), autocomplete: "new-password", required: true }
+                Field { label: "New password",
+                    input { r#type: "password", value: "{next}", placeholder: "At least 8 characters", oninput: move |e| next.set(e.value()), autocomplete: "new-password", required: true }
                 }
                 Field { label: "New password again",
                     input { r#type: "password", value: "{confirm_password}", oninput: move |e| confirm_password.set(e.value()), autocomplete: "new-password", required: true }
@@ -221,20 +215,7 @@ pub fn AccountPage(
         });
     };
 
-    let role = if user.is_admin {
-        "Administrator"
-    } else {
-        "Member"
-    };
     let has_avatar = user.avatar.as_ref().is_some_and(|a| !a.is_empty());
-    let delete_note = format!(
-        "Your chats and usage records go with it. This cannot be undone.{}",
-        if user.is_admin {
-            " Without another administrator, the oldest account becomes one."
-        } else {
-            ""
-        }
-    );
     let confirm_label = if has_password {
         "Your password".to_string()
     } else {
@@ -248,7 +229,7 @@ pub fn AccountPage(
                     Avatar { user: user.clone(), class: "large" }
                     span { class: "avatar-edit", "aria-hidden": "true", Icon { d: icons::EDIT } }
                 }
-                span { class: "row-text", b { "{user.username}" } small { "{role}" } }
+                RowText { label: user.username.clone(), badge: if user.is_admin { "Admin" } else { "" } }
                 if has_avatar { button { r#type: "button", class: "button", onclick: move |_| save_avatar.call(None), disabled: saving(), "Remove picture" } }
                 input {
                     id: "avatar-file",
@@ -276,16 +257,15 @@ pub fn AccountPage(
             }
         }
         if cropping().is_none() { ErrorBox { message: avatar_error() } }
-        Group { title: "Signing in",
+        Group { label: "Signing in",
             SsoRow { user: user.clone(), on_user_change }
             PasswordRow { has_password: user.has_password, on_password_set: { let user = user.clone(); move |()| on_user_change.call(User { has_password: true, ..user.clone() }) } }
-            Row { label: "This browser",
-                button { class: "button", r#type: "button", onclick: move |_| on_sign_out.call(()), "Sign out" }
-            }
+            button { r#type: "button", class: "row", onclick: move |_| on_sign_out.call(()), RowText { label: "Sign out" } }
         }
         Group {
-            Drawer { title: "Delete account", hint: delete_note, open: deleting(), on_toggle: move |()| { deleting.toggle(); delete_password.set(String::new()); },
+            Drawer { title: "Delete account", open: deleting(), on_toggle: move |()| { deleting.toggle(); delete_password.set(String::new()); },
                 form { onsubmit: delete_account,
+                    p { class: "row", "Your chats go with it. This cannot be undone." }
                     Field { label: confirm_label,
                         input { r#type: if has_password { "password" } else { "text" }, value: "{delete_password}", autocomplete: "off", spellcheck: "false", autofocus: true, oninput: move |e| delete_password.set(e.value()) }
                     }

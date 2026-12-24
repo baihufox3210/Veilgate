@@ -99,11 +99,7 @@ pub fn ShareDialog(
                     let created = share().flatten().is_none();
                     visibility.set(saved.visibility.clone());
                     share.set(Some(Some(saved)));
-                    link_status.set(Status::ok(if created {
-                        "Created. It shows the chat as it is now."
-                    } else {
-                        "Updated"
-                    }));
+                    link_status.set(Status::ok(if created { "Created" } else { "Updated" }));
                 }
                 Err(e) => link_status.set(Status::err(e)),
             }
@@ -124,7 +120,7 @@ pub fn ShareDialog(
             {
                 Ok(_) => {
                     share.set(Some(None));
-                    link_status.set(Status::ok("The link no longer works."));
+                    link_status.set(Status::ok("Stopped sharing"));
                 }
                 Err(e) => link_status.set(Status::err(e)),
             }
@@ -177,7 +173,7 @@ pub fn ShareDialog(
                 {
                     Ok(_) => {
                         names.set(String::new());
-                        chat_status.set(Status::ok("Members updated."));
+                        chat_status.set(Status::ok("Updated"));
                         on_membership_changed.call(());
                     }
                     Err(e) => chat_status.set(Status::err(e)),
@@ -190,11 +186,6 @@ pub fn ShareDialog(
     let vis = visibility();
     let busy = working();
     let has_turns = !conversation.turns.is_empty();
-    let intro = match &shared {
-        Some(s) if owner => String::new(),
-        Some(s) => format!("Shared by {}", s.owner),
-        None => String::new(),
-    };
 
     rsx! {
         Modal { on_close,
@@ -203,15 +194,14 @@ pub fn ShareDialog(
                     h2 { id: "share-title", "Share “{conversation.title}”" }
                     button { r#type: "button", class: "icon-button", onclick: move |_| on_close.call(()), "aria-label": "Close", title: "Close", Icon { d: icons::CLOSE } }
                 }
-                Group { title: "Share a link",
+                Group { title: "Link",
                     div { class: "block",
                         div { class: "segmented share-visibility", role: "radiogroup", "aria-label": "Who can open the link",
                             button { r#type: "button", role: "radio", "aria-checked": "{vis == \"accounts\"}", class: if vis == "accounts" { "selected" },
-                                onclick: move |_| { visibility.set("accounts".into()); if share().flatten().is_some() { save_link.call(Some("accounts".into())); } }, "People signed in here" }
+                                onclick: move |_| { visibility.set("accounts".into()); if share().flatten().is_some() { save_link.call(Some("accounts".into())); } }, "Signed-in people" }
                             button { r#type: "button", role: "radio", "aria-checked": "{vis == \"public\"}", class: if vis == "public" { "selected" },
-                                onclick: move |_| { visibility.set("public".into()); if share().flatten().is_some() { save_link.call(Some("public".into())); } }, "Anyone with the link" }
+                                onclick: move |_| { visibility.set("public".into()); if share().flatten().is_some() { save_link.call(Some("public".into())); } }, "Anyone" }
                         }
-                        if vis == "public" { small { "No sign-in needed. Check for personal data first." } }
                     }
                     if let Some(Some(current)) = share() {
                         {
@@ -236,12 +226,11 @@ pub fn ShareDialog(
                         }
                     }
                 }
-                Group { title: "Chat together",
+                Group { title: "People in this chat",
                     if let Some(info) = shared.clone() {
-                        if !intro.is_empty() { p { class: "row", "{intro}" } }
                         for name in info.members.iter() {
                             Row { key: "{name}", label: name.clone(),
-                                hint: match (*name == info.owner, name.to_lowercase() == user.username.to_lowercase()) { (true, true) => "Owner, you", (true, false) => "Owner", (false, true) => "You", _ => "" },
+                                badge: if *name == info.owner { "Owner" } else { "" },
                                 if owner && *name != info.owner {
                                     button { r#type: "button", class: "button", disabled: busy, onclick: { let name = name.clone(); move |_| change_members.call(json!({"remove": [name.clone()]})) }, "Remove" }
                                 }
@@ -249,15 +238,14 @@ pub fn ShareDialog(
                         }
                         if owner {
                             div { class: "block field-row",
-                                input { value: "{names}", placeholder: "Usernames, separated by commas", "aria-label": "Usernames to add", oninput: move |e| names.set(e.value()) }
+                                input { value: "{names}", placeholder: "Usernames, e.g. alex, sam", "aria-label": "Usernames to add", oninput: move |e| names.set(e.value()) }
                                 button { r#type: "button", class: "button", disabled: busy || names().trim().is_empty(), onclick: move |_| change_members.call(json!({"add": parse_names(&names())})), "Add" }
                             }
                         }
                     } else {
-                        p { class: "row", "They can read it all and keep chatting in it." }
                         div { class: "block field-row",
-                            input { value: "{names}", placeholder: "Usernames, separated by commas", "aria-label": "Usernames to invite", oninput: move |e| names.set(e.value()) }
-                            button { r#type: "button", class: "button primary", onclick: start_chat, disabled: busy || names().trim().is_empty(), "Start" }
+                            input { value: "{names}", placeholder: "Usernames, e.g. alex, sam", "aria-label": "Usernames to invite", oninput: move |e| names.set(e.value()) }
+                            button { r#type: "button", class: "button primary", onclick: start_chat, disabled: busy || names().trim().is_empty(), "Add" }
                         }
                     }
                     if chat_status().is_some() { Foot { status: chat_status() } }

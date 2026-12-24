@@ -1,6 +1,7 @@
 //! The settings. On a wide screen the pages are listed beside the one that is
-//! open. On a phone the list comes first and says how each page stands, so
-//! most questions are answered without opening one.
+//! open. On a phone the list comes first.
+
+use std::{cell::Cell, rc::Rc};
 
 use dioxus::prelude::*;
 use serde_json::{json, Value};
@@ -13,6 +14,7 @@ use crate::device::use_phone;
 use crate::icons;
 use crate::keys_page::ApiKeysPage;
 use crate::models_page::ModelsPage;
+use crate::motion::leave;
 use crate::pages::Pages;
 use crate::pricing_page::PricingPage;
 use crate::privacy_page::PrivacyPage;
@@ -21,8 +23,8 @@ use crate::theme::{self, Theme};
 use crate::tools_page::ToolsPage;
 use crate::types::SettingsPage;
 use crate::users_page::{SignInPage, UsersPage};
-use crate::util::revoke_object_url;
-use crate::widgets::{usd, PromptEditor, RedactionSettings};
+use crate::util::{document, revoke_object_url};
+use crate::widgets::{PromptEditor, RedactionSettings};
 
 const AVATAR_SIZE: u32 = 160;
 
@@ -40,159 +42,6 @@ fn page_icon(page: SettingsPage) -> &'static str {
     }
 }
 
-/// One text out of every object in a list.
-fn each(list: &Value, key: &str) -> Vec<String> {
-    list.as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|item| item[key].as_str())
-        .filter(|text| !text.is_empty())
-        .map(String::from)
-        .collect()
-}
-
-fn or_none(names: Vec<String>, none: &str) -> String {
-    if names.is_empty() {
-        none.to_string()
-    } else {
-        names.join(", ")
-    }
-}
-
-fn models_line(config: &Value) -> String {
-    let name = |model: &Value| {
-        ["alias", "model"]
-            .iter()
-            .filter_map(|key| model[*key].as_str())
-            .find(|text| !text.is_empty())
-            .map(String::from)
-    };
-    let cloud = config["cloud_enabled"].as_bool().unwrap_or(false);
-    let extras = config["extra"].as_array().into_iter().flatten();
-    let names = [
-        name(&config["local"]),
-        name(&config["cloud"]).filter(|_| cloud),
-    ];
-    or_none(
-        names
-            .into_iter()
-            .chain(extras.map(name))
-            .flatten()
-            .collect(),
-        "Not set up",
-    )
-}
-
-fn sign_in_line(open: bool, sso: &Value) -> String {
-    let ways = match (sso["enabled"].as_bool(), sso["provider"].as_str()) {
-        (Some(true), Some("google")) => "Password and Google",
-        (Some(true), _) => "Password and single sign-on",
-        _ => "Password",
-    };
-    let door = if open {
-        "anyone can sign up"
-    } else {
-        "closed to new people"
-    };
-    format!("{ways}, {door}")
-}
-
-/// How a page stands, in one line.
-async fn standing(page: SettingsPage, signed_in: bool) -> Result<String, String> {
-    let get = |path: &'static str| api::load::<Value>(path);
-    Ok(match page {
-        SettingsPage::General => {
-            let theme = format!("{} theme", theme::load().label());
-            if !signed_in {
-                return Ok(theme);
-            }
-            let body = get("/v1/veilgate/privacy/redaction").await?;
-            let count = |key: &str| body[key].as_array().map_or(0, Vec::len);
-            let (all, off) = (count("types"), count("off"));
-            if off == 0 {
-                format!("{theme}, all personal data masked")
-            } else {
-                format!("{theme}, {} of {all} kinds of data masked", all - off)
-            }
-        }
-        SettingsPage::Tools => {
-            let body = get("/v1/veilgate/tools").await?;
-            if body["enabled"] == json!(false) {
-                return Ok("Turned off".into());
-            }
-            let names = ["agents", "tools", "mcp", "builtin"]
-                .iter()
-                .flat_map(|kind| each(&body[*kind], "name"))
-                .collect();
-            or_none(names, "None")
-        }
-        SettingsPage::Users => {
-            let body = get("/v1/veilgate/users").await?;
-            let people = body["data"].as_array().cloned().unwrap_or_default();
-            let cost = people
-                .iter()
-                .filter_map(|p| p["month_cost_usd"].as_f64())
-                .sum();
-            let word = if people.len() == 1 {
-                "person"
-            } else {
-                "people"
-            };
-            format!("{} {word}, {} this month", people.len(), usd(cost))
-        }
-        SettingsPage::SignIn => {
-            let settings = get("/v1/veilgate/settings").await?;
-            let sso = get("/v1/veilgate/sso").await?;
-            sign_in_line(
-                settings["allow_registration"].as_bool().unwrap_or(false),
-                &sso,
-            )
-        }
-        SettingsPage::Prompt => {
-            let body = get("/v1/veilgate/system-prompt").await?;
-            let text = body["text"].as_str().unwrap_or("").trim().to_string();
-            or_none(
-                Some(text).filter(|t| !t.is_empty()).into_iter().collect(),
-                "None",
-            )
-        }
-        SettingsPage::Models => models_line(&get("/v1/veilgate/models").await?["config"]),
-        SettingsPage::Privacy => {
-            let body = get("/v1/veilgate/privacy").await?;
-            let count = body["rules"].as_array().map_or(0, Vec::len);
-            match count {
-                0 => "No terms of your own".into(),
-                _ => or_none(each(&body["rules"], "name"), "Your own terms"),
-            }
-        }
-        SettingsPage::Keys => {
-            let body = get("/v1/veilgate/keys").await?;
-            let active = body["data"].as_array().into_iter().flatten();
-            let active: Vec<Value> = active
-                .filter(|k| k["revoked_at"].is_null())
-                .cloned()
-                .collect();
-            or_none(each(&json!(active), "name"), "None yet")
-        }
-        SettingsPage::Index | SettingsPage::Account => String::new(),
-    })
-}
-
-#[component]
-fn PageRow(page: SettingsPage, signed_in: bool, on_open: EventHandler<SettingsPage>) -> Element {
-    let mut line = use_signal(String::new);
-    use_hook(move || {
-        spawn(async move { line.set(standing(page, signed_in).await.unwrap_or_default()) });
-    });
-    rsx! {
-        button { r#type: "button", class: "row link", onclick: move |_| on_open.call(page),
-            Icon { d: page_icon(page) }
-            span { class: "row-text", b { "{page.label()}" } small { "{line}" } }
-            Icon { d: icons::CHEVRON }
-        }
-    }
-}
-
 /// The list of pages on a phone.
 #[component]
 fn Index(
@@ -200,13 +49,12 @@ fn Index(
     groups: Vec<(&'static str, Vec<SettingsPage>)>,
     on_open: EventHandler<SettingsPage>,
 ) -> Element {
-    let signed_in = user.is_some();
     rsx! {
         if let Some(user) = user {
             Group {
                 button { r#type: "button", class: "row link", onclick: move |_| on_open.call(SettingsPage::Account),
                     Avatar { user: user.clone() }
-                    span { class: "row-text", b { "{user.username}" } small { if user.is_admin { "Administrator" } else { "Member" } } }
+                    span { class: "row-text", b { "{user.username}" } }
                     Icon { d: icons::CHEVRON }
                 }
             }
@@ -214,7 +62,11 @@ fn Index(
         for (title, pages) in groups {
             Group { key: "{title}", title: if title == "Admin" { title } else { "" },
                 for page in pages.into_iter().filter(|p| *p != SettingsPage::Account) {
-                    PageRow { key: "{page.label()}", page, signed_in, on_open }
+                    button { r#type: "button", key: "{page.label()}", class: "row link", onclick: move |_| on_open.call(page),
+                        Icon { d: page_icon(page) }
+                        span { class: "row-text", b { "{page.label()}" } }
+                        Icon { d: icons::CHEVRON }
+                    }
                 }
             }
         }
@@ -280,6 +132,20 @@ pub fn Settings(
         _ => SettingsPage::General,
     };
     let at_index = current == SettingsPage::Index;
+    // One page goes as the next one comes, and the list of pages comes back
+    // from the other side.
+    let before = use_hook(|| Rc::new(Cell::new(None::<SettingsPage>)));
+    let left = before
+        .replace(Some(current))
+        .filter(|page| *page != current);
+    let mut back = use_hook(|| CopyValue::new(false));
+    if left.is_some() {
+        back.set(at_index);
+        if let Ok(Some(page)) = document().query_selector(".settings .settings-page") {
+            leave(&page, if at_index { "to-right" } else { "" });
+        }
+    }
+    let back = back();
 
     rsx! {
         if !phone {
@@ -309,31 +175,34 @@ pub fn Settings(
                     button { r#type: "button", class: "icon-button", onclick: move |_| pages.close(), "aria-label": "Close settings", Icon { d: icons::CLOSE } }
                 }
             }
-            div { class: "settings-page", key: "{current.label()}",
-                if !phone { h1 { "{current.label()}" } }
-                match (current, user.clone()) {
-                    (SettingsPage::Index, account) => rsx! { Index { user: account, groups, on_open: move |item| pages.go(item) } },
-                    (SettingsPage::General, account) => rsx! {
-                        Group { ThemeRow {} }
-                        if account.is_some() {
-                            PromptEditor { title: "Custom instructions", path: "/v1/veilgate/auth/me/instructions", max_length: 4000, placeholder: "For example: I am a nurse in Taipei. Answer in Traditional Chinese and keep it short." }
-                            RedactionSettings { title: "Personal data to mask", path: "/v1/veilgate/privacy/redaction" }
-                        }
-                    },
-                    (SettingsPage::Account, Some(account)) => rsx! { AccountPage { user: account, cropping, saving, avatar_error, on_user_change, on_sign_out, on_delete_account, deleting_account, delete_error: delete_error.clone() } },
-                    (SettingsPage::Tools, _) => rsx! { ToolsPage { can_share: can_manage } },
-                    (SettingsPage::Users, _) => rsx! { UsersPage { current_user_id: user.as_ref().map(|u| u.id.clone()) } },
-                    (SettingsPage::SignIn, _) => rsx! { SignInPage {} },
-                    (SettingsPage::Prompt, _) => rsx! {
-                        PromptEditor { title: "For every chat", path: "/v1/veilgate/system-prompt", max_length: 8000, rows: 8, placeholder: "For example: You are the assistant of Acme Clinic. Answer in Traditional Chinese and never give a diagnosis." }
-                    },
-                    (SettingsPage::Models, _) => rsx! {
-                        ModelsPage { on_saved: move |()| on_models_saved.call(()) }
-                        PricingPage {}
-                    },
-                    (SettingsPage::Privacy, _) => rsx! { PrivacyPage {} },
-                    (SettingsPage::Keys, _) => rsx! { ApiKeysPage {} },
-                    _ => rsx! {},
+            // Its key only counts in a list, and a new page has to start anew.
+            for current in [current] {
+                div { class: "settings-page", class: if back { "back" }, key: "{current.label()}",
+                    if !phone { h1 { "{current.label()}" } }
+                    match (current, user.clone()) {
+                        (SettingsPage::Index, account) => rsx! { Index { user: account, groups: groups.clone(), on_open: move |item| pages.go(item) } },
+                        (SettingsPage::General, account) => rsx! {
+                            Group { ThemeRow {} }
+                            if account.is_some() {
+                                PromptEditor { title: "Custom instructions", path: "/v1/veilgate/auth/me/instructions", max_length: 4000, placeholder: "I am a nurse in Taipei. Keep answers short." }
+                                RedactionSettings { title: "Personal data to mask", path: "/v1/veilgate/privacy/redaction" }
+                            }
+                        },
+                        (SettingsPage::Account, Some(account)) => rsx! { AccountPage { user: account, cropping, saving, avatar_error, on_user_change, on_sign_out, on_delete_account, deleting_account, delete_error: delete_error.clone() } },
+                        (SettingsPage::Tools, _) => rsx! { ToolsPage { can_share: can_manage } },
+                        (SettingsPage::Users, _) => rsx! { UsersPage { current_user_id: user.as_ref().map(|u| u.id.clone()) } },
+                        (SettingsPage::SignIn, _) => rsx! { SignInPage {} },
+                        (SettingsPage::Prompt, _) => rsx! {
+                            PromptEditor { label: "System prompt", path: "/v1/veilgate/system-prompt", max_length: 8000, rows: 8, placeholder: "You are the assistant of Acme Clinic. Never give a diagnosis." }
+                        },
+                        (SettingsPage::Models, _) => rsx! {
+                            ModelsPage { on_saved: move |()| on_models_saved.call(()) }
+                            PricingPage {}
+                        },
+                        (SettingsPage::Privacy, _) => rsx! { PrivacyPage {} },
+                        (SettingsPage::Keys, _) => rsx! { ApiKeysPage {} },
+                        _ => rsx! {},
+                    }
                 }
             }
         }
@@ -370,35 +239,5 @@ pub fn Settings(
                 },
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn models_are_named_by_what_people_see() {
-        let mut config = json!({
-            "local": {"model": "qwen2.5:7b", "alias": "House model"},
-            "cloud": {"model": "gemini-2.5-flash", "alias": ""},
-            "cloud_enabled": false,
-            "extra": [{"model": "coder", "alias": ""}],
-        });
-        assert_eq!(models_line(&config), "House model, coder");
-        config["cloud_enabled"] = json!(true);
-        assert_eq!(models_line(&config), "House model, gemini-2.5-flash, coder");
-        assert_eq!(models_line(&json!({})), "Not set up");
-    }
-
-    #[test]
-    fn sign_in_says_how_and_who() {
-        let off = json!({"enabled": false, "provider": "google"});
-        assert_eq!(sign_in_line(true, &off), "Password, anyone can sign up");
-        let google = json!({"enabled": true, "provider": "google"});
-        assert_eq!(
-            sign_in_line(false, &google),
-            "Password and Google, closed to new people"
-        );
     }
 }

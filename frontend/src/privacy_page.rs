@@ -5,7 +5,7 @@ use serde_json::json;
 use crate::api;
 use crate::common::Icon;
 use crate::icons;
-use crate::rows::{AddRow, Foot, Group, TextBox, Toggle};
+use crate::rows::{AddRow, Foot, Group, RowText, TextBox, Toggle};
 use crate::widgets::{ErrorBox, Status};
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -47,8 +47,6 @@ struct Privacy {
 #[derive(Clone, PartialEq, Deserialize)]
 struct Preview {
     redacted: String,
-    #[serde(default)]
-    matches: Vec<serde_json::Value>,
     #[serde(default)]
     keeps_local: Vec<String>,
 }
@@ -123,43 +121,39 @@ pub fn PrivacyPage() -> Element {
         save_state.set(None);
     };
     rsx! {
-        Group { title: "Your own terms", value: if list.is_empty() { "Project or client names to mask" } else { "" },
+        Group { title: "Your own terms to mask",
             for (index, rule) in list.into_iter().enumerate() {
                 div { key: "{index}", class: "block",
                     div { class: "field-row",
-                        input { value: "{rule.name}", placeholder: "Name, e.g. Project", "aria-label": "Rule name", maxlength: "40", oninput: move |e| edit(index, &|r| r.name = e.value()) }
-                        select { value: "{rule.kind}", "aria-label": "Rule type", onchange: move |e| edit(index, &|r| r.kind = e.value()),
-                            option { value: "keyword", selected: rule.kind == "keyword", "Words" }
-                            option { value: "regex", selected: rule.kind == "regex", "Pattern" }
+                        input { value: "{rule.name}", placeholder: "Name", "aria-label": "Rule name", maxlength: "40", oninput: move |e| edit(index, &|r| r.name = e.value()) }
+                        div { class: "segmented", role: "radiogroup", "aria-label": "Rule type",
+                            for (kind, label) in [("keyword", "Words"), ("regex", "Pattern")] {
+                                button { key: "{kind}", r#type: "button", role: "radio", "aria-checked": "{rule.kind == kind}", class: if rule.kind == kind { "selected" }, onclick: move |_| edit(index, &|r| r.kind = kind.into()), "{label}" }
+                            }
                         }
                         button { r#type: "button", class: "icon-button", "aria-label": "Remove {rule.name}", title: "Remove", onclick: move |_| { rules.write().remove(index); save_state.set(None); }, Icon { d: icons::TRASH } }
                     }
                     if rule.kind == "keyword" {
-                        TextBox { value: rule.pattern.clone(), label: "Words", rows: 2, placeholder: "One term per line, e.g.\nFalcon\nBlue Sky", on_input: move |text: String| edit(index, &|r| r.pattern = text.clone()) }
+                        TextBox { value: rule.pattern.clone(), label: "Words", rows: 2, placeholder: "Falcon\nBlue Sky", on_input: move |text: String| edit(index, &|r| r.pattern = text.clone()) }
                     } else {
-                        input { class: "mono", value: "{rule.pattern}", placeholder: "e.g. OPS-\\d{{4}}", "aria-label": "Regular expression", spellcheck: "false", oninput: move |e| edit(index, &|r| r.pattern = e.value()) }
+                        input { class: "mono", value: "{rule.pattern}", placeholder: "OPS-\\d{{4}}", "aria-label": "Regular expression", spellcheck: "false", oninput: move |e| edit(index, &|r| r.pattern = e.value()) }
                     }
                     Toggle { label: "Match case", checked: rule.case_sensitive, on_change: move |on| edit(index, &|r| r.case_sensitive = on) }
-                    Toggle { label: "Never send to the cloud", hint: "Messages with this stay on the local model", checked: rule.keep_local, on_change: move |on| edit(index, &|r| r.keep_local = on) }
+                    Toggle { label: "Never send to the cloud", checked: rule.keep_local, on_change: move |on| edit(index, &|r| r.keep_local = on) }
                 }
             }
             AddRow { label: "Add a term", on_add: move |()| { rules.write().push(Rule::default()); save_state.set(None); } }
-            if changed || save_state().is_some() {
-                Foot { status: save_state(),
-                    if changed {
-                        button { r#type: "button", class: "button primary", onclick: save, disabled: saving(), if saving() { "Saving…" } else { "Save" } }
-                    }
+            Foot { shown: changed || save_state().is_some(), status: save_state(),
+                if changed {
+                    button { r#type: "button", class: "button primary", onclick: save, disabled: saving(), if saving() { "Saving…" } else { "Save" } }
                 }
             }
         }
         Group { title: "Try it",
-            TextBox { value: sample(), label: "Text to try", rows: 3, max_length: Some(5000), placeholder: "e.g. Email the Falcon plan to alex@example.com", on_input: move |text| sample.set(text) }
+            TextBox { value: sample(), label: "Text to try", rows: 3, max_length: Some(5000), placeholder: "Email the Falcon plan to alex@example.com", on_input: move |text| sample.set(text) }
             if let Some(p) = preview() {
                 div { class: "row field",
-                    span { class: "row-text",
-                        b { if p.keeps_local.is_empty() { "What the cloud gets" } else { "Stays on the local model" } }
-                        small { if p.matches.is_empty() { "Nothing to mask" } else { "{p.matches.len()} masked" } }
-                    }
+                    RowText { label: if p.keeps_local.is_empty() { "What the cloud gets" } else { "Stays on the local model" } }
                     code { "{p.redacted}" }
                 }
             }

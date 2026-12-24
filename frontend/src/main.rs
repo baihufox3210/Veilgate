@@ -14,6 +14,7 @@ mod keys_page;
 mod markdown;
 mod memory;
 mod models_page;
+mod motion;
 mod overview;
 mod pages;
 mod pricing_page;

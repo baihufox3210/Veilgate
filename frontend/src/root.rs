@@ -279,7 +279,6 @@ pub fn Root() -> Element {
             Front {
                 if status_error() {
                     h1 { "Cannot reach the gateway" }
-                    p { "Check that the API is running, then try again." }
                     button { class: "button primary", onclick: move |_| load_status.call(()), "Try again" }
                 } else {
                     Spinner {}

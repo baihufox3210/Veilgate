@@ -59,7 +59,8 @@ struct PromptBody {
 
 #[component]
 pub fn PromptEditor(
-    title: String,
+    #[props(default)] title: String,
+    #[props(default)] label: String,
     path: String,
     max_length: usize,
     placeholder: String,
@@ -107,28 +108,32 @@ pub fn PromptEditor(
         });
     };
 
-    let count = text().chars().count();
+    let left = max_length.saturating_sub(text().chars().count());
+    // The count only shows when it starts to matter.
+    let count = (left < max_length / 10).then(|| Status {
+        ok: true,
+        message: format!("{left} characters left"),
+    });
+    let name = if title.is_empty() { &label } else { &title };
     let changed = saved().is_some_and(|s| s != text().trim());
     let can_restore = !fallback().is_empty() && text() != fallback();
     rsx! {
-        Group { title: "{title}", value: if count > 0 { format!("{count} of {max_length} characters") } else { String::new() }, class: "prompt-editor",
+        Group { title: title.clone(), label: label.clone(), class: "prompt-editor",
             TextBox {
                 value: text(),
-                label: title.clone(),
+                label: name.clone(),
                 placeholder,
                 rows,
                 max_length: Some(max_length),
                 disabled: saved().is_none(),
                 on_input: move |value| { text.set(value); state.set(None); },
             }
-            if changed || can_restore || state().is_some() {
-                Foot { status: state(),
-                    if can_restore {
-                        button { class: "button", r#type: "button", onclick: move |_| { text.set(fallback()); state.set(None); }, "Restore default" }
-                    }
-                    if changed {
-                        button { class: "button primary", r#type: "button", onclick: save, disabled: working(), if working() { "Saving…" } else { "Save" } }
-                    }
+            Foot { shown: changed || can_restore || state().is_some(), status: state().or(count),
+                if can_restore {
+                    button { class: "button", r#type: "button", onclick: move |_| { text.set(fallback()); state.set(None); }, "Restore default" }
+                }
+                if changed {
+                    button { class: "button primary", r#type: "button", onclick: save, disabled: working(), if working() { "Saving…" } else { "Save" } }
                 }
             }
         }
@@ -193,29 +198,6 @@ pub fn NumberStepper(
                 button { r#type: "button", tabindex: "-1", onclick: move |_| on_change.call(down.clone()), disabled: at_min, "aria-label": "Decrease {lower}", svg { view_box: "0 0 12 12", "aria-hidden": "true", dangerous_inner_html: "<path d=\"m3 4.5 3 3 3-3\"/>" } }
             }
         }
-    }
-}
-
-/// What each kind looks like, short enough to stand under its name.
-fn example(kind: &str) -> &'static str {
-    match kind {
-        "email" => "name@example.com",
-        "taiwan_mobile" => "0912-345-678",
-        "taiwan_landline" => "02-1234-5678",
-        "taiwan_id" => "A123456789",
-        "taiwan_resident_certificate" => "A812345678",
-        "taiwan_ubn" => "12345678 (統編)",
-        "passport" => "312345678",
-        "nhi_card" => "0000 1234 5678",
-        "credit_card" => "4111 1111 1111 1111",
-        "address" => "松仁路 100 號",
-        "api_key" => "sk-…, AKIA…, ghp_…",
-        "jwt" => "eyJ…",
-        "private_key" => "PEM key files",
-        "password" => "password=…",
-        "person_name" => "Alex Chen, 王小明",
-        "other" => "Found by the model",
-        _ => "",
     }
 }
 
@@ -288,11 +270,7 @@ pub fn RedactionSettings(
                     let list = body.off.unwrap_or_default();
                     off.set(Some(list.clone()));
                     saved.set(list.clone());
-                    state.set(Status::ok(if list.is_empty() {
-                        "Saved"
-                    } else {
-                        "Saved. The others are sent as written."
-                    }));
+                    state.set(Status::ok("Saved"));
                     if let Some(handler) = on_saved {
                         handler.call(list);
                     }
@@ -303,16 +281,8 @@ pub fn RedactionSettings(
         });
     };
 
-    let total = kinds().map_or(0, |k| k.len());
-    let summary = if total == 0 {
-        String::new()
-    } else if current.is_empty() {
-        format!("All {total}")
-    } else {
-        format!("{} of {total}", total.saturating_sub(current.len()))
-    };
     rsx! {
-        Group { title, value: summary, class: "masks",
+        Group { title, class: "masks",
             if let (Some(list), Some(_)) = (kinds(), off()) {
                 div { class: "mask-grid",
                     for kind in list {
@@ -330,19 +300,17 @@ pub fn RedactionSettings(
                                     }
                                 },
                             }
-                            span { class: "row-text", b { {data_label(&kind)} } small { {example(&kind)} } }
+                            b { {data_label(&kind)} }
                         }
                     }
                 }
             }
-            if changed || !current.is_empty() || state().is_some() {
-                Foot { status: state(),
-                    if !current.is_empty() {
-                        button { class: "button", r#type: "button", onclick: move |_| { off.set(Some(Vec::new())); state.set(None); }, "Mask everything" }
-                    }
-                    if changed {
-                        button { class: "button primary", r#type: "button", onclick: save, disabled: working(), if working() { "Saving…" } else { "Save" } }
-                    }
+            Foot { shown: changed || !current.is_empty() || state().is_some(), status: state(),
+                if !current.is_empty() {
+                    button { class: "button", r#type: "button", onclick: move |_| { off.set(Some(Vec::new())); state.set(None); }, "Mask everything" }
+                }
+                if changed {
+                    button { class: "button primary", r#type: "button", onclick: save, disabled: working(), if working() { "Saving…" } else { "Save" } }
                 }
             }
         }

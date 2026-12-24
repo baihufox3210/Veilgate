@@ -3,6 +3,7 @@ use wasm_bindgen::JsCast;
 
 use crate::api::User;
 use crate::icons;
+use crate::motion::{leave, use_linger};
 
 /// A closed ring with one gate in it, and something on its way out.
 const LOGO: &str = r#"<path class="logo-wall" d="M28.8 11.5A16 16 0 1 0 36.5 19.2"/><circle class="logo-out" cx="37.5" cy="10.5" r="6"/>"#;
@@ -79,6 +80,7 @@ pub fn Modal(
     // Closing it, rather than only removing it, is what gives focus back.
     use_drop(move || {
         if let Some(dialog) = shown.peek().as_ref() {
+            leave(dialog, "");
             dialog.close();
         }
     });
@@ -111,15 +113,36 @@ pub fn Popover(
     children: Element,
 ) -> Element {
     let mut open = open;
+    let shown = use_linger(open());
     rsx! {
         div {
             class: "popover-anchor {class}",
             onkeydown: move |event| if open() && event.key() == Key::Escape { event.prevent_default(); open.set(false); },
             {trigger}
-            if open() {
-                div { class: "popover-scrim", onmousedown: move |_| open.set(false) }
-                div { class: "popover", {children} }
-            }
+            if open() { div { class: "popover-scrim", onmousedown: move |_| open.set(false) } }
+            if shown { div { class: "popover", class: if !open() { "leaving" }, "inert": if !open() { "true" }, {children} } }
+        }
+    }
+}
+
+/// A short message over the page.
+#[component]
+pub fn Toast(
+    message: String,
+    #[props(default)] error: bool,
+    on_close: EventHandler<()>,
+) -> Element {
+    let mut shown = use_signal(|| None::<web_sys::Element>);
+    use_drop(move || {
+        if let Some(toast) = shown.peek().as_ref() {
+            leave(toast, "");
+        }
+    });
+    rsx! {
+        div { class: "toast", class: if error { "error" }, role: "status",
+            onmounted: move |event| shown.set(event.data().downcast::<web_sys::Element>().cloned()),
+            span { "{message}" }
+            button { r#type: "button", class: "icon-button", onclick: move |_| on_close.call(()), "aria-label": "Dismiss", Icon { d: icons::CLOSE } }
         }
     }
 }

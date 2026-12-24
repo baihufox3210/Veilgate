@@ -57,13 +57,7 @@ fn fit_height() {
 }
 
 #[component]
-fn RoutePicker(
-    chat: Chat,
-    busy: bool,
-    local_model: String,
-    cloud_model: String,
-    cloud_available: bool,
-) -> Element {
+fn RoutePicker(chat: Chat, busy: bool, cloud_available: bool) -> Element {
     let mut chat = chat;
     let mut open = use_signal(|| false);
     let selected = (chat.provider_selection)();
@@ -71,12 +65,6 @@ fn RoutePicker(
         .iter()
         .find(|(value, _)| *value == selected)
         .map_or("Auto", |(_, label)| label);
-    let about = |route: &str| match route {
-        "local" => local_model.clone(),
-        "cloud" if !cloud_available => "Not set up".to_string(),
-        "cloud" => cloud_model.clone(),
-        _ => "Chosen for each message".to_string(),
-    };
     rsx! {
         Popover {
             open,
@@ -105,7 +93,8 @@ fn RoutePicker(
                         disabled: value == "cloud" && !cloud_available,
                         onclick: move |_| { chat.provider_selection.set(value.to_string()); open.set(false); },
                         RouteMark { route: value }
-                        span { class: "menu-copy", b { "{label}" } if !about(value).is_empty() { small { {about(value)} } } }
+                        span { class: "menu-copy", "{label}" }
+                        if value == "cloud" && !cloud_available { small { "Not set up" } }
                         if selected == value { Icon { d: icons::CHECK } }
                     }
                 }
@@ -126,7 +115,7 @@ fn ToolChoices(
                 fieldset { key: "{group}", class: "tool-group",
                     legend { "{label}" }
                     for option in options.iter().filter(|o| o.group == group) {
-                        label { key: "{option.name}", title: "{option.description}",
+                        label { key: "{option.name}",
                             input {
                                 r#type: "checkbox",
                                 checked: enabled.contains(&option.name),
@@ -153,8 +142,6 @@ fn ToolChoices(
 pub fn Composer(
     chat: Chat,
     busy: bool,
-    local_model: String,
-    cloud_model: String,
     cloud_available: bool,
     on_submit: EventHandler<()>,
     on_stop: EventHandler<()>,
@@ -276,7 +263,7 @@ pub fn Composer(
                             }
                             ToolChoices { options: tools.clone(), enabled: enabled_tools.clone(), on_change: on_tools_change }
                             if !phone {
-                                button { r#type: "button", class: "text-action", onclick: move |_| { options_open.set(false); on_open_tools.call(()); }, "Manage tools and agents" }
+                                button { r#type: "button", class: "text-action", onclick: move |_| { options_open.set(false); on_open_tools.call(()); }, "Manage tools" }
                             }
                         }
                     }
@@ -298,7 +285,7 @@ pub fn Composer(
                         }
                     }
                     if count >= COUNT_FROM { span { class: "char-count", role: "status", "{MAX_CHARS - count.min(MAX_CHARS)} characters left" } }
-                    RoutePicker { chat, busy, local_model, cloud_model, cloud_available }
+                    RoutePicker { chat, busy, cloud_available }
                     if busy {
                         button { r#type: "button", class: "send stop", onclick: move |_| on_stop.call(()), "aria-label": "Stop answering", title: "Stop answering", Icon { d: icons::STOP } }
                     } else {
@@ -326,7 +313,7 @@ pub fn ConversationPromptDialog(
                     rows: "6",
                     maxlength: "4000",
                     "aria-label": "Prompt for this chat",
-                    placeholder: "For example: You are a senior software engineer. Answer with TypeScript examples.",
+                    placeholder: "You are a senior software engineer. Answer with TypeScript examples.",
                     oninput: move |event| text.set(event.value()),
                 }
                 div { class: "dialog-actions",

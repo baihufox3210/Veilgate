@@ -47,8 +47,6 @@ struct Item {
 struct Builtin {
     name: String,
     #[serde(default)]
-    description: String,
-    #[serde(default)]
     parameters: Value,
 }
 
@@ -408,14 +406,18 @@ fn TryTool(
                     let key = key.clone();
                     if ty == "boolean" {
                         rsx! {
-                            Toggle { key: "{key}", label: key.clone(), hint: about, checked: values().get(&key).is_some_and(|v| v == "true"),
+                            Toggle { key: "{key}", label: key.clone(), checked: values().get(&key).is_some_and(|v| v == "true"),
                                 on_change: { let key = key.clone(); move |on: bool| { values.write().insert(key.clone(), on.to_string()); } } }
                         }
                     } else {
-                        let placeholder = if required.contains(&key) { "Required" } else { "Optional" };
+                        let placeholder = match about.as_str() {
+                            "" if required.contains(&key) => "Required",
+                            "" => "Optional",
+                            about => about,
+                        };
                         rsx! {
-                            Field { key: "{key}", label: key.clone(), hint: about,
-                                input { value: "{values().get(&key).cloned().unwrap_or_default()}", placeholder, spellcheck: "false",
+                            Field { key: "{key}", label: key.clone(),
+                                input { value: "{values().get(&key).cloned().unwrap_or_default()}", placeholder: "{placeholder}", spellcheck: "false",
                                     inputmode: if ty == "integer" || ty == "number" { "decimal" } else { "text" },
                                     oninput: { let key = key.clone(); move |e| { values.write().insert(key.clone(), e.value()); } } }
                             }
@@ -426,7 +428,7 @@ fn TryTool(
             if let Some((ok, text)) = result() {
                 pre { class: if ok { "tool-result" } else { "tool-result failed" }, "{text}" }
             }
-            div { class: "row-actions",
+            div { class: "actions",
                 button { r#type: "submit", class: "button", disabled: busy(), if busy() { "Running…" } else { "Run" } }
                 {children}
             }
@@ -440,9 +442,9 @@ fn HeaderFields(headers: Vec<HeaderDraft>, on_change: EventHandler<Vec<HeaderDra
     rsx! {
         for (index, header) in headers.iter().enumerate() {
             div { key: "{index}", class: "block field-row",
-                input { value: "{header.name}", placeholder: "Header, e.g. Authorization", "aria-label": "Header name", disabled: header.stored, spellcheck: "false",
+                input { value: "{header.name}", placeholder: "Authorization", "aria-label": "Header name", disabled: header.stored, spellcheck: "false",
                     oninput: { let list = list.clone(); move |e| { let mut next = list.clone(); next[index].name = e.value(); on_change.call(next); } } }
-                input { r#type: "password", value: "{header.value}", placeholder: if header.stored { "Stored. Type to replace" } else { "Value, stored encrypted" }, "aria-label": "Header value", autocomplete: "off",
+                input { r#type: "password", value: "{header.value}", placeholder: if header.stored { "Saved. Type to replace" } else { "Value" }, "aria-label": "Header value", autocomplete: "off",
                     oninput: { let list = list.clone(); move |e| { let mut next = list.clone(); next[index].value = e.value(); on_change.call(next); } } }
                 button { r#type: "button", class: "icon-button", "aria-label": "Remove header", title: "Remove", onclick: { let list = list.clone(); move |_| { let mut next = list.clone(); next.remove(index); on_change.call(next); } }, Icon { d: icons::TRASH } }
             }
@@ -455,7 +457,6 @@ fn HeaderFields(headers: Vec<HeaderDraft>, on_change: EventHandler<Vec<HeaderDra
 #[component]
 fn ToolRow(
     item: Item,
-    summary: String,
     open: Signal<Option<String>>,
     on_edit: EventHandler<Item>,
     on_delete: EventHandler<Item>,
@@ -464,11 +465,6 @@ fn ToolRow(
     let tools: Vec<Value> = item.tools.as_array().cloned().unwrap_or_default();
     let is_mcp = item.kind == "mcp";
     let id = item.id.clone();
-    let hint = if item.description.is_empty() {
-        summary
-    } else {
-        format!("{} ({summary})", item.description)
-    };
     let actions = rsx! {
         if item.editable {
             button { r#type: "button", class: "button", onclick: { let item = item.clone(); move |_| on_edit.call(item.clone()) }, "Edit" }
@@ -478,9 +474,12 @@ fn ToolRow(
     };
     let mut trying = use_signal(|| None::<String>);
     rsx! {
-        Drawer { title: item.name.clone(), badge: if item.shared { "Shared" } else { "" }, hint,
+        Drawer { title: item.name.clone(), badge: if item.shared { "Shared" } else { "" },
             open: open().as_ref() == Some(&id),
             on_toggle: move |()| { let next = (open.peek().as_ref() != Some(&id)).then(|| id.clone()); open.set(next); },
+            if !item.url.is_empty() {
+                div { class: "row field", RowText { label: "Address" } code { if !item.method.is_empty() { "{item.method} " } "{item.url}" } }
+            }
             if item.kind == "http" {
                 TryTool { name: item.name.clone(), parameters: item.parameters.clone(), {actions} }
             } else {
@@ -489,10 +488,12 @@ fn ToolRow(
                     {
                         let name = tool["name"].as_str().unwrap_or("").to_string();
                         let toggle_name = name.clone();
+                        let about = tool["description"].as_str().unwrap_or("").to_string();
                         rsx! {
-                            Drawer { key: "{name}", title: name.clone(), hint: tool["description"].as_str().unwrap_or(""),
+                            Drawer { key: "{name}", title: name.clone(),
                                 open: trying().as_ref() == Some(&name),
                                 on_toggle: move |()| { let next = (trying.peek().as_ref() != Some(&toggle_name)).then(|| toggle_name.clone()); trying.set(next); },
+                                if !about.is_empty() { p { class: "row whole", "{about}" } }
                                 TryTool { name: name.clone(), parameters: tool["parameters"].clone() }
                             }
                         }
@@ -500,11 +501,18 @@ fn ToolRow(
                 }
                 if item.kind == "agent" && !item.system_prompt.is_empty() {
                     div { class: "row field",
-                        span { class: "row-text", b { "Instructions" } }
+                        RowText { label: "Instructions" }
                         p { class: "whole", "{item.system_prompt}" }
                     }
                 }
-                if item.editable { div { class: "row-actions", {actions} } }
+                if item.kind == "agent" {
+                    if !tools.is_empty() {
+                        Row { label: "Tools", span { {tools.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")} } }
+                    }
+                    if let Some(model) = &item.model { Row { label: "Model", span { "{model}" } } }
+                    Row { label: "Most tool steps", span { "{item.max_steps}" } }
+                }
+                if item.editable { div { class: "actions", {actions} } }
             }
         }
     }
@@ -616,39 +624,13 @@ pub fn ToolsPage(can_share: bool) -> Element {
         save_error.set(String::new());
     };
 
-    let mut tool_choices: Vec<(String, String, String)> = Vec::new();
-    for tool in &current.builtin {
-        tool_choices.push((
-            tool.name.clone(),
-            tool.name.clone(),
-            tool.description.clone(),
-        ));
-    }
-    for tool in &current.tools {
-        tool_choices.push((
-            tool.name.clone(),
-            tool.name.clone(),
-            tool.description.clone(),
-        ));
-    }
-    for server in &current.mcp {
-        let tools: Vec<Value> = server.tools.as_array().cloned().unwrap_or_default();
-        let hint: Vec<String> = tools
-            .iter()
-            .map(|t| t["name"].as_str().unwrap_or("").to_string())
-            .collect();
-        tool_choices.push((
-            server.name.clone(),
-            format!("{} (MCP, {} tools)", server.name, tools.len()),
-            hint.join(", "),
-        ));
-    }
-
-    let count = |n: usize| format!("{n} tool{}", if n == 1 { "" } else { "s" });
+    let builtin = current.builtin.iter().map(|t| &t.name);
+    let saved = current.tools.iter().chain(&current.mcp).map(|t| &t.name);
+    let tool_choices: Vec<String> = builtin.chain(saved).cloned().collect();
     let editor = draft().map(|d| {
         let kind = d.kind.clone();
         let heading = format!("{} {}", if d.id.is_some() { "Edit" } else { "New" }, match kind.as_str() { "agent" => "agent", "http" => "tool", _ => "MCP server" });
-        let name_placeholder = match kind.as_str() { "agent" => "e.g. researcher", "http" => "e.g. order_status", _ => "e.g. docs" };
+        let name_placeholder = match kind.as_str() { "agent" => "researcher", "http" => "order_status", _ => "docs" };
         let address_placeholder = if kind == "http" { "https://api.example.com/orders/{order_id}" } else { "https://example.com/mcp" };
         let schema_for_test = match &d.json {
             Some(text) => serde_json::from_str::<Value>(text).unwrap_or(Value::Null),
@@ -675,15 +657,15 @@ pub fn ToolsPage(can_share: bool) -> Element {
                 Field { label: "Name",
                     input { value: "{d.name}", placeholder: "{name_placeholder}", maxlength: "40", spellcheck: "false", oninput: move |e| if let Some(d) = draft.write().as_mut() { d.name = e.value() } }
                 }
-                Field { label: "Description", hint: if kind == "http" { "Tells the model when to use it" } else { "Optional" },
-                    TextBox { value: d.description.clone(), label: "Description", max_length: Some(1000), on_input: move |text| if let Some(d) = draft.write().as_mut() { d.description = text } }
+                Field { label: "Description",
+                    TextBox { value: d.description.clone(), label: "Description", max_length: Some(1000), placeholder: if kind == "http" { "When the model should use it" } else { "" }, on_input: move |text| if let Some(d) = draft.write().as_mut() { d.description = text } }
                 }
                 if kind == "agent" {
                     Field { label: "Instructions",
-                        TextBox { value: d.system_prompt.clone(), label: "Instructions", rows: 4, max_length: Some(4000), placeholder: "Who the agent is and how it should work", on_input: move |text| if let Some(d) = draft.write().as_mut() { d.system_prompt = text } }
+                        TextBox { value: d.system_prompt.clone(), label: "Instructions", rows: 4, max_length: Some(4000), placeholder: "You are a researcher. Name your sources.", on_input: move |text| if let Some(d) = draft.write().as_mut() { d.system_prompt = text } }
                     }
-                    for (name, label, hint) in tool_choices.iter() {
-                        Toggle { key: "{name}", label: label.clone(), hint: hint.clone(), checked: d.tools.contains(name),
+                    for name in tool_choices.iter() {
+                        Toggle { key: "{name}", label: name.clone(), checked: d.tools.contains(name),
                             on_change: { let name = name.clone(); move |on: bool| if let Some(d) = draft.write().as_mut() {
                                 d.tools.retain(|n| *n != name);
                                 if on { d.tools.push(name.clone()); }
@@ -692,12 +674,12 @@ pub fn ToolsPage(can_share: bool) -> Element {
                     Field { label: "Model",
                         input { value: "{d.model}", placeholder: "The gateway chooses", spellcheck: "false", oninput: move |e| if let Some(d) = draft.write().as_mut() { d.model = e.value() } }
                     }
-                    Field { label: "Most tool steps", hint: "Up to 12",
+                    Field { label: "Most tool steps",
                         input { r#type: "number", min: "1", max: "12", value: "{d.max_steps}", oninput: move |e| if let Some(d) = draft.write().as_mut() { d.max_steps = e.value().parse::<u32>().unwrap_or(1).clamp(1, 12) } }
                     }
                 } else {
                     div { class: "row field",
-                        RowText { label: "Address", hint: if kind == "http" { "Put a parameter in it as {{name}}" } else { "Over HTTP only, not local programs" } }
+                        RowText { label: "Address" }
                         span { class: "field-input field-row",
                             if kind == "http" {
                                 select { class: "method", value: "{d.method}", "aria-label": "HTTP method", onchange: move |e| if let Some(d) = draft.write().as_mut() { d.method = e.value() },
@@ -731,7 +713,7 @@ pub fn ToolsPage(can_share: bool) -> Element {
                                 select { value: "{row.ty}", "aria-label": "Parameter type", onchange: move |e| if let Some(d) = draft.write().as_mut() { d.params[index].ty = e.value() },
                                     for ty in PARAM_TYPES { option { key: "{ty}", selected: row.ty == ty, "{ty}" } }
                                 }
-                                input { value: "{row.description}", placeholder: "What it is, for the model", "aria-label": "Parameter description", oninput: move |e| if let Some(d) = draft.write().as_mut() { d.params[index].description = e.value() } }
+                                input { value: "{row.description}", placeholder: "Description", "aria-label": "Parameter description", oninput: move |e| if let Some(d) = draft.write().as_mut() { d.params[index].description = e.value() } }
                                 label { class: "check", input { r#type: "checkbox", checked: row.required, onchange: move |e| if let Some(d) = draft.write().as_mut() { d.params[index].required = e.checked() } } "Required" }
                                 button { r#type: "button", class: "icon-button", "aria-label": "Remove parameter", title: "Remove", onclick: move |_| if let Some(d) = draft.write().as_mut() { d.params.remove(index); }, Icon { d: icons::TRASH } }
                             }
@@ -741,7 +723,7 @@ pub fn ToolsPage(can_share: bool) -> Element {
                             button { r#type: "button", class: "button", onclick: move |_| if let Some(d) = draft.write().as_mut() { d.json = Some(serde_json::to_string_pretty(&schema_of(&d.params)).unwrap_or_default()) }, "Edit as JSON" }
                         }
                     }
-                    Drawer { title: "Try it before saving", open: test_open(), on_toggle: move |()| test_open.toggle(),
+                    Drawer { title: "Try it", open: test_open(), on_toggle: move |()| test_open.toggle(),
                         TryTool { name: if d.name.is_empty() { "test".to_string() } else { d.name.clone() }, parameters: schema_for_test, draft: Some(d.clone()) }
                     }
                 }
@@ -768,10 +750,9 @@ pub fn ToolsPage(can_share: bool) -> Element {
         if !writable { p { class: "note", "Sign in to add your own." } }
         ErrorBox { message: error() }
         if editing == "agent" { {editor.clone()} } else if writable || !current.agents.is_empty() {
-            Group { title: "Agents", value: if current.agents.is_empty() { "Roles with their own instructions and tools" } else { "" },
+            Group { title: "Agents",
                 for agent in current.agents.iter() {
-                    ToolRow { key: "{agent.id}", item: agent.clone(), open, on_edit, on_delete, on_refresh,
-                        summary: format!("{}, up to {} steps{}", count(agent.tools.as_array().map_or(0, Vec::len)), agent.max_steps, agent.model.as_ref().map(|m| format!(", {m}")).unwrap_or_default()) }
+                    ToolRow { key: "{agent.id}", item: agent.clone(), open, on_edit, on_delete, on_refresh }
                 }
                 if writable { AddRow { label: "New agent", on_add: move |()| start("agent") } }
             }
@@ -782,7 +763,7 @@ pub fn ToolsPage(can_share: bool) -> Element {
                     {
                         let name = tool.name.clone();
                         rsx! {
-                            Drawer { key: "{tool.name}", title: tool.name.clone(), hint: tool.description.clone(),
+                            Drawer { key: "{tool.name}", title: tool.name.clone(),
                                 open: open().as_ref() == Some(&tool.name),
                                 on_toggle: move |()| { let next = (open.peek().as_ref() != Some(&name)).then(|| name.clone()); open.set(next); },
                                 TryTool { name: tool.name.clone(), parameters: tool.parameters.clone() }
@@ -791,7 +772,7 @@ pub fn ToolsPage(can_share: bool) -> Element {
                     }
                 }
                 for tool in current.tools.iter() {
-                    ToolRow { key: "{tool.id}", item: tool.clone(), open, on_edit, on_delete, on_refresh, summary: format!("{} {}", tool.method, tool.url) }
+                    ToolRow { key: "{tool.id}", item: tool.clone(), open, on_edit, on_delete, on_refresh }
                 }
                 if writable { AddRow { label: "New tool", on_add: move |()| start("http") } }
             }
@@ -799,8 +780,7 @@ pub fn ToolsPage(can_share: bool) -> Element {
         if editing == "mcp" { {editor} } else if writable || !current.mcp.is_empty() {
             Group { title: "MCP servers",
                 for server in current.mcp.iter() {
-                    ToolRow { key: "{server.id}", item: server.clone(), open, on_edit, on_delete, on_refresh,
-                        summary: format!("{} at {}", count(server.tools.as_array().map_or(0, Vec::len)), server.url) }
+                    ToolRow { key: "{server.id}", item: server.clone(), open, on_edit, on_delete, on_refresh }
                 }
                 if writable { AddRow { label: "Add an MCP server", on_add: move |()| start("mcp") } }
             }

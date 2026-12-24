@@ -131,7 +131,7 @@ pub fn SharedView(
     rsx! {
         main { class: "shared-page",
             header { class: "topbar",
-                button { r#type: "button", class: "brand", title: "Open Veilgate", onclick: move |_| on_open_app.call(()), Brand {} }
+                button { r#type: "button", class: "brand", onclick: move |_| on_open_app.call(()), Brand {} }
                 div { class: "topbar-tools",
                     if !signed_in {
                         button { r#type: "button", class: "button primary", onclick: move |_| on_sign_in.call(()), "Sign in to continue" }

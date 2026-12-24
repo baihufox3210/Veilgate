@@ -3,8 +3,9 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::api::{self, User};
-use crate::common::Avatar;
-use crate::rows::{Drawer, Field, Foot, Group, Row, Toggle};
+use crate::common::{Avatar, Icon};
+use crate::icons;
+use crate::rows::{Drawer, Field, Foot, Group, Row, RowText, Toggle};
 use crate::util::{confirm, copy_text, format_with};
 use crate::widgets::{usd, ErrorBox, NumberStepper, Status};
 
@@ -101,7 +102,6 @@ pub fn UsersPage(current_user_id: Option<String>) -> Element {
     );
 
     let list = accounts().unwrap_or_default();
-    let cost: f64 = list.iter().map(|a| a.month_cost_usd).sum();
     rsx! {
         ErrorBox { message: error() }
         if let Some((name, password, copied)) = reset_for() {
@@ -115,7 +115,7 @@ pub fn UsersPage(current_user_id: Option<String>) -> Element {
             }
         }
         if !list.is_empty() {
-            Group { title: "People", value: format!("{}, {} this month", if list.len() == 1 { "1 account".to_string() } else { format!("{} accounts", list.len()) }, usd(cost)),
+            Group { label: "Users",
                 for account in list {
                     {
                         let id = account.user.id.clone();
@@ -126,21 +126,21 @@ pub fn UsersPage(current_user_id: Option<String>) -> Element {
                         let busy = working() == id;
                         let admin = account.user.is_admin;
                         let disabled = account.disabled;
-                        let mut about = vec![if admin { "Administrator".to_string() } else { "Member".to_string() }];
-                        if disabled { about.push("disabled".into()); }
-                        if account.user.sso { about.push("single sign-on".into()); }
-                        if let Some(limit) = account.monthly_budget_usd { about.push(format!("{} a month", usd(limit))); }
-                        about.extend(account.last_login_at.map(|at| format!("last signed in {}", format_with(at, "medium", None))));
+                        let badge = match (disabled, admin) { (true, _) => "Disabled", (_, true) => "Admin", _ => "" };
                         let patch_id = id.clone();
                         let patch = move |body: serde_json::Value| act.call((patch_id.clone(), "PATCH", format!("/v1/veilgate/users/{patch_id}"), Some(body), None));
                         let toggle_id = id.clone();
                         rsx! {
-                            Drawer { key: "{id}", title: name.clone(), badge: if is_self { "You" } else { "" }, hint: about.join(", "),
-                                value: usd(account.month_cost_usd), more: format!("{} req, {} cloud", account.month_requests, account.month_cloud), dim: disabled,
+                            Drawer { key: "{id}", title: name.clone(), badge, value: usd(account.month_cost_usd), dim: disabled,
                                 lead: rsx! { Avatar { user: account.user.clone() } },
                                 open: open_user().as_ref() == Some(&id),
                                 on_toggle: move |()| { let next = (open_user.peek().as_ref() != Some(&toggle_id)).then(|| toggle_id.clone()); open_user.set(next); },
-                                Field { label: "Monthly cloud budget", hint: "Past it, only the local model answers",
+                                Row { label: "Last sign-in", span { {account.last_login_at.map_or("Never".to_string(), |at| format_with(at, "medium", None))} } }
+                                if account.user.sso { Row { label: "Single sign-on", span { "Linked" } } }
+                                Row { label: "Cost this month", span { {usd(account.month_cost_usd)} } }
+                                Row { label: "Requests this month", span { "{account.month_requests}" } }
+                                Row { label: "Sent to the cloud", span { "{account.month_cloud}" } }
+                                Field { label: "Monthly cloud budget",
                                     span { class: "field-row",
                                         NumberStepper { value: budget.clone(), on_change: { let id = id.clone(); move |v: String| { budgets.write().insert(id.clone(), v); } }, min: 0.0, decimals: 2, placeholder: "No limit", label: format!("Monthly budget for {name}"), unit: "USD" }
                                         if budget != saved_budget {
@@ -149,7 +149,7 @@ pub fn UsersPage(current_user_id: Option<String>) -> Element {
                                     }
                                 }
                                 if !is_self {
-                                    div { class: "row-actions",
+                                    div { class: "actions",
                                         button { r#type: "button", class: "button", disabled: busy, onclick: { let patch = patch.clone(); move |_| patch(json!({"is_admin": !admin})) }, if admin { "Remove admin" } else { "Make admin" } }
                                         button { r#type: "button", class: "button", disabled: busy, onclick: { let patch = patch.clone(); move |_| patch(json!({"disabled": !disabled})) }, if disabled { "Enable" } else { "Disable" } }
                                         button { r#type: "button", class: "button", disabled: busy, onclick: {
@@ -370,30 +370,29 @@ fn SsoSection() -> Element {
     let changed = f != to_form(&current);
 
     rsx! {
-        if google && current.client_id.is_empty() {
-            ol { class: "how-to",
-                li { "Open " a { href: "https://console.cloud.google.com/apis/credentials", target: "_blank", rel: "noreferrer", "Credentials in Google Cloud Console" } " and create an OAuth client ID for a web application." }
-                li { "Add the callback URL below to its authorized redirect URIs. Google only takes " code { "https://" } " addresses and " code { "localhost" } "." }
-                li { "Copy the client ID and secret here, turn single sign-on on, and save." }
-            }
-        }
-        Group { title: "Single sign-on (OAuth)", class: "sso",
-            Toggle { label: "Single sign-on", checked: f.enabled, on_change: move |on| { form.write().enabled = on; status.set(None); } }
+        Group { label: "Single sign-on", class: "sso",
+            Toggle { label: "Single sign-on (OAuth)", checked: f.enabled, on_change: move |on| { form.write().enabled = on; status.set(None); } }
             Row { label: "Provider",
                 div { class: "segmented", role: "radiogroup", "aria-label": "Provider",
                     button { r#type: "button", role: "radio", "aria-checked": "{google}", class: if google { "selected" }, onclick: move |_| choose(true), "Google" }
-                    button { r#type: "button", role: "radio", "aria-checked": "{!google}", class: if !google { "selected" }, onclick: move |_| choose(false), "Other OpenID" }
+                    button { r#type: "button", role: "radio", "aria-checked": "{!google}", class: if !google { "selected" }, onclick: move |_| choose(false), "OpenID" }
+                }
+            }
+            if google && current.client_id.is_empty() {
+                a { class: "row link", href: "https://console.cloud.google.com/apis/credentials", target: "_blank", rel: "noreferrer",
+                    RowText { label: "Create a client ID at Google" }
+                    Icon { d: icons::CHEVRON }
                 }
             }
             div { class: "row field",
-                span { class: "row-text", b { "Callback URL" } small { "Register it with the provider" } }
+                RowText { label: "Callback URL" }
                 span { class: "field-input field-row",
                     code { "{current.callback_url}" }
                     button { r#type: "button", class: "button", onclick: move |_| { let url = callback.clone(); spawn(async move { copied.set(copy_text(&url).await); }); }, if copied() { "Copied" } else { "Copy" } }
                 }
             }
             if !google {
-                Field { label: "Issuer URL", input { value: "{f.issuer}", placeholder: "https://login.microsoftonline.com/<tenant-id>/v2.0", spellcheck: "false", oninput: move |e| { form.write().issuer = e.value(); status.set(None); } } }
+                Field { label: "Issuer URL", input { value: "{f.issuer}", placeholder: "https://login.example.com", spellcheck: "false", oninput: move |e| { form.write().issuer = e.value(); status.set(None); } } }
             }
             Field { label: "Client ID", input { value: "{f.client_id}", spellcheck: "false", oninput: move |e| { form.write().client_id = e.value(); status.set(None); } } }
             Field { label: "Client secret",
@@ -405,11 +404,11 @@ fn SsoSection() -> Element {
                 }
             }
             Field { label: "Button label", input { value: "{f.button_label}", maxlength: "40", placeholder: if google { "Sign in with Google" } else { "Sign in with SSO" }, oninput: move |e| { form.write().button_label = e.value(); status.set(None); } } }
-            Field { label: "Allowed e-mail domains", hint: "Separated by commas",
-                input { value: "{f.domains}", placeholder: "Any", spellcheck: "false", oninput: move |e| { form.write().domains = e.value(); status.set(None); } }
+            Field { label: "Allowed e-mail domains",
+                input { value: "{f.domains}", placeholder: "Any, or example.com, example.org", spellcheck: "false", oninput: move |e| { form.write().domains = e.value(); status.set(None); } }
             }
-            Field { label: "Callback URL override", hint: "Behind a proxy that changes the address",
-                input { value: "{f.redirect_uri}", placeholder: "Not needed", spellcheck: "false", oninput: move |e| { form.write().redirect_uri = e.value(); status.set(None); } }
+            Field { label: "Callback URL override",
+                input { value: "{f.redirect_uri}", placeholder: "Only behind a proxy", spellcheck: "false", oninput: move |e| { form.write().redirect_uri = e.value(); status.set(None); } }
             }
             Toggle { label: "Create an account at the first sign-in", checked: f.auto_create, on_change: move |on| { form.write().auto_create = on; status.set(None); } }
             Foot { status: status(),

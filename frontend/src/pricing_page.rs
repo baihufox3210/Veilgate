@@ -5,7 +5,7 @@ use serde_json::json;
 use crate::api;
 use crate::common::Icon;
 use crate::icons;
-use crate::rows::{AddRow, Drawer, Foot, Group};
+use crate::rows::{AddRow, Drawer, Foot, Group, RowText};
 use crate::util::download;
 use crate::widgets::{ErrorBox, Status};
 
@@ -18,25 +18,6 @@ struct Entry {
     status: String,
     #[serde(default)]
     verified: bool,
-    #[serde(default)]
-    note: Option<String>,
-}
-
-impl Entry {
-    /// Whose price it is, and the note about it or else that it is not current.
-    fn about(&self) -> String {
-        let source = if self.verified {
-            "official"
-        } else {
-            "reported"
-        };
-        let more = match &self.note {
-            Some(note) => format!(". {note}"),
-            None if self.status == "current" => String::new(),
-            None => format!(", {}", self.status),
-        };
-        format!("{}, {source}{more}", self.provider)
-    }
 }
 
 #[derive(Clone, PartialEq, Deserialize)]
@@ -55,8 +36,6 @@ struct Used {
     price_source: Option<String>,
     #[serde(default)]
     price_match: Option<String>,
-    #[serde(default)]
-    requests: u64,
 }
 
 #[derive(Clone, PartialEq, Deserialize)]
@@ -86,10 +65,6 @@ struct Match {
     #[serde(default)]
     matched: Option<String>,
     #[serde(default)]
-    method: Option<String>,
-    #[serde(default)]
-    confidence: f64,
-    #[serde(default)]
     input: f64,
     #[serde(default)]
     output: f64,
@@ -111,20 +86,6 @@ fn money(value: f64) -> String {
     } else {
         format!("${:.*}", if value < 0.1 { 3 } else { 2 }, value)
     }
-}
-
-fn source_label(key: &str) -> String {
-    match key {
-        "configured" => "Price set on the model",
-        "custom" => "Your price",
-        "custom-fuzzy" => "Your price (similar name)",
-        "catalog" => "Built-in list",
-        "catalog-fuzzy" => "Built-in list (similar name)",
-        "unknown" => "No price",
-        "local" => "Local",
-        other => other,
-    }
-    .to_string()
 }
 
 fn rows_of(entries: &[CustomPrice]) -> Vec<Row> {
@@ -253,20 +214,18 @@ pub fn PricingPage() -> Element {
     };
 
     rsx! {
-        Group { title: "Prices", value: "USD for 1M tokens, input / output",
+        Group { title: "Prices for 1M tokens, input / output",
             for item in current.used.iter() {
                 {
                     let known = item.price_source.as_deref().unwrap_or("unknown") != "unknown";
                     let listed = rows.iter().any(|r| r.id == item.model);
                     let price = item.price_match.as_ref().and_then(|name| current.price_of(name));
-                    let mut about = vec![source_label(item.price_source.as_deref().unwrap_or("unknown"))];
-                    about.extend(item.price_match.as_ref().filter(|m| **m != item.model).map(|m| format!("matched {m}")));
-                    about.push(format!("{} req in 30 days", item.requests));
+                    let local = item.price_source.as_deref() == Some("local");
                     rsx! {
                         div { key: "{item.model}-{item.price_source.clone().unwrap_or_default()}", class: "row",
-                            span { class: "row-text", b { "{item.model}" } small { {about.join(", ")} } }
+                            RowText { label: item.model.clone() }
                             div { class: "row-end",
-                                if let Some((input, output)) = price { span { "{money(input)} / {money(output)}" } }
+                                if let Some((input, output)) = price { span { "{money(input)} / {money(output)}" } } else if local { span { "Local" } }
                                 if !known && !listed {
                                     button { r#type: "button", class: "button", onclick: { let model = item.model.clone(); move |_| custom.write().push(Row { id: model.clone(), ..Default::default() }) }, "Add a price" }
                                 }
@@ -284,12 +243,10 @@ pub fn PricingPage() -> Element {
                     button { r#type: "button", class: "icon-button", "aria-label": "Remove {row.id}", title: "Remove", onclick: move |_| { custom.write().remove(index); }, Icon { d: icons::TRASH } }
                 }
             }
-            AddRow { label: "Add a price of your own", on_add: move |()| custom.write().push(Row::default()) }
-            if changed || saved().is_some() {
-                Foot { status: saved().filter(|s| !(changed && s.ok)),
-                    if changed {
-                        button { r#type: "button", class: "button primary", onclick: save, disabled: saving(), if saving() { "Saving…" } else { "Save prices" } }
-                    }
+            AddRow { label: "Add a price", on_add: move |()| custom.write().push(Row::default()) }
+            Foot { shown: changed || saved().is_some(), status: saved().filter(|s| !(changed && s.ok)),
+                if changed {
+                    button { r#type: "button", class: "button primary", onclick: save, disabled: saving(), if saving() { "Saving…" } else { "Save prices" } }
                 }
             }
         }
@@ -302,20 +259,15 @@ pub fn PricingPage() -> Element {
             if let Some(m) = matched() {
                 div { class: "row", role: "status",
                     if m.source == "unknown" {
-                        span { class: "row-text", b { "{m.name}" } small { "No price found" } }
+                        RowText { label: m.name.clone() }
+                        div { class: "row-end", span { "No price found" } }
                     } else {
-                        span { class: "row-text",
-                            b { {m.matched.clone().unwrap_or_default()} }
-                            small { {format!("{}, {} match, {}% sure{}",
-                                source_label(&if m.method.as_deref() == Some("fuzzy") { format!("{}-fuzzy", m.source) } else { m.source.clone() }),
-                                m.method.clone().unwrap_or_default(), (m.confidence * 100.0).round(),
-                                m.status.as_ref().filter(|s| *s != "current").map(|s| format!(", {s}")).unwrap_or_default())} }
-                        }
+                        RowText { label: m.matched.clone().unwrap_or_default(), badge: m.status.clone().filter(|s| s != "current").unwrap_or_default() }
                         div { class: "row-end", span { "{money(m.input)} / {money(m.output)}" } }
                     }
                 }
             }
-            Drawer { title: "Built-in list", hint: format!("Updated {}", current.updated), more: format!("{} models", current.catalog.len()), open: open(), on_toggle: move |()| open.toggle(),
+            Drawer { title: "Built-in list", open: open(), on_toggle: move |()| open.toggle(),
                 div { class: "block field-row",
                     input { value: "{filter}", placeholder: "Search models", "aria-label": "Search models", oninput: move |e| filter.set(e.value()) }
                     select { value: "{vendor}", "aria-label": "Vendor", onchange: move |e| vendor.set(e.value()),
@@ -325,14 +277,11 @@ pub fn PricingPage() -> Element {
                 }
                 for entry in shown {
                     div { key: "{entry.id}", class: "row", class: if entry.status != "current" { "dim" },
-                        span { class: "row-text",
-                            b { "{entry.id}" }
-                            small { {entry.about()} }
-                        }
+                        RowText { label: entry.id.clone(), badge: if entry.status == "current" { "" } else { entry.status.as_str() } }
                         div { class: "row-end", span { "{money(entry.input)} / {money(entry.output)}" } }
                     }
                 }
-                div { class: "row-actions",
+                div { class: "actions",
                     button { r#type: "button", class: "button", onclick: download_json, "Download JSON" }
                 }
             }

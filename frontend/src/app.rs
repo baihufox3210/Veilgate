@@ -8,12 +8,13 @@ use crate::api::{self, User};
 use crate::chat::{
     send_turn, use_chat, AbortSlot, AGENT_KEY, PROVIDER_SELECTION_KEY, THINKING_KEY,
 };
-use crate::common::{Icon, Modal, Popover, SelectionBar};
+use crate::common::{Icon, Modal, Popover, SelectionBar, Toast};
 use crate::composer::{Composer, ConversationPromptDialog};
 use crate::deletion::Deletion;
 use crate::device::use_phone_provider;
 use crate::export::download_conversation;
 use crate::icons;
+use crate::motion::{use_glide, use_linger};
 use crate::overview::Overview;
 use crate::pages::use_pages;
 use crate::request_log::text_of;
@@ -65,26 +66,12 @@ async fn load_tools() -> Option<(Vec<(String, String)>, Vec<ToolOption>)> {
         return Some((agents, Vec::new()));
     }
     let mut options: Vec<ToolOption> = Vec::new();
-    for (key, group) in [("builtin", "builtin"), ("tools", "tool")] {
+    for (key, group) in [("builtin", "builtin"), ("tools", "tool"), ("mcp", "mcp")] {
         options.extend(items(key).iter().map(|t| ToolOption {
             name: text_of(&t["name"]),
-            description: text_of(&t["description"]),
             group,
         }));
     }
-    options.extend(items("mcp").iter().map(|server| {
-        let count = server["tools"].as_array().map_or(0, Vec::len);
-        let about = text_of(&server["description"]);
-        ToolOption {
-            name: text_of(&server["name"]),
-            description: format!(
-                "{count} tool{}{}{about}",
-                if count == 1 { "" } else { "s" },
-                if about.is_empty() { "" } else { ". " },
-            ),
-            group: "mcp",
-        }
-    }));
     Some((agents, options))
 }
 
@@ -209,22 +196,15 @@ pub fn App(
                 .cloned();
             if let Some(earlier) = earlier {
                 chat.open(Some(&earlier));
-                copy_notice.set(Some(
-                    "You already have a copy of this conversation, so it was opened.".into(),
-                ));
+                copy_notice.set(Some("You already had a copy of this chat.".into()));
                 return;
             }
             let mut conversations = store.conversations;
             conversations.write().insert(0, copy.clone());
             chat.open(Some(&copy));
             let owner = copy.shared_from.as_ref().map(|s| s.owner.clone());
-            let (whose, who) = match owner {
-                Some(owner) => (format!("{owner}'s"), owner),
-                None => ("a shared".into(), "Its owner".into()),
-            };
-            copy_notice.set(Some(format!(
-                "This is your own copy of {whose} conversation. {who} will not see what you add."
-            )));
+            let whose = owner.map_or("a shared".to_string(), |owner| format!("{owner}'s"));
+            copy_notice.set(Some(format!("This is your own copy of {whose} chat.")));
         });
     }
 
@@ -424,6 +404,9 @@ pub fn App(
     };
     let preview = shown_turn.and_then(|t| (chat.previews)().get(&t.id).cloned());
     let route_visible = route_open() && !phone && !in_overview && in_settings.is_none();
+    let route_shown = use_linger(route_visible);
+    // It is in the middle of an empty chat and goes down with the first message.
+    use_glide(".composer", has_turns);
     let picking = (chat.picked)();
     let picked = picking
         .as_ref()
@@ -498,7 +481,7 @@ pub fn App(
                                 button { r#type: "button", class: "button quiet", onclick: move |_| share_open.set(true), "Share" }
                             }
                             if !phone {
-                                button { r#type: "button", class: "button quiet", class: if picking.is_some() { "on" }, disabled: is_busy, "aria-pressed": "{picking.is_some()}", title: "Pick messages to delete",
+                                button { r#type: "button", class: "button quiet", class: if picking.is_some() { "on" }, disabled: is_busy, "aria-pressed": "{picking.is_some()}",
                                     onclick: move |_| { let next = if (chat.picked)().is_some() { None } else { Some(Selection::default()) }; chat.picked.set(next); },
                                     "Select"
                                 }
@@ -530,7 +513,7 @@ pub fn App(
                             }
                         }
                         if !phone {
-                            button { r#type: "button", class: "button quiet", class: if route_visible { "on" }, onclick: move |_| route_open.set(!route_open()), title: "How messages are routed", "aria-pressed": "{route_visible}", "Route" }
+                            button { r#type: "button", class: "button quiet", class: if route_visible { "on" }, onclick: move |_| route_open.set(!route_open()), "aria-pressed": "{route_visible}", "Route" }
                         }
                         if phone {
                             button { r#type: "button", class: "icon-button", onclick: move |_| new_conversation.call(()), disabled: is_busy, "aria-label": "New chat", Icon { d: icons::NEW_CHAT } }
@@ -581,8 +564,6 @@ pub fn App(
                             Composer {
                                 chat,
                                 busy: is_busy,
-                                local_model: local_model.clone(),
-                                cloud_model: cloud_model.clone(),
                                 cloud_available: status != ModelsStatus::Loaded || !cloud_model.is_empty(),
                                 on_submit: move |_| start_send.call(((chat.prompt)(), None)),
                                 on_stop,
@@ -598,7 +579,7 @@ pub fn App(
                 }
             }
 
-            if route_visible {
+            if route_shown {
                 RoutePanel {
                     phase: shown_phase,
                     route,
@@ -675,9 +656,9 @@ pub fn App(
                 }
             }
             if let Some(n) = notice.clone() {
-                div { class: "toast", class: if !n.ok { "error" }, role: "status", span { "{n.message}" } button { r#type: "button", class: "icon-button", onclick: move |_| on_dismiss_notice.call(()), "aria-label": "Dismiss", Icon { d: icons::CLOSE } } }
+                Toast { message: n.message, error: !n.ok, on_close: move |()| on_dismiss_notice.call(()) }
             } else if let Some(message) = copy_notice() {
-                div { class: "toast", role: "status", span { "{message}" } button { r#type: "button", class: "icon-button", onclick: move |_| copy_notice.set(None), "aria-label": "Dismiss", Icon { d: icons::CLOSE } } }
+                Toast { message, on_close: move |()| copy_notice.set(None) }
             }
         }
     }

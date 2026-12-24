@@ -7,9 +7,10 @@ use crate::chat::Chat;
 use crate::common::{Icon, RouteMark};
 use crate::icons;
 use crate::markdown::Markdown;
+use crate::motion::use_glide;
 use crate::selection::Selection;
 use crate::types::{ChatResult, ConversationMemory, ConversationTurn, SharedInfo, ToolCall};
-use crate::util::{copy_text, scroll_to_bottom, sleep};
+use crate::util::{copy_text, glide_to_bottom, scroll_to_bottom, sleep};
 
 const THREAD_ID: &str = "conversation-thread";
 /// How close to the end counts as reading along with a new answer.
@@ -172,7 +173,7 @@ fn LiveAnswer(chat: Chat, follow: Signal<bool>) -> Element {
         if !thinking.is_empty() { ThinkingBlock { text: thinking, live: true } }
         if text.is_empty() {
             p { class: "waiting", role: "status",
-                if (chat.memory_busy)() { "Saving older messages to memory…" } else { {waiting_text(chat)} }
+                if (chat.memory_busy)() { "Summarizing older messages…" } else { {waiting_text(chat)} }
             }
         } else {
             div { class: "streaming",
@@ -187,7 +188,7 @@ fn LiveAnswer(chat: Chat, follow: Signal<bool>) -> Element {
 fn waiting_text(chat: Chat) -> &'static str {
     use crate::types::{Phase, Provider};
     match (chat.phase)() {
-        Phase::Sending | Phase::Analyzing => "Checking for personal data on this machine…",
+        Phase::Sending | Phase::Analyzing => "Checking for personal data…",
         _ => match (chat.route)().provider {
             Some(Provider::Cloud) => "The cloud model is answering…",
             Some(Provider::Local) => "The local model is answering…",
@@ -250,7 +251,7 @@ fn AnswerFoot(
     rsx! {
         div { class: "answer-foot",
             if let Some(inspect) = on_inspect {
-                button { r#type: "button", class: "answer-route", title: "Show how this message was routed",
+                button { r#type: "button", class: "answer-route",
                     onclick: { let id = id.clone(); move |_| inspect.call(id.clone()) },
                     RouteMark { route } b { "{side}" } span { class: "answer-model", title: "{speed}", "{result.model}" }
                 }
@@ -327,7 +328,7 @@ fn MemoryMarker(text: String) -> Element {
     rsx! {
         div { class: "memory-marker",
             p {
-                "Older messages are kept as a summary. "
+                "Older messages are summarized. "
                 button { r#type: "button", class: "text-action", "aria-expanded": "{open()}", onclick: move |_| open.set(!open()), if open() { "Hide summary" } else { "Show summary" } }
             }
             if open() { div { class: "memory-text", Markdown { text } } }
@@ -366,6 +367,9 @@ pub fn Thread(
             scroll_to_bottom(THREAD_ID);
         }
     }));
+    // After the scrolling, so that the messages above make room for a new one.
+    let order: Vec<String> = turns.iter().map(|t| t.id.clone()).collect();
+    use_glide(".thread .turn", order.clone());
 
     let username = user.as_ref().map(|u| u.username.to_lowercase());
     // In a shared chat, messages of the other members carry their name.
@@ -376,7 +380,6 @@ pub fn Thread(
     };
     let picked = (chat.picked)();
     let picking = picked.is_some();
-    let order: Vec<String> = turns.iter().map(|t| t.id.clone()).collect();
     let pick = Callback::new(move |(id, range): (String, bool)| {
         let mut next = (chat.picked)().unwrap_or_default();
         next.click(&order, &id, range);
@@ -398,8 +401,7 @@ pub fn Thread(
                 }
             },
             div { class: "thread-column", role: if picking { "group" }, "aria-label": if picking { "Pick messages" },
-                for (index, turn) in turns.iter().enumerate() {
-                    {
+                {turns.iter().enumerate().map(|(index, turn)| {
                         let id = turn.id.clone();
                         let is_last = index + 1 == turn_count;
                         let covered = memory.as_ref().map_or(0, |m| m.covered_turns);
@@ -413,6 +415,7 @@ pub fn Thread(
                                 class: "turn",
                                 class: if index < covered { "remembered" },
                                 class: if checked { "picked" },
+                                class: if busy && is_last && turn.result.is_none() { "new" },
                                 role: if picking { "checkbox" },
                                 "aria-checked": if picking { "{checked}" },
                                 "aria-label": if picking { "{start}" },
@@ -473,15 +476,12 @@ pub fn Thread(
                                 }
                             }
                         }
-                    }
-                }
+                    })}
             }
         }
-        if !follow() {
-            button { r#type: "button", class: "icon-button to-latest", "aria-label": "Go to the latest message", title: "Go to the latest message",
-                onclick: move |_| { follow.set(true); scroll_to_bottom(THREAD_ID); },
-                Icon { d: icons::CHEVRON }
-            }
+        button { r#type: "button", class: "icon-button to-latest", "aria-label": "Go to the latest message", title: "Go to the latest message", "inert": if follow() { "true" },
+            onclick: move |_| glide_to_bottom(THREAD_ID),
+            Icon { d: icons::CHEVRON }
         }
     }
 }
@@ -496,11 +496,9 @@ pub fn EmptyChat(ready: bool, is_admin: bool, on_open_models: EventHandler<()>) 
                 h2 { "What are you working on?" }
             } else if is_admin {
                 h2 { "Set up a model to start chatting" }
-                p { "Any model server you run will do, such as Ollama, LM Studio or vLLM." }
                 button { r#type: "button", class: "button primary", onclick: move |_| on_open_models.call(()), "Set up models" }
             } else {
                 h2 { "No model is set up yet" }
-                p { "Ask an administrator to set one up. You can chat here after that." }
             }
         }
     }

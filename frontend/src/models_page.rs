@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 
 use crate::api;
 use crate::common::RouteMark;
+use crate::motion::use_glide;
 use crate::request_log::text_of;
 use crate::rows::{AddRow, Drawer, Field, Foot, Group, Row, Toggle};
 use crate::util::random_hex;
@@ -47,28 +48,12 @@ struct Form {
 }
 
 impl Draft {
-    /// Which model this is and which machine it runs on.
-    fn summary(&self) -> String {
-        if self.model.is_empty() {
-            return "Not set up".into();
-        }
-        let host = self
-            .base_url
-            .split_once("://")
-            .map_or(self.base_url.as_str(), |(_, rest)| rest)
-            .split('/')
-            .next()
-            .unwrap_or_default();
-        let model = if host.is_empty() {
-            self.model.clone()
-        } else {
-            format!("{} on {host}", self.model)
-        };
-        if self.alias.is_empty() {
-            model
-        } else {
-            format!("{}, {model}", self.alias)
-        }
+    /// What people see it called.
+    fn name(&self) -> Option<String> {
+        [&self.alias, &self.model]
+            .into_iter()
+            .find(|name| !name.is_empty())
+            .cloned()
     }
 }
 
@@ -220,12 +205,12 @@ fn ConnectionFields(
     let can_list = !probe.working && !d.base_url.is_empty();
     let can_test = !probe.working && !d.model.is_empty() && !d.base_url.is_empty();
     let model_placeholder = if d.model.is_empty() {
-        "e.g. House model".to_string()
+        "House model".to_string()
     } else {
         d.model.clone()
     };
     let analysis_placeholder = if d.model.is_empty() {
-        "e.g. qwen3:1.7b".to_string()
+        "qwen3:1.7b".to_string()
     } else {
         d.model.clone()
     };
@@ -248,15 +233,15 @@ fn ConnectionFields(
             }
             datalist { id: "{list_id}", for model in models.iter() { option { key: "{model}", value: "{model}" } } }
         }
-        Field { label: "Shown as", hint: "Optional",
+        Field { label: "Shown as",
             input { value: "{d.alias}", oninput: move |e| { let v = e.value(); set.call(Box::new(move |x| x.alias = v.clone())) }, placeholder: "{model_placeholder}" }
         }
         if is_main && !is_cloud {
-            Field { label: "Analysis model", hint: "Optional, a smaller one is faster",
+            Field { label: "Analysis model",
                 input { value: "{d.analysis_model}", list: "{list_id}", oninput: move |e| { let v = e.value(); set.call(Box::new(move |x| x.analysis_model = v.clone())) }, placeholder: "{analysis_placeholder}", spellcheck: "false" }
             }
-            Field { label: "Embedding model", hint: "Optional, for /v1/embeddings",
-                input { value: "{d.embedding_model}", list: "{list_id}", oninput: move |e| { let v = e.value(); set.call(Box::new(move |x| x.embedding_model = v.clone())) }, placeholder: "e.g. nomic-embed-text", spellcheck: "false" }
+            Field { label: "Embedding model",
+                input { value: "{d.embedding_model}", list: "{list_id}", oninput: move |e| { let v = e.value(); set.call(Box::new(move |x| x.embedding_model = v.clone())) }, placeholder: "nomic-embed-text", spellcheck: "false" }
             }
         }
         Field { label: "Thinking",
@@ -267,14 +252,14 @@ fn ConnectionFields(
             }
         }
         if is_cloud {
-            Field { label: "Input price", hint: "For 1M tokens",
-                NumberStepper { value: d.input_cost.clone(), on_change: move |v: String| set.call(Box::new(move |x| x.input_cost = v.clone())), min: 0.0, decimals: 2, placeholder: "From the price list", label: "Input price", unit: "USD" }
+            Field { label: "Input price",
+                NumberStepper { value: d.input_cost.clone(), on_change: move |v: String| set.call(Box::new(move |x| x.input_cost = v.clone())), min: 0.0, decimals: 2, placeholder: "From the price list", label: "Input price", unit: "USD / 1M" }
             }
-            Field { label: "Output price", hint: "For 1M tokens",
-                NumberStepper { value: d.output_cost.clone(), on_change: move |v: String| set.call(Box::new(move |x| x.output_cost = v.clone())), min: 0.0, decimals: 2, placeholder: "From the price list", label: "Output price", unit: "USD" }
+            Field { label: "Output price",
+                NumberStepper { value: d.output_cost.clone(), on_change: move |v: String| set.call(Box::new(move |x| x.output_cost = v.clone())), min: 0.0, decimals: 2, placeholder: "From the price list", label: "Output price", unit: "USD / 1M" }
             }
         }
-        div { class: "row-actions",
+        div { class: "actions",
             {children}
             button { r#type: "button", class: "button", onclick: move |_| on_probe.call("test"), disabled: !can_test, if probe.working { "Testing…" } else { "Test connection" } }
             Probe { status: probe.ok.map(|ok| Status { ok, message: probe.message.clone() }) }
@@ -303,6 +288,8 @@ pub fn ModelsPage(on_saved: EventHandler<()>) -> Element {
             }
         });
     });
+
+    use_glide(".models>.panel>.drawer", form.read().order.clone());
 
     if !load_error().is_empty() {
         return rsx! { ErrorBox { message: load_error() } };
@@ -373,10 +360,7 @@ pub fn ModelsPage(on_saved: EventHandler<()>) -> Element {
                         None => ProbeState {
                             working: false,
                             ok: Some(true),
-                            message: format!(
-                                "{} models found, pick one in the Model field",
-                                list.len()
-                            ),
+                            message: format!("{} models found", list.len()),
                         },
                     };
                     models.write().insert(target.clone(), list);
@@ -443,31 +427,22 @@ pub fn ModelsPage(on_saved: EventHandler<()>) -> Element {
         });
     };
 
-    let note = if current.source == "env" {
-        Some(if current.local.model.is_empty() {
-            "Start with the address and the model of your local model server.".to_string()
-        } else {
-            "Read from .env until you save here.".to_string()
-        })
-    } else {
-        None
-    };
     let changed = current.edited(&saved());
     rsx! {
         fieldset { disabled: read_only,
-            if let Some(note) = note { p { class: "note", "{note}" } }
             if read_only { p { class: "note", "Set in the ROUTING_CONFIG file." } }
-            Group { title: "Models",
-                for id in ordered.clone() {
-                    {
+            Group { label: "Models", class: "models",
+                {ordered.clone().into_iter().map(|id| {
                         let extra = current.extras.iter().find(|e| e.id == id).cloned();
                         let locality = if id == "cloud" { "cloud".to_string() } else { extra.as_ref().map_or("local".to_string(), |e| e.locality.clone()) };
                         let draft = if id == "local" { current.local.clone() } else if id == "cloud" { current.cloud.clone() } else { extra.as_ref().map(|e| e.draft.clone()).unwrap_or_default() };
                         let title = match &extra {
                             Some(e) if !e.name.is_empty() => e.name.clone(),
-                            Some(_) => "Unnamed model".to_string(),
-                            None if id == "local" => "Local model".to_string(),
-                            None => "Cloud model".to_string(),
+                            _ => draft.name().unwrap_or_else(|| match &extra {
+                                Some(_) => "New model".to_string(),
+                                None if id == "local" => "Local model".to_string(),
+                                None => "Cloud model".to_string(),
+                            }),
                         };
                         let expanded = read_only || current.open.contains(&id);
                         let position = ordered.iter().position(|n| *n == id).unwrap_or(0);
@@ -477,13 +452,13 @@ pub fn ModelsPage(on_saved: EventHandler<()>) -> Element {
                         let toggle_id = id.clone();
                         let (up, down) = (ordered.clone(), ordered.clone());
                         rsx! {
-                            Drawer { key: "{id}", title, hint: draft.summary(), more: state, dim: off,
+                            Drawer { key: "{id}", title, value: state, dim: off,
                                 lead: rsx! { RouteMark { route: locality.clone() } },
                                 open: expanded,
                                 on_toggle: move |()| { let open = toggled(&form.peek().open, &toggle_id); form.write().open = open; },
                                 if let Some(extra) = extra.clone() {
                                     Field { label: "Name",
-                                        input { value: "{extra.name}", placeholder: "e.g. Code model", maxlength: "60",
+                                        input { value: "{extra.name}", placeholder: "Code model", maxlength: "60",
                                             oninput: { let id = extra.id.clone(); move |e| { let v = e.value(); if let Some(x) = form.write().extras.iter_mut().find(|x| x.id == id) { x.name = v; } } } }
                                     }
                                     Row { label: "Runs",
@@ -521,8 +496,7 @@ pub fn ModelsPage(on_saved: EventHandler<()>) -> Element {
                                 }
                             }
                         }
-                    }
-                }
+                    })}
                 if !read_only {
                     AddRow { label: "Add a model", on_add: move |()| {
                         let id = format!("m{}", random_hex(4));
@@ -536,14 +510,13 @@ pub fn ModelsPage(on_saved: EventHandler<()>) -> Element {
                 }
             }
             Group { title: "Routing",
-                Toggle { label: "Use the cloud model", hint: "Off, every message stays on your server", checked: current.cloud_enabled, disabled: read_only, on_change: move |on| form.write().cloud_enabled = on }
-                for (mode, label, hint) in [
-                    ("hybrid", "Fast analysis", "Built-in rules decide whenever the cloud is out of the question"),
-                    ("llm", "Thorough analysis", "The local model checks every message"),
-                ] {
-                    label { key: "{mode}", class: "row toggle",
-                        span { class: "row-text", b { "{label}" } small { "{hint}" } }
-                        input { r#type: "radio", name: "analysis-mode", checked: current.analysis_mode == mode, onchange: move |_| form.write().analysis_mode = mode.into() }
+                Toggle { label: "Use the cloud model", checked: current.cloud_enabled, disabled: read_only, on_change: move |on| form.write().cloud_enabled = on }
+                Row { label: "Analysis",
+                    div { class: "segmented", role: "radiogroup", "aria-label": "Analysis",
+                        for (mode, label) in [("hybrid", "Fast"), ("llm", "Thorough")] {
+                            button { r#type: "button", key: "{mode}", role: "radio", "aria-checked": "{current.analysis_mode == mode}", class: if current.analysis_mode == mode { "selected" },
+                                onclick: move |_| form.write().analysis_mode = mode.into(), "{label}" }
+                        }
                     }
                 }
             }
@@ -566,17 +539,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_model_says_which_and_where() {
+    fn a_model_is_called_what_people_see() {
         let mut draft = Draft::default();
-        assert_eq!(draft.summary(), "Not set up");
+        assert_eq!(draft.name(), None);
         draft.model = "qwen2.5:7b".into();
-        draft.base_url = "http://192.168.1.4:11434/v1".into();
-        assert_eq!(draft.summary(), "qwen2.5:7b on 192.168.1.4:11434");
+        assert_eq!(draft.name().as_deref(), Some("qwen2.5:7b"));
         draft.alias = "House model".into();
-        assert_eq!(
-            draft.summary(),
-            "House model, qwen2.5:7b on 192.168.1.4:11434"
-        );
+        assert_eq!(draft.name().as_deref(), Some("House model"));
     }
 
     #[test]

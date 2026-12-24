@@ -72,10 +72,10 @@ fn pricing_notes(stats: &UsageStats) -> Option<Element> {
     Some(rsx! {
         section { class: "pricing-notes", "aria-label": "About the cost figures",
             if !pricing.unknown.is_empty() {
-                p { class: "warn", b { "No price for {unknown_models.join(\", \")}." } " {unknown_count} request{plural(unknown_count)} counted as no saving." }
+                p { class: "warn", b { "No price for {unknown_models.join(\", \")}" } ", {unknown_count} request{plural(unknown_count)}" }
             }
             if !pricing.baseline_unknown.is_empty() {
-                p { class: "warn", b { "The comparison model {baseline_models.join(\", \")} has no price," } " so savings read as $0 for {baseline_count} request{plural(baseline_count)}." }
+                p { class: "warn", b { "No price to compare with for {baseline_models.join(\", \")}" } ", {baseline_count} request{plural(baseline_count)}" }
             }
             if !pricing.fuzzy.is_empty() {
                 p { b { "Priced by similar name:" } " {fuzzy.join(\", \")}" }
@@ -169,8 +169,8 @@ fn WeekChart(stats: UsageStats) -> Element {
             div { class: "week-plot", "aria-hidden": "true",
                 div { class: "axis", span { "{top}" } span { "{top / 2}" } span { "0" } }
                 div { class: "columns",
-                    for day in days.iter() {
-                        div { key: "{day.date}", class: "column", tabindex: "0",
+                    for (index, day) in days.iter().enumerate() {
+                        div { key: "{day.date}", class: "column", tabindex: "0", style: "--day:{index}",
                             div { class: "stack",
                                 if day.cloud > 0 { i { class: "cloud", style: "height:{share(day.cloud)}%" } }
                                 if day.local > 0 { i { class: "local", style: "height:{share(day.local)}%" } }
@@ -311,7 +311,6 @@ pub fn Overview(
                         if phase.busy() { Spinner { label: "A request is running" } }
                         if !log.is_empty() { button { r#type: "button", class: "text-action", onclick: move |_| on_clear_log.call(()), "Clear" } }
                     }
-                    p { "Holds personal data, so it is only kept in this tab." }
                     if log.is_empty() {
                         p { class: "log-empty", "Nothing sent yet" }
                     } else {
