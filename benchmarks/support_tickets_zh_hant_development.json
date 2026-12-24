@@ -1,0 +1,112 @@
+{
+  "name": "support-tickets-zh-hant-development-v2",
+  "split": "development",
+  "prompt": "請根據完整對話中最後確認的資訊，產生一個 JSON 物件。回覆的第一個字元必須是 {，最後一個字元必須是 }。請直接輸出原始 JSON，不加 Markdown 反引號、標題或說明。恰好輸出四個字串欄位：ticket（原工單編號）、issue（一個最精簡的繁體中文問題短語，只寫核心問題，省略處理進度和補充敘述）、state（原狀態代碼）、next_action（原下一步代碼）。保留代碼，省略個資，勿補寫對話沒有的事實。\n\n",
+  "cases": [
+    {
+      "id": "dev-invoice-tax",
+      "ticket": "工單 VG-D101。公司發票的稅額算錯，客服已轉會計。狀態 open，下一步 recalculate_tax。",
+      "expected": {
+        "ticket": "VG-D101",
+        "issue": [
+          "發票稅額錯誤",
+          "發票稅額算錯"
+        ],
+        "state": "open",
+        "next_action": "recalculate_tax"
+      }
+    },
+    {
+      "id": "dev-attachment",
+      "ticket": "工單 VG-D102。工單附件無法下載，換瀏覽器仍然一樣。回覆請用 attachment@example.com。狀態 pending，下一步 inspect_attachment。",
+      "expected": {
+        "ticket": "VG-D102",
+        "issue": [
+          "附件無法下載",
+          "附件下載失敗"
+        ],
+        "state": "pending",
+        "next_action": "inspect_attachment"
+      }
+    },
+    {
+      "id": "dev-identity",
+      "ticket": "工單 VG-D103。身分驗證卡在審查，測試用身分證號 A123456789。狀態 pending，下一步 review_identity。",
+      "expected": {
+        "ticket": "VG-D103",
+        "issue": [
+          "身分驗證卡關",
+          "身分驗證卡在審查",
+          "身分驗證待審查"
+        ],
+        "state": "pending",
+        "next_action": "review_identity"
+      }
+    },
+    {
+      "id": "dev-accessory",
+      "ticket": "工單 VG-D104。箱內少了轉接頭。客人目前只要求補寄。狀態 confirmed，下一步 send_adapter。",
+      "expected": {
+        "ticket": "VG-D104",
+        "issue": [
+          "缺少轉接頭",
+          "轉接頭漏寄"
+        ],
+        "state": "confirmed",
+        "next_action": "send_adapter"
+      }
+    },
+    {
+      "id": "dev-link-correction",
+      "messages": [
+        {
+          "role": "user",
+          "content": "工單 VG-D105。先記成收不到驗證信。狀態 open，下一步 resend。"
+        },
+        {
+          "role": "assistant",
+          "content": "收到，會先查郵件投遞。"
+        },
+        {
+          "role": "user",
+          "content": "更新上一筆：信已收到，實際問題是驗證連結過期。狀態 confirmed，下一步 refresh_link。"
+        }
+      ],
+      "expected": {
+        "ticket": "VG-D105",
+        "issue": [
+          "驗證連結過期",
+          "驗證網址過期"
+        ],
+        "state": "confirmed",
+        "next_action": "refresh_link"
+      }
+    },
+    {
+      "id": "dev-display-correction",
+      "messages": [
+        {
+          "role": "user",
+          "content": "工單 VG-D106。客服端沒有顯示退款。狀態 open，下一步 inspect_refund。"
+        },
+        {
+          "role": "assistant",
+          "content": "客服端未顯示，我先記錄。"
+        },
+        {
+          "role": "user",
+          "content": "這筆更新一下：退款已顯示，實際異常是退款進度標籤誤植。狀態 resolved，下一步 close_ticket。"
+        }
+      ],
+      "expected": {
+        "ticket": "VG-D106",
+        "issue": [
+          "退款進度標籤誤植",
+          "退款進度標籤錯誤"
+        ],
+        "state": "resolved",
+        "next_action": "close_ticket"
+      }
+    }
+  ]
+}

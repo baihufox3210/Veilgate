@@ -1,6 +1,8 @@
 mod analyze;
+mod classify;
 mod generate;
 mod helpers;
+mod measured;
 mod types;
 
 use std::collections::HashMap;
@@ -20,9 +22,9 @@ use veilgate_core::model::Locality;
 use veilgate_privacy::cache::AnalysisCache;
 use veilgate_privacy::guard::{OutputGuard, check_injection};
 use veilgate_privacy::pii::{
-    CustomFinder, FindOptions, find_personal_data, has_slow_finders, supported_types,
+    CustomFinder, FindOptions, find_personal_data, has_slow_finders, matched_custom_types,
+    supported_types,
 };
-use veilgate_privacy::policy::RoutingPolicy;
 use veilgate_privacy::prompts::MEMORY_SYSTEM_PROMPT;
 use veilgate_privacy::redaction::RedactionVault;
 use veilgate_privacy::redaction::placeholder::PLACEHOLDER_INSTRUCTION;
@@ -38,6 +40,10 @@ use veilgate_store::repo::usage::{UsageRecord, token_cost};
 use crate::analyzer::Analyzer;
 use crate::pricing::{Price, PriceBook};
 
+pub use classify::{
+    AttachmentReference, CandidateAssessment, CandidateStatus, Context, Disposition, Intent,
+    IntentSource, Operation, RequestClassification, Requirement, classify as classify_request,
+};
 pub use helpers::{ANALYSIS_BATCH_SEPARATOR, message_texts, user_texts};
 pub use types::{
     ChatRequest, ChatResponse, GatewayEvent, PerformanceStats, Redaction, RoutingInfo, UsageStats,
@@ -68,7 +74,6 @@ pub struct GatewayParts {
     pub local_provider: Arc<dyn Provider>,
     pub cloud_provider: Option<Arc<dyn Provider>>,
     pub analyzer: Arc<dyn Analyzer>,
-    pub policy: RoutingPolicy,
     pub routing: Option<RoutingConfig>,
     pub providers: Option<HashMap<String, Arc<dyn Provider>>>,
     pub usage_store: Option<Store>,
@@ -81,7 +86,6 @@ pub(crate) struct PreparedChat {
     pub provider: Arc<dyn Provider>,
     pub messages: Vec<ChatMessage>,
     pub vault: SharedVault,
-    pub redact_off: Vec<String>,
 }
 
 impl PreparedChat {
@@ -99,6 +103,80 @@ impl PreparedChat {
 
     fn vault_len(&self) -> usize {
         locked(&self.vault).len()
+    }
+
+    fn upstream_preview(
+        &self,
+        request: &ChatRequest,
+        options: &Map<String, Value>,
+    ) -> Option<Result<String, &'static str>> {
+        if !request.include_upstream_preview {
+            return None;
+        }
+        Some(self.preview_text(request, options))
+    }
+
+    fn preview_text(
+        &self,
+        request: &ChatRequest,
+        options: &Map<String, Value>,
+    ) -> Result<String, &'static str> {
+        if self
+            .route
+            .model
+            .reasoning
+            .thinking(request.generation_effort(), false)
+            .is_some()
+        {
+            return Err("reasoning");
+        }
+        if options.contains_key("messages")
+            || options
+                .get("extra_body")
+                .and_then(Value::as_object)
+                .is_some_and(|body| body.contains_key("messages"))
+        {
+            return Err("custom_messages");
+        }
+        if request
+            .toolset
+            .as_ref()
+            .is_some_and(|tools| !tools.is_empty())
+        {
+            return Err("tools");
+        }
+        if request.messages.len() <= request.trusted_messages {
+            return Err("no_user_text");
+        }
+        let input = request
+            .messages
+            .last()
+            .filter(|message| message.role == "user")
+            .and_then(|message| message.content.as_str())
+            .ok_or("no_user_text")?;
+        let sent = self
+            .messages
+            .last()
+            .filter(|message| message.role == "user")
+            .and_then(|message| message.content.as_str())
+            .ok_or("no_user_text")?;
+        if sent == input {
+            return Err("unchanged");
+        }
+        let vault = locked(&self.vault);
+        if vault
+            .entries()
+            .iter()
+            .any(|entry| sent.contains(&entry.value))
+            || self
+                .analysis
+                .personal_data_values
+                .iter()
+                .any(|value| !value.is_empty() && sent.contains(value))
+        {
+            return Err("unsafe");
+        }
+        Ok(sent.to_owned())
     }
 
     fn redactions(&self) -> Vec<Redaction> {
@@ -154,7 +232,6 @@ impl GatewayService {
             local_provider,
             cloud_provider,
             analyzer,
-            policy,
             routing,
             providers,
             usage_store,
@@ -163,10 +240,7 @@ impl GatewayService {
         let (routing, providers) = match routing {
             Some(routing) => (routing, providers.unwrap_or_default()),
             None => {
-                let routing = config_from_settings(
-                    &settings,
-                    policy.cloud_enabled() && cloud_provider.is_some(),
-                );
+                let routing = config_from_settings(&settings, cloud_provider.is_some());
                 let mut map: HashMap<String, Arc<dyn Provider>> = HashMap::new();
                 map.insert("local".into(), local_provider);
                 if let Some(cloud) = cloud_provider {
@@ -271,7 +345,6 @@ impl GatewayService {
         record.provider = Some("local".into());
         record.provider_name = Some(route.provider.name.clone());
         record.model = Some(model.clone());
-        record.task_type = Some("embedding".into());
         let started = Instant::now();
         match provider.embed(&model, input, options).await {
             Err(error) => {
@@ -468,7 +541,7 @@ impl GatewayService {
         try_stream! {
             let total_started = Instant::now();
             let mut request = request;
-            let user_input = self.validated_user_input(&request)?;
+            self.validated_user_input(&request)?;
             let injection_action = self.settings.injection_action;
             let mut force_local = self.key_restriction(&principal).await;
             if injection_action != InjectionAction::Off {
@@ -500,17 +573,45 @@ impl GatewayService {
             }
 
             yield GatewayEvent::new("analysis_started", json!({"request_id": with_record(&record, |r| r.id.clone())}));
-            let (analysis, analysis_ms, analysis_source) = self.analyze(&request, &user_input).await?;
+            let classification_started = Instant::now();
+            let mut classification = classify::classify(&request);
+            let classification_ms = classification_started.elapsed().as_secs_f64() * 1000.0;
+            if self.settings.ask_for_missing_context
+                && classification.disposition == Disposition::NeedsClarification
+            {
+                let latest_uses_cjk = helpers::user_texts(&request.messages)
+                    .last().is_some_and(|text| text.chars().any(|ch| ('\u{3400}'..='\u{9fff}').contains(&ch)));
+                let question = if latest_uses_cjk {
+                    "可以貼上或補充你指的內容嗎？"
+                } else {
+                    "Could you share the content you are referring to?"
+                };
+                Err(GatewayError::ClarificationRequired(question.into()))?;
+            }
+            let (mut analysis, analysis_ms, analysis_source) =
+                self.analyze_classified(&request, &classification).await?;
+            let keep_local = &self.engine.config().privacy.never_cloud;
+            if !keep_local.is_empty() {
+                let trusted = request.trusted_messages.min(request.messages.len());
+                let texts = helpers::message_texts(&request.messages[trusted..]);
+                let matched = matched_custom_types(texts.iter().map(String::as_str), keep_local);
+                for kind in keep_local {
+                    if matched.contains(kind) && !analysis.personal_data_types.contains(kind) {
+                        analysis.personal_data_types.push(kind.clone());
+                    }
+                }
+                analysis.contains_personal_data |= !matched.is_empty();
+            }
+            classification.apply_model_intent(analysis.semantic_intent.as_deref());
             yield GatewayEvent::new("analysis_completed", json!({
+                "classification": classification,
+                "classification_ms": classification_ms,
+                "analysis_ms": analysis_ms,
                 "source": analysis_source,
-                "complexity": analysis.complexity,
-                "task_type": analysis.task_type,
                 "contains_personal_data": analysis.contains_personal_data,
                 "personal_data_types": analysis.personal_data_types,
             }));
             with_record(&record, |r| {
-                r.task_type = Some(serde_json::to_value(analysis.task_type).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default());
-                r.complexity = Some(serde_json::to_value(analysis.complexity).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default());
                 r.analysis_source = Some(analysis_source.to_string());
                 r.personal_data_types = analysis.personal_data_types.clone();
                 r.analysis_ms = analysis_ms;
@@ -518,11 +619,12 @@ impl GatewayService {
 
             let mut prepared = if has_slow_finders() {
                 let (service, req, ana, off) = (self.clone(), request.clone(), analysis.clone(), principal.redact_off.clone());
-                tokio::task::spawn_blocking(move || service.prepare(&req, &ana, &off))
+                let request_classification = classification.clone();
+                tokio::task::spawn_blocking(move || service.prepare(&req, &ana, &off, &request_classification))
                     .await
                     .map_err(|e| GatewayError::Unexpected(e.to_string()))??
             } else {
-                self.prepare(&request, &analysis, &principal.redact_off)?
+                self.prepare(&request, &analysis, &principal.redact_off, &classification)?
             };
             if let Some((reason, rule)) = &force_local
                 && prepared.route.rule.as_deref() != Some("privacy.never_cloud")
@@ -530,6 +632,11 @@ impl GatewayService {
                 prepared.route.reason = reason.clone();
                 prepared.route.rule = Some(rule.clone());
             }
+            let cloud_blocked = force_local.is_some()
+                || !self.cloud_allowed(&analysis);
+            let candidates = classify::assess_candidates(
+                &self.engine, &request, &classification, cloud_blocked,
+            );
             with_record(&record, |r| r.redacted_values = prepared.vault_len() as i64);
             note_route(&record, &prepared);
             let output_action = self.settings.output_pii_action;
@@ -545,23 +652,38 @@ impl GatewayService {
                 "model": prepared.public_model(),
                 "rule": prepared.route.rule,
                 "reason": prepared.route.reason,
-                "complexity": analysis.complexity,
+                "candidate_assessments": candidates,
                 "redacted_values": prepared.vault_len(),
                 "redactions": prepared.redactions(),
             }));
+
+            if self.settings.enforce_model_capabilities
+                && let Some(requirement) = classification.incompatible_payload(&prepared.route.model)
+            {
+                Err(GatewayError::UnsupportedModelCapability(format!(
+                    "Model '{}' has no declared support for {}",
+                    prepared.public_model(), requirement.label(),
+                )))?;
+            }
 
             let generation_started = Instant::now();
             let mut attempt: Option<PreparedChat> = Some(prepared.clone());
             let mut fallback_from: Option<Locality> = None;
             let mut result: Option<generate::Generated> = None;
+            let mut first_text_ms = None;
             while let Some(current) = attempt.take() {
-                let next_attempt = if fallback_from.is_none() {
-                    self.fallback_for(&request, &current, analysis_source)?
-                } else {
-                    None
+                let prepare_fallback = || {
+                    if fallback_from.is_none() {
+                        self.fallback_for(&request, &current).map(|next| {
+                            next.filter(|attempt| !self.settings.enforce_model_capabilities
+                                || classification.incompatible_payload(&attempt.route.model).is_none())
+                        })
+                    } else {
+                        Ok(None)
+                    }
                 };
                 if !self.breaker_allows(&current.route.provider.name) {
-                    let Some(next) = next_attempt else {
+                    let Some(next) = prepare_fallback()? else {
                         Err(GatewayError::ProviderUnavailable(format!(
                             "The {} provider is temporarily unavailable",
                             current.route.provider.name
@@ -589,7 +711,13 @@ impl GatewayService {
                         match item {
                             Ok(generate::Item::Done(done)) => result = Some(done),
                             Ok(generate::Item::Event(event)) => {
-                                emitted_text = true;
+                                // Tool calls may have side effects, so they must not be replayed.
+                                emitted_text |= matches!(event.kind.as_str(), "delta" | "tool_call" | "tool_result");
+                                if stream && event.kind == "delta" && first_text_ms.is_none()
+                                    && event.data.get("content").and_then(Value::as_str).is_some_and(|text| !text.is_empty())
+                                {
+                                    first_text_ms = Some(total_started.elapsed().as_secs_f64() * 1000.0);
+                                }
                                 if event.kind == "tool_result" {
                                     self.audit_tool(&record, &event.data).await;
                                 }
@@ -605,7 +733,8 @@ impl GatewayService {
                 if let Some(error) = failure {
                     if matches!(error, GatewayError::ProviderOutage { .. } | GatewayError::ProviderTimeout(_)) {
                         self.breaker_failure(&current.route.provider.name);
-                        let Some(next) = next_attempt.filter(|_| !emitted_text) else {
+                        let next = if emitted_text { None } else { prepare_fallback()? };
+                        let Some(next) = next else {
                             Err(error)?;
                             unreachable!()
                         };
@@ -613,6 +742,7 @@ impl GatewayService {
                             locked(g).discard_pending();
                         }
                         fallback_from = Some(current.locality());
+                        yield GatewayEvent::bare("reset");
                         yield fallback_event(&current, &next, &error.to_string());
                         note_route(&record, &next);
                         with_record(&record, |r| r.fallback_from = Some(current.locality().as_str().into()));
@@ -641,6 +771,7 @@ impl GatewayService {
                 r.output_redactions = output_findings.len() as i64;
                 r.injection_signals.clone()
             });
+            let preview = prepared.upstream_preview(&request, &options);
             let response = ChatResponse {
                 id: with_record(&record, |r| r.id.clone()),
                 model: resolved_model,
@@ -648,9 +779,12 @@ impl GatewayService {
                 reasoning: Some(result.reasoning).filter(|r| !r.is_empty()),
                 finish_reason: result.finish_reason,
                 provider: prepared.locality(),
+                upstream_preview: preview.clone().and_then(Result::ok),
+                upstream_preview_omitted: preview.and_then(Result::err),
                 routing: RoutingInfo {
-                    complexity: analysis.complexity,
-                    task_type: analysis.task_type,
+                    classification,
+                    classification_ms,
+                    candidate_assessments: candidates,
                     contains_personal_data: analysis.contains_personal_data,
                     personal_data_types: analysis.personal_data_types.clone(),
                     provider: prepared.locality(),
@@ -668,6 +802,7 @@ impl GatewayService {
                 performance: Some(PerformanceStats {
                     analysis_ms,
                     generation_ms,
+                    first_text_ms,
                     total_ms: total_started.elapsed().as_secs_f64() * 1000.0,
                 }),
             };
@@ -829,12 +964,10 @@ impl GatewayService {
         &self,
         request: &ChatRequest,
         prepared: &PreparedChat,
-        analysis_source: &str,
     ) -> Result<Option<PreparedChat>, GatewayError> {
         if request.provider_selection != veilgate_routing::Selection::Auto {
             return Ok(None);
         }
-        let analysis = &prepared.analysis;
         if prepared.locality() == Locality::Cloud {
             let Some(mut route) = self.engine.default_route(Locality::Local) else {
                 return Ok(None);
@@ -850,31 +983,7 @@ impl GatewayService {
                 ..prepared.clone()
             }));
         }
-        let Some(mut route) = self.engine.default_route(Locality::Cloud) else {
-            return Ok(None);
-        };
-        if !(self.settings.fallback_to_cloud
-            && self.providers.contains_key(&route.provider.name)
-            && analysis_source != "rules"
-            && !analysis.contains_personal_data)
-        {
-            return Ok(None);
-        }
-        let mut vault = RedactionVault::new(
-            &analysis.personal_data_values,
-            CustomFinder::Installed,
-            &prepared.redact_off,
-        );
-        route.reason = "Local provider unavailable; fell back to the cloud model.".into();
-        let provider = self.provider_for(&route)?;
-        let messages = self.redacted_messages(request, &mut vault);
-        Ok(Some(PreparedChat {
-            route,
-            provider,
-            messages,
-            vault: Arc::new(Mutex::new(vault)),
-            ..prepared.clone()
-        }))
+        Ok(None)
     }
 
     fn provider_for(&self, route: &Route) -> Result<Arc<dyn Provider>, GatewayError> {
@@ -915,15 +1024,10 @@ impl GatewayService {
         request: &ChatRequest,
         analysis: &RequestAnalysis,
     ) -> Result<Route, GatewayError> {
-        let chars: usize = helpers::message_texts(&request.messages)
-            .iter()
-            .map(|t| t.chars().count())
-            .sum();
         self.engine.decide(
             analysis,
             request.provider_selection,
             request.model.as_deref(),
-            chars as u64,
         )
     }
 
@@ -932,6 +1036,7 @@ impl GatewayService {
         request: &ChatRequest,
         analysis: &RequestAnalysis,
         redact_off: &[String],
+        classification: &RequestClassification,
     ) -> Result<PreparedChat, GatewayError> {
         let mut route = self.route(request, analysis)?;
         if route.locality() == Locality::Cloud && !redactable(analysis) {
@@ -948,6 +1053,13 @@ impl GatewayService {
                 rule: Some("privacy.unredactable".into()),
             };
         }
+        let route = measured::select(
+            &self.engine,
+            request,
+            classification,
+            route,
+            self.cloud_allowed(analysis),
+        );
         let provider = self.provider_for(&route)?;
         let mut vault = RedactionVault::new(
             &analysis.personal_data_values,
@@ -961,8 +1073,18 @@ impl GatewayService {
             provider,
             messages,
             vault: Arc::new(Mutex::new(vault)),
-            redact_off: redact_off.to_vec(),
         })
+    }
+
+    fn cloud_allowed(&self, analysis: &RequestAnalysis) -> bool {
+        redactable(analysis)
+            && !self
+                .engine
+                .config()
+                .privacy
+                .never_cloud
+                .iter()
+                .any(|kind| analysis.personal_data_types.contains(kind))
     }
 
     fn redacted_messages(

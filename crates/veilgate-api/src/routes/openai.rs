@@ -148,9 +148,20 @@ pub fn error_response(status: u16, message: &str, code: Option<&str>) -> Respons
         .into_response()
 }
 
+fn chat_error_response(error: &veilgate_core::GatewayError) -> Response {
+    use veilgate_core::GatewayError;
+    let (status, message) = http_error_for(error);
+    let code = match error {
+        GatewayError::ClarificationRequired(_) => Some("clarification_required"),
+        GatewayError::UnsupportedModelCapability(_) => Some("unsupported_model_capability"),
+        _ => None,
+    };
+    error_response(status, &message, code)
+}
+
 fn resolve_model(name: &str, engine: &RuleEngine) -> Result<(Selection, Option<String>), Rejected> {
     match name {
-        AUTO_MODEL | "auto" => return Ok((Selection::Auto, None)),
+        AUTO_MODEL => return Ok((Selection::Auto, None)),
         LOCAL_MODEL => return Ok((Selection::Local, None)),
         CLOUD_MODEL => return Ok((Selection::Cloud, None)),
         _ => {}
@@ -361,8 +372,7 @@ async fn create_chat_completion(
         let response = match gateway.chat(request, Some(options), Some(principal)).await {
             Ok(response) => response,
             Err(error) => {
-                let (status, message) = http_error_for(&error);
-                return Ok(error_response(status, &message, None));
+                return Ok(chat_error_response(&error));
             }
         };
         let mut message = json!({"role": "assistant", "content": response.content});
@@ -398,8 +408,7 @@ async fn create_chat_completion(
             Ok(event) => event,
             Err(error) => {
                 drop(events);
-                let (status, message) = http_error_for(&error);
-                return Ok(error_response(status, &message, None));
+                return Ok(chat_error_response(&error));
             }
         };
         match event.kind.as_str() {
@@ -479,6 +488,9 @@ fn sse(
         };
         yield Ok(chunk(json!({"role": "assistant", "content": ""}), Value::Null, None));
         let mut pending = first.map(Ok);
+        // OpenAI deltas cannot retract reasoning from an attempt that falls back.
+        let mut pending_reasoning = Vec::new();
+        let mut attempt_committed = false;
         loop {
             let item = match pending.take() {
                 Some(item) => item,
@@ -489,12 +501,28 @@ fn sse(
             };
             match item {
                 Ok(event) => {
+                    if event.kind == "reset" {
+                        pending_reasoning.clear();
+                        continue;
+                    }
+                    if event.kind == "delta" || event.response.is_some()
+                        || matches!(event.kind.as_str(), "tool_call" | "tool_result")
+                    {
+                        attempt_committed = true;
+                        for text in pending_reasoning.drain(..) {
+                            yield Ok(chunk(json!({"reasoning_content": text}), Value::Null, None));
+                        }
+                    }
                     if event.kind == "delta" {
                         let text = event.data.get("content").cloned().unwrap_or(Value::Null);
                         yield Ok(chunk(json!({"content": text}), Value::Null, None));
                     } else if event.kind == "thinking_delta" {
                         let text = event.data.get("content").cloned().unwrap_or(Value::Null);
-                        yield Ok(chunk(json!({"reasoning_content": text}), Value::Null, None));
+                        if attempt_committed {
+                            yield Ok(chunk(json!({"reasoning_content": text}), Value::Null, None));
+                        } else {
+                            pending_reasoning.push(text);
+                        }
                     } else if let Some(response) = &event.response {
                         let finish = response
                             .finish_reason
@@ -634,4 +662,36 @@ pub fn routes() -> Router<AppState> {
         .route("/v1/models", get(list_models))
         .route("/v1/chat/completions", post(create_chat_completion))
         .route("/v1/embeddings", post(create_embeddings))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn sse_only_emits_reasoning_from_the_attempt_that_answers() {
+        let events = [
+            GatewayEvent::new("thinking_delta", json!({"content": "abandoned"})),
+            GatewayEvent::bare("reset"),
+            GatewayEvent::new("thinking_delta", json!({"content": "selected"})),
+            GatewayEvent::new("delta", json!({"content": "answer"})),
+            GatewayEvent::new("thinking_delta", json!({"content": "continued"})),
+        ];
+        let stream = futures_util::stream::iter(events.into_iter().map(Ok)).boxed();
+        let body: Vec<_> = sse(None, stream, "id".into(), 0, "model".into(), false)
+            .collect()
+            .await;
+        let body = body
+            .into_iter()
+            .map(Result::unwrap)
+            .collect::<Vec<_>>()
+            .concat();
+        let body = std::str::from_utf8(&body).unwrap();
+
+        assert!(!body.contains("abandoned"));
+        let selected = body.find("selected").unwrap();
+        let answer = body.find("answer").unwrap();
+        let continued = body.find("continued").unwrap();
+        assert!(selected < answer && answer < continued);
+    }
 }

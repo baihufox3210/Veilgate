@@ -11,7 +11,7 @@ pub fn extract_json_object(text: &str) -> Option<serde_json::Map<String, Value>>
     for (start, _) in text.match_indices('{') {
         let mut values = serde_json::Deserializer::from_str(&text[start..]).into_iter::<Value>();
         if let Some(Ok(Value::Object(map))) = values.next()
-            && map.contains_key("complexity")
+            && map.contains_key("contains_personal_data")
         {
             return Some(map);
         }
@@ -37,16 +37,22 @@ pub fn parse_analysis(
         message: "Analysis model returned an invalid analysis result".into(),
         status_code: None,
     };
+    let mut payload = payload.ok_or_else(invalid)?;
+    let semantic_intent = payload.remove("semantic_intent").and_then(|value| {
+        value
+            .as_str()
+            .filter(|label| label.len() <= 16)
+            .map(str::to_owned)
+    });
     let analysis: RequestAnalysis =
-        serde_json::from_value(Value::Object(payload.ok_or_else(invalid)?))
-            .map_err(|_| invalid())?;
+        serde_json::from_value(Value::Object(payload)).map_err(|_| invalid())?;
 
     let detected_types = detect_personal_data(user_input);
     let mut reported_values: Vec<String> = Vec::new();
     for value in &analysis.personal_data_values {
         let stripped = value.trim();
         if !stripped.is_empty()
-            && user_input.contains(value.as_str())
+            && user_input.contains(stripped)
             && !reported_values.iter().any(|v| v == stripped)
         {
             reported_values.push(stripped.to_string());
@@ -64,8 +70,8 @@ pub fn parse_analysis(
             || !reported_values.is_empty(),
         personal_data_types,
         personal_data_values: reported_values,
+        semantic_intent,
         usage,
-        ..analysis
     })
 }
 

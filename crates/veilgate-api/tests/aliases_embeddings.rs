@@ -7,7 +7,7 @@ use common::{Env, FakeAnalyzer, FakeProvider, Options, analysis, env_for, make_s
 use serde_json::{Map, Value, json};
 use veilgate_config::routing::config_from_settings;
 use veilgate_config::settings::Settings;
-use veilgate_core::model::{Complexity, Locality};
+use veilgate_core::model::Locality;
 use veilgate_providers::{
     ChatCompletion, ChatRequest as ProviderRequest, ChunkStream, Provider, ProviderError,
 };
@@ -23,7 +23,7 @@ async fn aliased() -> Env {
         cloud_model: "gpt-real",
         local: Some(local.clone()),
         cloud: Some(cloud.clone()),
-        analyzer: Some(FakeAnalyzer::new(analysis(false, Complexity::Simple))),
+        analyzer: Some(FakeAnalyzer::new(analysis(false))),
         tweak: Box::new(|s| {
             s.local_model_alias = "house-model".into();
             s.cloud_model_alias = "smart".into();

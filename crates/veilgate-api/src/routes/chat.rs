@@ -8,6 +8,7 @@ use axum::routing::post;
 use bytes::Bytes;
 use futures_util::StreamExt;
 use serde_json::{Value, json};
+use veilgate_core::GatewayError;
 use veilgate_services::gateway::ChatRequest;
 use veilgate_services::memory::{MemoryError, MemoryRequest};
 
@@ -81,10 +82,11 @@ async fn create_chat_stream(
                 Err(error) => {
                     tracing::error!("Streaming chat completion failed: {error}");
                     let (_, detail) = http_error_for(&error);
-                    yield Ok(Bytes::from(format!(
-                        "{}\n",
-                        json!({"type": "error", "detail": detail})
-                    )));
+                    let mut event = json!({"type": "error", "detail": detail});
+                    if matches!(error, GatewayError::PolicyViolation(_) | GatewayError::PrivacyRedaction(_) | GatewayError::UnsupportedModelCapability(_) | GatewayError::ClarificationRequired(_)) {
+                        event["code"] = json!(error.name());
+                    }
+                    yield Ok(Bytes::from(format!("{event}\n")));
                     break;
                 }
             }

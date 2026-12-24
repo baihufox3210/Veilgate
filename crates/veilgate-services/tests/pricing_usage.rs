@@ -8,7 +8,6 @@ use serde_json::{Value, json};
 use veilgate_config::routing::RoutingConfig;
 use veilgate_config::settings::{AnalysisMode, Settings};
 use veilgate_core::message::ChatMessage;
-use veilgate_privacy::policy::RoutingPolicy;
 use veilgate_providers::Provider;
 use veilgate_routing::Selection;
 use veilgate_services::gateway::{ChatRequest, GatewayParts, GatewayService};
@@ -34,7 +33,6 @@ async fn service(
         ],
         "analysis": {"provider": "ollama"},
         "defaults": {"local": {"provider": "ollama"}, "cloud": {"provider": "proxy"}},
-        "rules": [],
     }))
     .unwrap();
     let mut providers: HashMap<String, Arc<dyn Provider>> = HashMap::new();
@@ -48,7 +46,6 @@ async fn service(
         local_provider: local,
         cloud_provider: None,
         analyzer: FakeAnalyzer::simple(),
-        policy: RoutingPolicy::new(true),
         routing: Some(routing),
         providers: Some(providers),
         usage_store: Some(usage.clone()),

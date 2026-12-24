@@ -126,6 +126,11 @@ pub fn merge_shared(
     let mut merged = stored.clone();
     merged.extend(incoming.iter().map(|(k, v)| (k.clone(), v.clone())));
     merged.insert("turns".into(), Value::Array(turns));
+    // A client that deletes turns the memory was made from sends no memory;
+    // keeping the stored one would bring the deleted text back.
+    if !removed.is_empty() && !incoming.contains_key("memory") {
+        merged.remove("memory");
+    }
     merged
 }
 

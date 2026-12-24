@@ -62,6 +62,20 @@ fn stream_restorer_releases_brackets_that_are_not_placeholders() {
     let mut restorer = StreamRestorer::new();
 
     assert_eq!(restorer.feed(&vault, "see [docs"), "see [docs");
-    assert_eq!(restorer.feed(&vault, " [A"), " ");
-    assert_eq!(restorer.flush(&vault), "[A");
+    assert_eq!(restorer.feed(&vault, " [A"), " [A");
+    assert_eq!(restorer.flush(&vault), "");
+}
+
+#[test]
+fn stream_restorer_handles_a_long_custom_label_at_every_split() {
+    let mut vault = RedactionVault::default();
+    let placeholder = vault.placeholder("private value", &"A".repeat(40), "custom");
+
+    for split in 0..=placeholder.len() {
+        let mut restorer = StreamRestorer::new();
+        let mut output = restorer.feed(&vault, &placeholder[..split]);
+        output.push_str(&restorer.feed(&vault, &placeholder[split..]));
+        output.push_str(&restorer.flush(&vault));
+        assert_eq!(output, "private value", "split at {split}");
+    }
 }

@@ -60,12 +60,17 @@ pub struct Redaction {
     pub value: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct PrivacyView {
+    pub upstream_text: String,
+    pub provider: String,
+    pub prompt: String,
+    pub reply: String,
+    pub masked: Vec<Redaction>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct Routing {
-    #[serde(default)]
-    pub complexity: String,
-    #[serde(default)]
-    pub task_type: String,
     #[serde(default)]
     pub contains_personal_data: bool,
     #[serde(default)]
@@ -112,6 +117,8 @@ pub struct Performance {
     pub analysis_ms: f64,
     #[serde(default)]
     pub generation_ms: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_text_ms: Option<f64>,
     #[serde(default)]
     pub total_ms: f64,
 }
@@ -130,6 +137,10 @@ pub struct ChatResult {
     pub provider: String,
     #[serde(default)]
     pub routing: Routing,
+    #[serde(default, skip_serializing)]
+    pub upstream_preview: Option<String>,
+    #[serde(default, skip_serializing)]
+    pub upstream_preview_omitted: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<Usage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -205,6 +216,21 @@ impl Conversation {
     pub fn latest_result(&self) -> Option<&ChatResult> {
         self.turns.iter().rev().find_map(|t| t.result.as_ref())
     }
+
+    /// The conversation without some of its exchanges. The memory stands for
+    /// the first `covered_turns` of them, so deleting any of those drops it:
+    /// it would keep the deleted text and hide exchanges it never covered. It
+    /// is made again from what is left when the conversation next needs it.
+    pub fn without_turns(&self, removed: &[String]) -> Self {
+        let gone = |turn: &ConversationTurn| removed.contains(&turn.id);
+        let covered = self.memory.as_ref().map_or(0, |m| m.covered_turns);
+        let stale = self.turns.iter().take(covered).any(gone);
+        Self {
+            turns: self.turns.iter().filter(|t| !gone(t)).cloned().collect(),
+            memory: self.memory.clone().filter(|_| !stale),
+            ..self.clone()
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -259,6 +285,22 @@ pub struct FeedbackStats {
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Default)]
+pub struct Sustainability {
+    #[serde(default)]
+    pub local_tokens: f64,
+    #[serde(default)]
+    pub energy_saved_wh: f64,
+    #[serde(default)]
+    pub co2_saved_g: f64,
+    #[serde(default)]
+    pub cloud_wh_per_1k_tokens: f64,
+    #[serde(default)]
+    pub local_device_watts: f64,
+    #[serde(default)]
+    pub grid_kg_co2_per_kwh: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Default)]
 pub struct UsageStats {
     #[serde(default)]
     pub requests: u64,
@@ -294,16 +336,17 @@ pub struct UsageStats {
     pub daily: Vec<DailyUsage>,
     #[serde(default)]
     pub feedback: FeedbackStats,
+    #[serde(default)]
+    pub sustainability: Sustainability,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ToolOption {
     pub name: String,
-    pub description: String,
     pub group: &'static str,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct PiiState {
     pub found: bool,
     pub types: Vec<String>,
@@ -320,25 +363,124 @@ impl PiiState {
     }
 }
 
+/// How one answer came about.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RouteInfo {
+    pub provider: Option<Provider>,
+    pub model: String,
+    pub reason: String,
+    pub pii: Option<PiiState>,
+    pub analysis_source: Option<String>,
+    pub fallback_from: Option<Provider>,
+    pub injection_signals: Vec<String>,
+}
+
+impl RouteInfo {
+    pub fn from_result(result: &ChatResult) -> Self {
+        let routing = &result.routing;
+        Self {
+            provider: Some(result.provider()),
+            model: result.model.clone(),
+            reason: routing.reason.clone(),
+            pii: Some(PiiState::from_result(result)),
+            analysis_source: routing.analysis_source.clone(),
+            fallback_from: routing.fallback_from.as_deref().map(Provider::from_name),
+            injection_signals: routing.injection_signals.clone().unwrap_or_default(),
+        }
+    }
+}
+
+/// What the model was sent for one answer. Kept in this tab only, because it
+/// holds the personal data that was masked.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Preview {
+    pub view: Option<PrivacyView>,
+    pub omitted: Option<String>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsPage {
+    /// The list of pages, which only a phone shows by itself.
+    Index,
+    General,
     Account,
     Tools,
     Users,
+    SignIn,
+    Prompt,
     Models,
     Privacy,
     Keys,
 }
 
 impl SettingsPage {
+    pub const ALL: [SettingsPage; 10] = [
+        SettingsPage::Index,
+        SettingsPage::General,
+        SettingsPage::Account,
+        SettingsPage::Tools,
+        SettingsPage::Users,
+        SettingsPage::SignIn,
+        SettingsPage::Prompt,
+        SettingsPage::Models,
+        SettingsPage::Privacy,
+        SettingsPage::Keys,
+    ];
+
     pub fn label(self) -> &'static str {
         match self {
+            SettingsPage::Index => "Settings",
+            SettingsPage::General => "General",
             SettingsPage::Account => "Account",
             SettingsPage::Tools => "Tools",
             SettingsPage::Users => "Users",
+            SettingsPage::SignIn => "Sign-in",
+            SettingsPage::Prompt => "System prompt",
             SettingsPage::Models => "Models",
             SettingsPage::Privacy => "Privacy",
             SettingsPage::Keys => "API keys",
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn conversation(turns: &[&str], covered: Option<usize>) -> Conversation {
+        Conversation {
+            turns: turns
+                .iter()
+                .map(|id| ConversationTurn {
+                    id: id.to_string(),
+                    ..Default::default()
+                })
+                .collect(),
+            memory: covered.map(|covered_turns| ConversationMemory {
+                covered_turns,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn left(conversation: &Conversation) -> Vec<&str> {
+        conversation.turns.iter().map(|t| t.id.as_str()).collect()
+    }
+
+    #[test]
+    fn deleting_a_remembered_exchange_drops_the_memory() {
+        let before = conversation(&["a", "b", "c", "d", "e"], Some(3));
+        let after = before.without_turns(&["b".into(), "e".into()]);
+        assert_eq!(left(&after), ["a", "c", "d"]);
+        assert_eq!(after.memory, None);
+    }
+
+    #[test]
+    fn deleting_later_exchanges_keeps_the_memory() {
+        let before = conversation(&["a", "b", "c", "d", "e"], Some(3));
+        let after = before.without_turns(&["d".into(), "e".into()]);
+        assert_eq!(left(&after), ["a", "b", "c"]);
+        assert_eq!(after.memory, before.memory);
     }
 }

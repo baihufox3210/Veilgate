@@ -70,7 +70,7 @@ pub fn data_label(kind: &str) -> String {
         "private_key" => "private key",
         "password" => "password",
         "person_name" => "name",
-        "other" => "other (found by the analysis model)",
+        "other" => "other",
         _ => kind,
     }
     .to_string()
@@ -168,12 +168,50 @@ pub fn apply_event(mut entry: LogEntry, event: &Value) -> LogEntry {
             entry.lines.push(line(
                 Tone::Info,
                 "analyze",
-                format!(
-                    "difficulty {} · task {} · analysis by {source}",
-                    field(event, "complexity"),
-                    field(event, "task_type")
-                ),
+                format!("privacy analysis by {source}"),
             ));
+            if let Some(classification) = event.get("classification") {
+                let intent = match field(classification, "intent").as_str() {
+                    "summarize" => "summary",
+                    "translate" => "translation",
+                    "rewrite" => "rewrite",
+                    "extract" => "extraction",
+                    "retrieve" => "lookup",
+                    "explain" => "explanation",
+                    "compare" => "comparison",
+                    "create" => "creation",
+                    "other" => "other task",
+                    _ => "unclassified intent",
+                };
+                let context = match field(classification, "context").as_str() {
+                    "prior_conversation" => "continues the conversation",
+                    "previous_answer" => "references a previous answer",
+                    "missing_reference" => "referenced context is unavailable",
+                    _ => "standalone request",
+                };
+                let requirements = list(classification.get("requirements"))
+                    .iter()
+                    .map(|value| match value.as_str() {
+                        "image" => "image input",
+                        "audio" => "audio input",
+                        "file" => "file input",
+                        "external_lookup" => "external lookup",
+                        "tool_execution" => "tool calling",
+                        _ => "unrecognized input",
+                    })
+                    .collect::<Vec<_>>();
+                let mut summary = format!("{intent} · {context}");
+                if !requirements.is_empty() {
+                    summary.push_str(" · ");
+                    summary.push_str(&requirements.join(", "));
+                }
+                if field(classification, "intent_source") == "local_model" {
+                    summary.push_str(" · classified by the local model");
+                }
+                entry
+                    .lines
+                    .push(line(Tone::Info, "classification", summary));
+            }
             let found = event
                 .get("contains_personal_data")
                 .and_then(Value::as_bool)
@@ -353,6 +391,11 @@ pub fn finish_entry(mut entry: LogEntry, result: &ChatResult) -> LogEntry {
             ms(perf.map(|p| p.total_ms))
         ),
     ));
+    if let Some(first) = perf.and_then(|p| p.first_text_ms) {
+        entry
+            .lines
+            .push(line(Tone::Info, "first text", ms(Some(first))));
+    }
     if let Some(u) = usage {
         entry.lines.push(line(
             Tone::Info,

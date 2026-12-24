@@ -9,8 +9,6 @@ use serde_json::{Value, json};
 use veilgate_config::routing::RoutingConfig;
 use veilgate_config::settings::{AnalysisMode, OutputPiiAction, Settings};
 use veilgate_core::message::ChatMessage;
-use veilgate_core::model::Complexity;
-use veilgate_privacy::policy::RoutingPolicy;
 use veilgate_providers::{Provider, ProviderError};
 use veilgate_services::gateway::{ChatRequest, GatewayParts, GatewayService};
 use veilgate_store::Store;
@@ -36,7 +34,7 @@ fn failed_requests_are_recorded_with_the_error_type() {
         let env = Env::build(
             Options {
                 local: Some(local),
-                analyzer: Some(FakeAnalyzer::new(analysis(false, Complexity::Simple))),
+                analyzer: Some(FakeAnalyzer::new(analysis(false))),
                 cloud_api_key: "",
                 cloud_enabled: false,
                 ..Options::default()
@@ -62,14 +60,13 @@ fn local_answers_save_against_the_cloud_baseline() {
             "usage": {"prompt_tokens": 0, "completion_tokens": 1_000_000, "total_tokens": 0},
         }));
         let routing = RoutingConfig::from_value(json!({
-            "providers": [
-                {"name": "ollama", "locality": "local", "models": [{"id": "qwen"}]},
-                {"name": "gemini", "locality": "cloud", "api_key": "k",
-                 "models": [{"id": "flash", "output_cost_per_million": 2.5}, {"id": "pro"}]},
-            ],
-            "defaults": {"local": {"provider": "ollama"}, "cloud": {"provider": "gemini"}},
-            "analysis": {"provider": "ollama"},
-            "rules": [],
+        "providers": [
+            {"name": "ollama", "locality": "local", "models": [{"id": "qwen"}]},
+            {"name": "gemini", "locality": "cloud", "api_key": "k",
+             "models": [{"id": "flash", "output_cost_per_million": 2.5}, {"id": "pro"}]},
+        ],
+        "defaults": {"local": {"provider": "ollama"}, "cloud": {"provider": "gemini"}},
+        "analysis": {"provider": "ollama"},
         }))
         .unwrap();
         let mut providers: HashMap<String, Arc<dyn Provider>> = HashMap::new();
@@ -83,7 +80,6 @@ fn local_answers_save_against_the_cloud_baseline() {
             local_provider: local,
             cloud_provider: None,
             analyzer: FakeAnalyzer::simple(),
-            policy: RoutingPolicy::new(true),
             routing: Some(routing),
             providers: Some(providers),
             usage_store: Some(store.clone()),
@@ -112,7 +108,7 @@ fn requests_closed_mid_stream_are_recorded_as_cancelled() {
         let env = Env::build(
             Options {
                 local: Some(local),
-                analyzer: Some(FakeAnalyzer::new(analysis(false, Complexity::Simple))),
+                analyzer: Some(FakeAnalyzer::new(analysis(false))),
                 cloud_api_key: "",
                 cloud_enabled: false,
                 tweak: Box::new(|s| s.output_pii_action = OutputPiiAction::Off),
@@ -149,6 +145,32 @@ fn completed_requests_stay_completed_after_the_stream_is_closed() {
 }
 
 #[test]
+fn cost_export_marks_unknown_prices_as_incomparable() {
+    run(async {
+        let env = Env::new().await;
+        let chat = env.chat(None, json!({})).await.json();
+        let export = env.get("/v1/veilgate/requests?limit=5&format=csv").await;
+        assert_eq!(export.code(), 200);
+        assert_eq!(
+            export.header("content-type"),
+            Some("text/csv; charset=utf-8")
+        );
+        let csv = export.text();
+        let mut lines = csv.lines();
+        assert_eq!(
+            lines.next(),
+            Some(
+                "id,status,provider,model,prompt_tokens,completion_tokens,cost_usd,price_source,baseline_cost_usd,baseline_model,baseline_source,comparable"
+            )
+        );
+        let row = lines.next().unwrap();
+        assert!(row.starts_with(chat["id"].as_str().unwrap()), "{row}");
+        assert!(row.ends_with(",false"), "{row}");
+        assert_eq!(lines.next(), None);
+    });
+}
+
+#[test]
 fn stats_requests_and_feedback_endpoints() {
     run(async {
         let env = Env::new().await;
@@ -176,6 +198,8 @@ fn stats_requests_and_feedback_endpoints() {
             .await;
 
         assert_eq!(stats["completed"], 1);
+        assert_eq!(stats["sustainability"]["grid_kg_co2_per_kwh"], 0.474);
+        assert!(stats.get("local_generation_ms").is_none());
         assert_eq!(recent[0]["id"], chat["id"]);
         assert_eq!(vote.code(), 204);
         assert_eq!(unknown.code(), 404);

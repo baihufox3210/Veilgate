@@ -30,13 +30,6 @@ pub enum AnalysisMode {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum CloudFrom {
-    Moderate,
-    Complex,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
 pub enum InjectionAction {
     Off,
     Flag,
@@ -67,12 +60,13 @@ pub struct Settings {
     pub cloud_model: String,
     pub cloud_model_alias: String,
     pub routing_config: String,
+    pub enforce_model_capabilities: bool,
+    pub ask_for_missing_context: bool,
     pub pii_ner: PiiNer,
     pub pii_ner_language: String,
     pub pii_ner_spacy_model: String,
     pub pii_ner_score_threshold: f64,
     pub analysis_mode: AnalysisMode,
-    pub cloud_from: CloudFrom,
     pub analysis_max_tokens: u64,
     pub analysis_cache_size: u64,
     pub analysis_cache_ttl_seconds: f64,
@@ -96,9 +90,11 @@ pub struct Settings {
     pub tool_max_result_chars: u64,
     pub tool_items_per_user: u64,
     pub fallback_to_local: bool,
-    pub fallback_to_cloud: bool,
     pub circuit_failure_threshold: u64,
     pub circuit_cooldown_seconds: f64,
+    pub cloud_wh_per_1k_tokens: f64,
+    pub local_device_watts: f64,
+    pub grid_kg_co2_per_kwh: f64,
 }
 
 impl Default for Settings {
@@ -116,12 +112,13 @@ impl Default for Settings {
             cloud_model: String::new(),
             cloud_model_alias: String::new(),
             routing_config: String::new(),
+            enforce_model_capabilities: false,
+            ask_for_missing_context: false,
             pii_ner: PiiNer::None,
             pii_ner_language: "zh".into(),
             pii_ner_spacy_model: "zh_core_web_sm".into(),
             pii_ner_score_threshold: 0.5,
             analysis_mode: AnalysisMode::Hybrid,
-            cloud_from: CloudFrom::Moderate,
             analysis_max_tokens: 1024,
             analysis_cache_size: 256,
             analysis_cache_ttl_seconds: 600.0,
@@ -145,9 +142,11 @@ impl Default for Settings {
             tool_max_result_chars: 12_000,
             tool_items_per_user: 30,
             fallback_to_local: true,
-            fallback_to_cloud: false,
             circuit_failure_threshold: 3,
             circuit_cooldown_seconds: 30.0,
+            cloud_wh_per_1k_tokens: 0.6,
+            local_device_watts: 60.0,
+            grid_kg_co2_per_kwh: 0.474,
         }
     }
 }
@@ -225,6 +224,12 @@ impl Settings {
             "CIRCUIT_COOLDOWN_SECONDS: input should be greater than 0",
         )?;
         ensure(
+            self.cloud_wh_per_1k_tokens >= 0.0
+                && self.local_device_watts >= 0.0
+                && self.grid_kg_co2_per_kwh >= 0.0,
+            "CLOUD_WH_PER_1K_TOKENS, LOCAL_DEVICE_WATTS and GRID_KG_CO2_PER_KWH: input should be at least 0",
+        )?;
+        ensure(
             !(self.app_env.eq_ignore_ascii_case("production") && self.gateway_api_key.is_empty()),
             "GATEWAY_API_KEY is required in production",
         )
@@ -256,7 +261,6 @@ mod tests {
         assert_eq!(s.request_timeout, 300.0);
         assert_eq!(s.max_retries, 2);
         assert!(s.tools_enabled && s.allow_registration && s.fallback_to_local);
-        assert!(!s.fallback_to_cloud);
         assert_eq!(s.tool_max_result_chars, 12_000);
         assert_eq!(s.circuit_cooldown_seconds, 30.0);
     }
@@ -266,12 +270,10 @@ mod tests {
         let s = Settings::from_map(&map(&[
             ("local_model", "m"),
             ("ALLOW_REGISTRATION", "false"),
-            ("CLOUD_FROM", "complex"),
         ]))
         .unwrap();
         assert_eq!(s.local_model, "m");
         assert!(!s.allow_registration);
-        assert_eq!(s.cloud_from, CloudFrom::Complex);
     }
 
     #[test]

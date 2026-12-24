@@ -69,3 +69,11 @@ pub fn is_valid_ubn(value: &str) -> bool {
         .sum();
     total.is_multiple_of(5) || (digits[6] == 7 && (total + 1).is_multiple_of(5))
 }
+
+#[cfg(test)]
+#[test]
+fn regional_id_letter_codes_match_the_official_table() {
+    for (letter, code) in [('W', 32), ('X', 30), ('Y', 31), ('I', 34), ('O', 35)] {
+        assert_eq!(id_code(letter), Some(code), "{letter}");
+    }
+}

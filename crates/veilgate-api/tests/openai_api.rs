@@ -4,14 +4,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use axum::http::Method;
 use common::{Env, FakeProvider, Options, Reply, env_for, make_service, run, sse_chunks};
 use serde_json::{Value, json};
 use veilgate_config::routing::RoutingConfig;
 use veilgate_config::settings::{AnalysisMode, Settings};
 use veilgate_core::error::GatewayError;
-use veilgate_core::model::{Complexity, TaskType};
-use veilgate_privacy::policy::RoutingPolicy;
 use veilgate_privacy::schemas::RequestAnalysis;
 use veilgate_providers::{Provider, ProviderError};
 use veilgate_services::analyzer::Analyzer;
@@ -31,13 +28,8 @@ impl Analyzer for SimpleAnalyzer {
                 vec![]
             },
             personal_data_values: vec![],
-            complexity: if user_input.contains("design") {
-                Complexity::Complex
-            } else {
-                Complexity::Simple
-            },
-            task_type: TaskType::General,
-            reason: "test".into(),
+
+            semantic_intent: None,
             usage: None,
         })
     }
@@ -85,6 +77,7 @@ async fn gateway_with(gateway_api_key: &str, cloud: bool) -> Gateway {
         cloud_api_key: key,
         local: Some(local.clone()),
         cloud: Some(cloud_provider.clone()),
+        measured_intent: cloud.then_some("create"),
         analyzer_dyn: Some(Arc::new(SimpleAnalyzer)),
         ..Options::default()
     })
@@ -372,7 +365,7 @@ fn streaming_fallback_is_reported_in_headers() {
     });
 }
 
-fn routing_config(rules: Value) -> RoutingConfig {
+fn routing_config() -> RoutingConfig {
     RoutingConfig::from_value(json!({
         "providers": [
             {"name": "ollama", "locality": "local", "models": [{"id": "qwen"}]},
@@ -382,12 +375,11 @@ fn routing_config(rules: Value) -> RoutingConfig {
         "defaults": {"local": {"provider": "ollama"}, "cloud": {"provider": "gemini"}},
         "analysis": {"provider": "ollama"},
         "privacy": {"never_cloud": ["taiwan_id"]},
-        "rules": rules,
     }))
     .unwrap()
 }
 
-async fn routed_env(rules: Value) -> Env {
+async fn routed_env() -> Env {
     let (local, gemini) = (echo("local", "Hello there"), echo("gemini", "Hello there"));
     gemini.set_chunks(echo_stream("gemini", "Hello there"));
     local.set_chunks(echo_stream("local", "Hello there"));
@@ -404,8 +396,7 @@ async fn routed_env(rules: Value) -> Env {
         local_provider: local.clone(),
         cloud_provider: None,
         analyzer: Arc::new(SimpleAnalyzer),
-        policy: RoutingPolicy::new(false),
-        routing: Some(routing_config(rules)),
+        routing: Some(routing_config()),
         providers: Some(providers),
         usage_store: None,
     })
@@ -416,7 +407,7 @@ async fn routed_env(rules: Value) -> Env {
 #[test]
 fn routing_config_models_are_listed_and_can_be_pinned() {
     run(async {
-        let env = routed_env(json!([])).await;
+        let env = routed_env().await;
         let listed = env.get("/v1/models").await.json();
         let ids: Vec<&str> = listed["data"]
             .as_array()
@@ -444,35 +435,6 @@ fn routing_config_models_are_listed_and_can_be_pinned() {
         );
         assert_eq!(env.cloud.calls()[0].model, "pro");
         assert_eq!(raw.header("x-veilgate-provider"), Some("cloud"));
-    });
-}
-
-#[test]
-fn non_ascii_rule_names_do_not_break_response_headers() {
-    run(async {
-        let env = routed_env(
-            json!([{"name": "長文送雲端", "when": {}, "route": {"provider": "gemini"}}]),
-        )
-        .await;
-        for stream in [false, true] {
-            let response = env
-                .send(
-                    Method::POST,
-                    "/v1/chat/completions",
-                    &[],
-                    Some(json!({"model": "veilgate-auto", "stream": stream, "messages": [{"role": "user", "content": "hi"}]})),
-                )
-                .await;
-            assert_eq!(response.code(), 200, "{}", response.text());
-            let reason = response.header("x-veilgate-route-reason").unwrap();
-            let decoded =
-                url::form_urlencoded::parse(format!("r={}", reason.replace('+', "%2B")).as_bytes())
-                    .next()
-                    .unwrap()
-                    .1
-                    .into_owned();
-            assert_eq!(decoded, "Matched rule '長文送雲端'.");
-        }
     });
 }
 

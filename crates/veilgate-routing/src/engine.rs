@@ -5,8 +5,6 @@ use veilgate_core::GatewayError;
 use veilgate_core::model::Locality;
 use veilgate_privacy::schemas::RequestAnalysis;
 
-use crate::rules::matches;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Selection {
@@ -97,7 +95,6 @@ impl RuleEngine {
         analysis: &RequestAnalysis,
         selection: Selection,
         model: Option<&str>,
-        chars: u64,
     ) -> Result<Route, GatewayError> {
         if let Some(name) = model.filter(|m| !m.is_empty())
             && self.config.find_model(name).is_none()
@@ -106,7 +103,13 @@ impl RuleEngine {
                 "The model '{name}' does not exist"
             )));
         }
-        let route = self.choose(analysis, selection, model, chars)?;
+        let route = self.choose(selection, model)?;
+        let auto_can_use_cloud = selection == Selection::Auto
+            && model.is_none_or(str::is_empty)
+            && self.config.defaults.cloud.is_some();
+        if route.locality() == Locality::Local && !auto_can_use_cloud {
+            return Ok(route);
+        }
         let mut blocked: Vec<&str> = self
             .config
             .privacy
@@ -117,24 +120,22 @@ impl RuleEngine {
             .collect();
         blocked.sort_unstable();
         blocked.dedup();
-        if route.locality() == Locality::Cloud && !blocked.is_empty() {
-            let local = self.local_default()?;
-            return Ok(Route {
-                reason: format!("Contains {}; policy keeps it local.", blocked.join(", ")),
-                rule: Some("privacy.never_cloud".into()),
-                ..local
-            });
+        if blocked.is_empty() {
+            return Ok(route);
         }
-        Ok(route)
+        let local = if route.locality() == Locality::Cloud {
+            self.local_default()?
+        } else {
+            route
+        };
+        Ok(Route {
+            reason: format!("Contains {}; policy keeps it local.", blocked.join(", ")),
+            rule: Some("privacy.never_cloud".into()),
+            ..local
+        })
     }
 
-    fn choose(
-        &self,
-        analysis: &RequestAnalysis,
-        selection: Selection,
-        model: Option<&str>,
-        chars: u64,
-    ) -> Result<Route, GatewayError> {
+    fn choose(&self, selection: Selection, model: Option<&str>) -> Result<Route, GatewayError> {
         if let Some(name) = model.filter(|m| !m.is_empty())
             && let Some((provider, found)) = self.config.find_model(name)
             && self.available.contains(&provider.name)
@@ -155,19 +156,6 @@ impl RuleEngine {
                 reason: format!("{label} model selected manually."),
                 ..route
             });
-        }
-
-        for rule in &self.config.rules {
-            if self.available.contains(&rule.route.provider)
-                && matches(&rule.when, analysis, chars)
-                && let Some(route) = self.route_for(
-                    &rule.route,
-                    format!("Matched rule '{}'.", rule.name),
-                    Some(rule.name.clone()),
-                )
-            {
-                return Ok(route);
-            }
         }
 
         let local = self.local_default()?;

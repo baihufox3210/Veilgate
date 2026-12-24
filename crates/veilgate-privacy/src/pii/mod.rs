@@ -11,6 +11,8 @@ use fancy_regex::Regex;
 
 use patterns::*;
 
+pub const EVAL_CASES_JSON: &str = include_str!("../../data/pii_eval.json");
+
 pub(crate) fn compile(pattern: &str) -> Regex {
     Regex::new(pattern).unwrap_or_else(|e| panic!("bad built-in pattern {pattern:?}: {e}"))
 }
@@ -158,6 +160,20 @@ pub static DETECTORS: LazyLock<Vec<Detector>> = LazyLock::new(|| {
         ),
         Detector::new("address", "ADDRESS", TAIWAN_ADDRESS_PATTERN, None),
         Detector::new("address", "ADDRESS", STREET_ADDRESS_PATTERN, None),
+        Detector::new(
+            "person_name",
+            "PERSON_NAME",
+            &format!(
+                r"{CHINESE_NAME_CUE}\s*[:：]?\s*(?P<value>{CHINESE_SURNAME}{CHINESE_GIVEN_NAME})"
+            ),
+            None,
+        ),
+        Detector::new(
+            "person_name",
+            "PERSON_NAME",
+            &format!(r"(?P<value>{CHINESE_SURNAME}{CHINESE_GIVEN_NAME})(?={CHINESE_NAME_TITLE})"),
+            None,
+        ),
     ]
 });
 
@@ -172,6 +188,7 @@ pub const TYPE_ORDER: &[&str] = &[
     "nhi_card",
     "credit_card",
     "address",
+    "person_name",
     "api_key",
     "jwt",
     "private_key",
@@ -202,6 +219,28 @@ pub fn set_custom_finder(finder: Option<Finder>, types: impl IntoIterator<Item =
     let mut reg = registry_mut();
     reg.custom_finder = finder;
     reg.custom_types = types.into_iter().collect();
+}
+
+/// Find configured custom types for routing before overlapping masking spans are resolved.
+pub fn matched_custom_types<'a>(
+    texts: impl IntoIterator<Item = &'a str>,
+    selected: &[String],
+) -> HashSet<String> {
+    let finder = {
+        let reg = registry();
+        if !selected.iter().any(|kind| reg.custom_types.contains(kind)) {
+            return HashSet::new();
+        }
+        reg.custom_finder.clone()
+    };
+    let Some(finder) = finder else {
+        return HashSet::new();
+    };
+    texts
+        .into_iter()
+        .flat_map(|text| finder(text))
+        .filter_map(|matched| selected.contains(&matched.kind).then_some(matched.kind))
+        .collect()
 }
 
 pub fn register_finder(finder: Finder, types: impl IntoIterator<Item = String>) {

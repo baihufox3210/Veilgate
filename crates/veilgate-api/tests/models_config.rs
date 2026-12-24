@@ -5,11 +5,9 @@ use common::{Env, Reply, run};
 use serde_json::{Value, json};
 use veilgate_api::AppState;
 use veilgate_config::settings::Settings;
-use veilgate_core::model::{Complexity, Level, Locality, TaskType};
-use veilgate_privacy::schemas::RequestAnalysis;
-use veilgate_routing::engine::{RuleEngine, Selection};
+use veilgate_core::model::{Level, Locality};
 use veilgate_store::Store;
-use veilgate_store::repo::model_config::{StoredModels, to_routing};
+use veilgate_store::repo::model_config::StoredModels;
 use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -348,21 +346,15 @@ fn unconfigured_gateway_points_to_the_models_page() {
 fn extra_models_save_keep_their_keys_and_route() {
     run(async {
         let env = ModelsEnv::new().await;
-        let rules =
-            json!([{"name": "code", "when": {"complexity": ["complex"]}, "target": "coder"}]);
-        let saved = env
-            .put(body(json!({"extra": [coder()], "rules": rules})))
-            .await;
+        let saved = env.put(body(json!({"extra": [coder()]}))).await;
         assert_eq!(saved.code(), 200, "{}", saved.text());
         let view = env.get().await.json()["config"].clone();
         assert_eq!(view["extra"][0]["api_key_hint"], "…0001");
         assert!(!view.to_string().contains("sk-coder"));
-        assert_eq!(view["rules"][0]["target"], "coder");
+        assert!(view.get("rules").is_none());
 
-        env.put(body(
-            json!({"extra": [without(coder(), "api_key")], "rules": rules}),
-        ))
-        .await;
+        env.put(body(json!({"extra": [without(coder(), "api_key")]})))
+            .await;
         assert_eq!(
             env.stored().await.extra[0].cloud.base.api_key,
             "sk-coder-key-0001"
@@ -376,11 +368,7 @@ fn extra_models_save_keep_their_keys_and_route() {
 fn display_order_round_trips_and_does_not_change_routing() {
     run(async {
         let env = ModelsEnv::new().await;
-        let rules =
-            json!([{"name": "code", "when": {"complexity": ["complex"]}, "target": "coder"}]);
-        let plain = env
-            .put(body(json!({"extra": [coder()], "rules": rules})))
-            .await;
+        let plain = env.put(body(json!({"extra": [coder()]}))).await;
         assert_eq!(
             plain.json()["config"]["order"],
             json!(["local", "cloud", "coder"])
@@ -402,7 +390,7 @@ fn display_order_round_trips_and_does_not_change_routing() {
 
         let saved = env
             .put(body(
-                json!({"extra": [coder()], "rules": rules, "order": ["coder", "cloud", "local"]}),
+                json!({"extra": [coder()], "order": ["coder", "cloud", "local"]}),
             ))
             .await;
         assert_eq!(saved.code(), 200, "{}", saved.text());
@@ -415,7 +403,7 @@ fn display_order_round_trips_and_does_not_change_routing() {
 }
 
 #[test]
-fn incomplete_extra_models_and_bad_rules_are_refused() {
+fn incomplete_extra_models_and_removed_routing_fields_are_refused() {
     run(async {
         let env = ModelsEnv::new().await;
         let response = env
@@ -435,52 +423,10 @@ fn incomplete_extra_models_and_bad_rules_are_refused() {
             .await;
         assert_eq!(bad.code(), 422);
         assert!(
-            bad.json()["detail"]
-                .as_str()
-                .unwrap()
-                .contains("unknown model"),
+            bad.text().contains("Unknown model setting"),
             "{}",
             bad.text()
         );
-    });
-}
-
-fn route(cloud_from: &str, complexity: Complexity) -> Locality {
-    let stored = StoredModels::from_value(json!({
-        "local": local(), "cloud_enabled": true, "cloud": cloud(), "cloud_from": cloud_from,
-    }))
-    .unwrap();
-    let analysis = RequestAnalysis {
-        contains_personal_data: false,
-        personal_data_types: vec![],
-        personal_data_values: vec![],
-        complexity,
-        task_type: TaskType::General,
-        reason: "test".into(),
-        usage: None,
-    };
-    RuleEngine::new(to_routing(&stored))
-        .decide(&analysis, Selection::Auto, None, 0)
-        .unwrap()
-        .provider
-        .locality
-}
-
-#[test]
-fn cloud_from_complex_keeps_moderate_requests_local() {
-    run(async {
-        assert_eq!(route("moderate", Complexity::Moderate), Locality::Cloud);
-        assert_eq!(route("complex", Complexity::Moderate), Locality::Local);
-        assert_eq!(route("complex", Complexity::Complex), Locality::Cloud);
-
-        let env = ModelsEnv::new().await;
-        let saved = env
-            .put(body(
-                json!({"cloud_enabled": true, "cloud": cloud(), "cloud_from": "complex"}),
-            ))
-            .await;
-        assert_eq!(saved.code(), 200, "{}", saved.text());
-        assert_eq!(env.get().await.json()["config"]["cloud_from"], "complex");
     });
 }
 

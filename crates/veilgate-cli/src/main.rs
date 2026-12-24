@@ -21,10 +21,6 @@ enum Command {
     MakeAdmin {
         username: String,
     },
-    CheckRouting {
-        #[arg(long)]
-        limit: Option<usize>,
-    },
     DiagnoseAnalysis {
         #[arg(required = true)]
         messages: Vec<String>,
@@ -33,6 +29,10 @@ enum Command {
         #[arg(long)]
         always_ask: bool,
     },
+    Evaluate {
+        #[arg(long, default_value_t = 200)]
+        iterations: usize,
+    },
 }
 
 #[tokio::main]
@@ -40,7 +40,7 @@ async fn main() -> std::process::ExitCode {
     match run(Cli::parse()).await {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("{error}");
+            eprintln!("{error:#}");
             std::process::ExitCode::FAILURE
         }
     }
@@ -57,11 +57,11 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             commands::admin::reset_password(&username, password).await
         }
         Command::MakeAdmin { username } => commands::admin::make_admin(&username).await,
-        Command::CheckRouting { limit } => commands::analysis::check_routing(limit).await,
         Command::DiagnoseAnalysis {
             messages,
             no_system_prompt,
             always_ask,
         } => commands::analysis::diagnose_analysis(messages, !no_system_prompt, always_ask).await,
+        Command::Evaluate { iterations } => commands::evaluate::run(iterations),
     }
 }

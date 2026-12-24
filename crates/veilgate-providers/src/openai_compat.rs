@@ -339,6 +339,7 @@ struct StreamState {
     decoder: SseDecoder,
     ready: std::collections::VecDeque<ChatCompletionChunk>,
     failure: Option<ProviderError>,
+    saw_finish_reason: bool,
     done: bool,
 }
 fn chunk_stream(response: reqwest::Response) -> ChunkStream {
@@ -347,6 +348,7 @@ fn chunk_stream(response: reqwest::Response) -> ChunkStream {
         decoder: SseDecoder::new(),
         ready: Default::default(),
         failure: None,
+        saw_finish_reason: false,
         done: false,
     };
     Box::pin(futures_util::stream::try_unfold(
@@ -363,11 +365,16 @@ fn chunk_stream(response: reqwest::Response) -> ChunkStream {
                     return Ok(None);
                 }
                 let Some(next) = state.bytes.next().await else {
-                    return Ok(None);
+                    if state.saw_finish_reason {
+                        return Ok(None);
+                    }
+                    return Err(ProviderError::Connection(
+                        "Stream ended without a completion marker".into(),
+                    ));
                 };
                 let bytes = next.map_err(|e| transport_error(&e))?;
                 for event in state.decoder.feed(&bytes) {
-                    if event.data.starts_with("[DONE]") {
+                    if event.data.trim() == "[DONE]" {
                         state.done = true;
                         break;
                     }
@@ -396,7 +403,11 @@ fn chunk_stream(response: reqwest::Response) -> ChunkStream {
                         state.done = true;
                         break;
                     }
-                    state.ready.push_back(ChatCompletionChunk(data));
+                    let chunk = ChatCompletionChunk(data);
+                    state.saw_finish_reason |= chunk
+                        .finish_reason()
+                        .is_some_and(|reason| !reason.trim().is_empty());
+                    state.ready.push_back(chunk);
                 }
             }
         },

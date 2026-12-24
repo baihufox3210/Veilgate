@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use veilgate_config::settings::{AnalysisMode, OutputPiiAction};
 use veilgate_core::error::GatewayError;
 use veilgate_core::message::ChatMessage;
-use veilgate_core::model::{Complexity, Locality, TaskType};
+use veilgate_core::model::Locality;
 use veilgate_privacy::pii::{PersonalDataMatch, clear_registered_finders, register_finder};
 use veilgate_privacy::redaction::placeholder::PLACEHOLDER_INSTRUCTION;
 use veilgate_privacy::schemas::RequestAnalysis;
@@ -30,8 +30,10 @@ fn user(content: &str) -> ChatRequest {
     request(vec![msg("user", content)])
 }
 
-fn complex() -> Arc<FakeAnalyzer> {
-    FakeAnalyzer::new(analysis(false, Complexity::Complex))
+fn cloud_user(content: &str) -> ChatRequest {
+    let mut request = user(content);
+    request.provider_selection = Selection::Cloud;
+    request
 }
 
 async fn collect(service: &Arc<GatewayService>, request: ChatRequest) -> Vec<GatewayEvent> {
@@ -60,8 +62,6 @@ fn chat_uses_local_provider_and_default_model() {
         assert_eq!(response.model, "resolved-model");
         assert_eq!(response.content, "hello");
         assert_eq!(response.provider, Locality::Local);
-        assert_eq!(response.routing.complexity, Complexity::Simple);
-        assert_eq!(response.routing.task_type, TaskType::General);
         assert!(!response.routing.contains_personal_data);
         assert_eq!(response.routing.provider, Locality::Local);
         assert_eq!(
@@ -75,36 +75,15 @@ fn chat_uses_local_provider_and_default_model() {
 }
 
 #[test]
-fn chat_uses_cloud_for_complex_request() {
+fn chat_redacts_personal_data_before_a_manual_cloud_request() {
     run(async {
-        let rig = make_service(Options {
-            analyzer: Some(complex()),
-            ..Options::default()
-        })
-        .await;
-        let response = rig
-            .service
-            .chat(user("solve this"), None, None)
-            .await
-            .unwrap();
-        assert_eq!(response.provider, Locality::Cloud);
-        assert_eq!(response.routing.complexity, Complexity::Complex);
-        assert_eq!(response.routing.provider, Locality::Cloud);
-        assert_eq!(rig.cloud.calls()[0].model, "cloud-default");
-        assert!(rig.local.calls().is_empty());
-    });
-}
-
-#[test]
-fn chat_redacts_personal_data_and_routes_complex_request_to_cloud() {
-    run(async {
-        let analyzer = FakeAnalyzer::new(analysis(true, Complexity::Complex));
+        let analyzer = FakeAnalyzer::new(analysis(true));
         let rig = make_service(Options {
             analyzer: Some(analyzer),
             ..Options::default()
         })
         .await;
-        let req = user("Email alex@example.com");
+        let req = cloud_user("Email alex@example.com");
         let response = rig.service.chat(req.clone(), None, None).await.unwrap();
         assert_eq!(response.provider, Locality::Cloud);
         assert_eq!(response.routing.redacted_values, 1);
@@ -140,37 +119,31 @@ fn chat_redacts_personal_data_before_sending_to_local_provider() {
 #[test]
 fn unredactable_personal_data_never_leaves_the_machine() {
     for contains in [true, false] {
-        for complexity in [Complexity::Simple, Complexity::Complex] {
-            run(async move {
-                let analyzer = FakeAnalyzer::new(RequestAnalysis {
-                    contains_personal_data: contains,
-                    personal_data_types: vec!["name".into()],
-                    personal_data_values: vec![],
-                    complexity,
-                    task_type: TaskType::General,
-                    reason: "A name was detected.".into(),
-                    usage: None,
-                });
-                let rig = make_service(Options {
-                    analyzer: Some(analyzer),
-                    ..Options::default()
-                })
-                .await;
-                let response = rig
-                    .service
-                    .chat(user("My name is Alex"), None, None)
-                    .await
-                    .unwrap();
-                assert_eq!(response.provider, Locality::Local);
-                assert!(!rig.local.calls().is_empty() && rig.cloud.calls().is_empty());
-                if complexity == Complexity::Complex {
-                    assert_eq!(
-                        response.routing.rule.as_deref(),
-                        Some("privacy.unredactable")
-                    );
-                }
+        run(async move {
+            let analyzer = FakeAnalyzer::new(RequestAnalysis {
+                contains_personal_data: contains,
+                personal_data_types: vec!["name".into()],
+                personal_data_values: vec![],
+                semantic_intent: None,
+                usage: None,
             });
-        }
+            let rig = make_service(Options {
+                analyzer: Some(analyzer),
+                ..Options::default()
+            })
+            .await;
+            let response = rig
+                .service
+                .chat(cloud_user("My name is Alex"), None, None)
+                .await
+                .unwrap();
+            assert_eq!(response.provider, Locality::Local);
+            assert!(!rig.local.calls().is_empty() && rig.cloud.calls().is_empty());
+            assert_eq!(
+                response.routing.rule.as_deref(),
+                Some("privacy.unredactable")
+            );
+        });
     }
 }
 
@@ -181,9 +154,7 @@ fn with_ner_a_claim_the_model_cannot_point_to_does_not_keep_it_local() {
             contains_personal_data: true,
             personal_data_types: vec!["name".into()],
             personal_data_values: vec![],
-            complexity: Complexity::Complex,
-            task_type: TaskType::Coding,
-            reason: "Might contain a name.".into(),
+            semantic_intent: None,
             usage: None,
         });
         register_finder(
@@ -204,10 +175,13 @@ fn with_ner_a_claim_the_model_cannot_point_to_does_not_keep_it_local() {
             ..Options::default()
         })
         .await;
-        let plain = rig.service.chat(user("Design a router"), None, None).await;
+        let plain = rig
+            .service
+            .chat(cloud_user("Design a router"), None, None)
+            .await;
         let named = rig
             .service
-            .chat(user("Design a router for Alex Chen"), None, None)
+            .chat(cloud_user("Design a router for Alex Chen"), None, None)
             .await;
         clear_registered_finders();
         let (plain, named) = (plain.unwrap(), named.unwrap());
@@ -222,10 +196,9 @@ fn with_ner_a_claim_the_model_cannot_point_to_does_not_keep_it_local() {
 }
 
 #[test]
-fn chat_keeps_complex_request_local_when_cloud_is_disabled() {
+fn auto_stays_local_when_cloud_is_disabled() {
     run(async {
         let rig = make_service(Options {
-            analyzer: Some(complex()),
             cloud_enabled: false,
             ..Options::default()
         })
@@ -245,7 +218,6 @@ fn chat_keeps_complex_request_local_when_cloud_is_disabled() {
 fn chat_uses_the_requested_configured_model() {
     run(async {
         let rig = make_service(Options {
-            analyzer: Some(complex()),
             ..Options::default()
         })
         .await;
@@ -269,18 +241,6 @@ fn chat_rejects_models_that_are_not_configured() {
         let error = rig.service.chat(req, None, None).await.unwrap_err();
         assert!(matches!(error, GatewayError::ModelNotFound(_)));
         assert!(rig.cloud.calls().is_empty() && rig.local.calls().is_empty());
-    });
-}
-
-#[test]
-fn chat_ignores_requested_provider_and_uses_policy() {
-    run(async {
-        let rig = make_service(Options::default()).await;
-        let mut req = user("hi");
-        req.provider = "cloud".into();
-        let response = rig.service.chat(req, None, None).await.unwrap();
-        assert_eq!(response.provider, Locality::Local);
-        assert!(!rig.local.calls().is_empty() && rig.cloud.calls().is_empty());
     });
 }
 
@@ -340,7 +300,7 @@ fn chat_analyzes_user_text_from_strings_and_text_parts() {
         assert_eq!(
             rig.analyzer.inputs(),
             [
-                "from a part\n\nsecond".to_string(),
+                "second".to_string(),
                 ["system prompt", "first", "from a part"].join(ANALYSIS_BATCH_SEPARATOR),
             ]
         );
@@ -349,7 +309,7 @@ fn chat_analyzes_user_text_from_strings_and_text_parts() {
 
 fn value_analyzer() -> Arc<FakeAnalyzer> {
     Arc::new(FakeAnalyzer {
-        analysis: std::sync::Mutex::new(analysis(false, Complexity::Simple)),
+        analysis: std::sync::Mutex::new(analysis(false)),
         inputs: Default::default(),
         spot_name: Some("Alex Chen"),
     })
@@ -391,7 +351,7 @@ fn long_conversations_need_at_most_two_analysis_calls() {
             .chat(request(messages), None, None)
             .await
             .unwrap();
-        assert_eq!(analyzer.inputs()[2..], ["and now?\n\none more"]);
+        assert_eq!(analyzer.inputs()[2..], ["one more"]);
     });
 }
 
@@ -404,7 +364,7 @@ fn personal_data_without_values_in_a_batch_keeps_requests_local() {
             async fn analyze(&self, input: &str) -> Result<RequestAnalysis, GatewayError> {
                 self.0.inputs.lock().unwrap().push(input.into());
                 let found = input.contains("corner");
-                let mut result = analysis(false, Complexity::Complex);
+                let mut result = analysis(false);
                 result.contains_personal_data = found;
                 result.personal_data_types = if found {
                     vec!["address".into()]
@@ -431,7 +391,6 @@ fn personal_data_without_values_in_a_batch_keeps_requests_local() {
             local_provider: local.clone(),
             cloud_provider: Some(cloud.clone()),
             analyzer,
-            policy: veilgate_privacy::policy::RoutingPolicy::new(true),
             routing: None,
             providers: None,
             usage_store: None,
@@ -445,26 +404,6 @@ fn personal_data_without_values_in_a_batch_keeps_requests_local() {
         let response = service.chat(req, None, None).await.unwrap();
         assert_eq!(response.provider, Locality::Local);
         assert!(cloud.calls().is_empty());
-    });
-}
-
-#[test]
-fn difficulty_comes_from_the_latest_message_only() {
-    run(async {
-        let rig = make_service(Options {
-            tweak: Box::new(|s| s.analysis_mode = AnalysisMode::Hybrid),
-            ..Options::default()
-        })
-        .await;
-        let req = request(vec![
-            msg("user", "Compare microservice and monolith architecture"),
-            msg("assistant", "..."),
-            msg("user", "thanks, what time is it?"),
-        ]);
-        let response = rig.service.chat(req, None, None).await.unwrap();
-        assert_eq!(response.provider, Locality::Local);
-        assert_eq!(response.routing.complexity, Complexity::Simple);
-        assert!(rig.cloud.calls().is_empty());
     });
 }
 
@@ -485,10 +424,7 @@ fn earlier_messages_are_not_analyzed_again() {
         later.push(msg("assistant", "a"));
         later.push(msg("user", "follow-up"));
         rig.service.chat(request(later), None, None).await.unwrap();
-        assert_eq!(
-            rig.analyzer.inputs(),
-            ["first question", "first question\n\nfollow-up"]
-        );
+        assert_eq!(rig.analyzer.inputs(), ["first question", "follow-up"]);
     });
 }
 
@@ -536,7 +472,6 @@ fn chat_redacts_text_parts_in_multimodal_messages() {
 fn chat_rejects_explicit_cloud_selection_without_cloud_provider() {
     run(async {
         let rig = make_service(Options {
-            analyzer: Some(complex()),
             cloud_api_key: "",
             ..Options::default()
         })
@@ -552,10 +487,9 @@ fn chat_rejects_explicit_cloud_selection_without_cloud_provider() {
 }
 
 #[test]
-fn chat_keeps_complex_request_local_without_cloud_model() {
+fn auto_stays_local_without_cloud_model() {
     run(async {
         let rig = make_service(Options {
-            analyzer: Some(complex()),
             cloud_model: "",
             ..Options::default()
         })
@@ -619,7 +553,10 @@ fn chat_propagates_provider_failure() {
 
 #[test]
 fn chat_request_rejects_invalid_payload() {
-    for payload in [json!({"provider": "other"}), json!({"messages": "x"})] {
+    for payload in [
+        json!({"messages": [], "provider": "cloud"}),
+        json!({"messages": "x"}),
+    ] {
         let parsed: Result<ChatRequest, _> = serde_json::from_value(payload);
         assert!(parsed.is_err());
     }
@@ -780,10 +717,15 @@ fn hybrid_analysis_skips_the_model_when_the_request_stays_local() {
     run(async {
         let rig = make_service(Options {
             tweak: hybrid(),
+            cloud_enabled: false,
             ..Options::default()
         })
         .await;
-        let response = rig.service.chat(user("hi"), None, None).await.unwrap();
+        let response = rig
+            .service
+            .chat(user("Translate this."), None, None)
+            .await
+            .unwrap();
         assert!(rig.analyzer.inputs().is_empty());
         assert_eq!(response.routing.analysis_source, "rules");
         assert_eq!(response.provider, Locality::Local);
@@ -794,12 +736,11 @@ fn hybrid_analysis_skips_the_model_when_the_request_stays_local() {
 #[test]
 fn hybrid_analysis_uses_the_model_whenever_cloud_is_possible() {
     for (content, selection) in [
-        ("Please design a system for billing", Selection::Auto),
+        ("Please design a system for billing", Selection::Cloud),
         ("hi", Selection::Cloud),
     ] {
         run(async move {
             let rig = make_service(Options {
-                analyzer: Some(complex()),
                 tweak: hybrid(),
                 ..Options::default()
             })
@@ -826,7 +767,7 @@ fn hybrid_analysis_skips_the_model_when_local_is_forced() {
         req.provider_selection = Selection::Local;
         let response = rig.service.chat(req, None, None).await.unwrap();
         assert!(rig.analyzer.inputs().is_empty());
-        assert_eq!(response.routing.complexity, Complexity::Complex);
+        assert_eq!(response.provider, Locality::Local);
     });
 }
 
@@ -840,7 +781,11 @@ fn rules_mode_never_calls_the_analysis_model() {
         .await;
         let response = rig
             .service
-            .chat(user("Compare these designs, mail a@b.com"), None, None)
+            .chat(
+                cloud_user("Compare these designs, mail a@b.com"),
+                None,
+                None,
+            )
             .await
             .unwrap();
         assert!(rig.analyzer.inputs().is_empty());
@@ -873,10 +818,11 @@ fn analysis_events_report_the_source() {
     run(async {
         let rig = make_service(Options {
             tweak: hybrid(),
+            cloud_enabled: false,
             ..Options::default()
         })
         .await;
-        let events = collect(&rig.service, user("hi")).await;
+        let events = collect(&rig.service, user("Translate this.")).await;
         let completed = events
             .iter()
             .find(|e| e.kind == "analysis_completed")
@@ -892,9 +838,7 @@ fn personal_data_inside_chinese_text_is_redacted_and_restored() {
             contains_personal_data: true,
             personal_data_types: vec!["name".into(), "taiwan_mobile".into()],
             personal_data_values: vec!["王小明".into()],
-            complexity: Complexity::Complex,
-            task_type: TaskType::General,
-            reason: "test".into(),
+            semantic_intent: None,
             usage: None,
         });
         let cloud = FakeProvider::with(reply("已通知[PERSONAL_DATA_1]（[TAIWAN_MOBILE_1]）"));
@@ -906,7 +850,7 @@ fn personal_data_inside_chinese_text_is_redacted_and_restored() {
         .await;
         let response = rig
             .service
-            .chat(user("請通知王小明，電話0912345678"), None, None)
+            .chat(cloud_user("請通知王小明，電話0912345678"), None, None)
             .await
             .unwrap();
         let sent = cloud.messages(0);
@@ -1006,9 +950,7 @@ fn untraceable_findings_are_not_cached_for_shared_messages() {
                     contains_personal_data: found,
                     personal_data_types: if found { vec!["name".into()] } else { vec![] },
                     personal_data_values: vec![],
-                    complexity: Complexity::Complex,
-                    task_type: TaskType::General,
-                    reason: "Test analysis.".into(),
+                    semantic_intent: None,
                     usage: None,
                 })
             }
@@ -1025,7 +967,6 @@ fn untraceable_findings_are_not_cached_for_shared_messages() {
             local_provider: FakeProvider::new(),
             cloud_provider: Some(FakeProvider::new()),
             analyzer: Arc::new(NameSpotter(Default::default())),
-            policy: veilgate_privacy::policy::RoutingPolicy::new(true),
             routing: None,
             providers: None,
             usage_store: None,
@@ -1035,7 +976,9 @@ fn untraceable_findings_are_not_cached_for_shared_messages() {
         let ask = |extra: Vec<ChatMessage>| {
             let mut messages = extra;
             messages.push(msg("user", "design a system"));
-            service.chat(request(messages), None, None)
+            let mut request = request(messages);
+            request.provider_selection = Selection::Cloud;
+            service.chat(request, None, None)
         };
         ask(vec![shared.clone(), msg("system", "Call me Lin.")])
             .await

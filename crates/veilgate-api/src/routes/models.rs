@@ -123,12 +123,6 @@ impl Validate for ModelsUpdate {
         {
             checks.fail("analysis_mode", "Input should be 'hybrid' or 'llm'");
         }
-        if map
-            .get("cloud_from")
-            .is_some_and(|v| !matches!(v.as_str(), Some("moderate" | "complex")))
-        {
-            checks.fail("cloud_from", "Input should be 'moderate' or 'complex'");
-        }
         match map.get("extra") {
             None => {}
             Some(Value::Array(items)) => {
@@ -144,7 +138,22 @@ impl Validate for ModelsUpdate {
             }
             Some(_) => checks.fail("extra", "Input should be a valid list"),
         }
-        for (name, max) in [("rules", 50), ("order", 50)] {
+        for name in map.keys() {
+            if !matches!(
+                name.as_str(),
+                "local"
+                    | "cloud"
+                    | "cloud_enabled"
+                    | "analysis_mode"
+                    | "show_thinking"
+                    | "extra"
+                    | "order"
+            ) {
+                checks.fail(name, "Unknown model setting");
+            }
+        }
+        {
+            let (name, max) = ("order", 50);
             match map.get(name) {
                 None => {}
                 Some(Value::Array(items)) if items.len() <= max => {}
@@ -267,10 +276,8 @@ async fn save_models(
         "cloud_enabled": map.get("cloud_enabled").cloned().unwrap_or(json!(false)),
         "cloud": cloud,
         "analysis_mode": map.get("analysis_mode").cloned().unwrap_or(json!("hybrid")),
-        "cloud_from": map.get("cloud_from").cloned().unwrap_or(json!("moderate")),
         "show_thinking": map.get("show_thinking").cloned().unwrap_or(json!(true)),
         "extra": extra,
-        "rules": map.get("rules").cloned().unwrap_or(json!([])),
         "order": map.get("order").cloned().unwrap_or(json!([])),
     });
     let models = StoredModels::from_value(candidate).map_err(|message| {
@@ -313,7 +320,6 @@ async fn save_models(
                 "cloud_base_url": models.cloud.base.base_url,
                 "cloud_model": models.cloud.base.model,
                 "analysis_mode": models.analysis_mode,
-                "cloud_from": models.cloud_from,
                 "show_thinking": models.show_thinking,
                 "thinking": {
                     "local": models.local.base.reasoning,
@@ -323,9 +329,6 @@ async fn save_models(
                     "name": m.name,
                     "locality": m.locality,
                     "model": m.cloud.base.model,
-                })).collect::<Vec<_>>(),
-                "rules": models.rules.iter().map(|r| json!({
-                    "name": r.name, "target": r.target,
                 })).collect::<Vec<_>>(),
             }),
         )

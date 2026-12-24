@@ -145,6 +145,16 @@ async fn test_privacy(
     } else {
         Some(rules_finder(rules).map_err(ApiError::unprocessable)?)
     };
+    let keep_local = body.settings.never_cloud_types();
+    let mut keeps: Vec<String> = finder
+        .as_ref()
+        .into_iter()
+        .flat_map(|find| find(&body.text))
+        .filter_map(|matched| keep_local.contains(&matched.kind).then_some(matched.kind))
+        .collect();
+    keeps.sort();
+    keeps.dedup();
+
     let custom = CustomFinder::Only(finder);
     let matches = find_personal_data(
         &body.text,
@@ -156,15 +166,6 @@ async fn test_privacy(
     let mut vault = RedactionVault::new(&[], custom, &[]);
     vault.reserve([body.text.as_str()]);
     let redacted = vault.redact(&body.text, false);
-    let keep_local: std::collections::HashSet<String> =
-        body.settings.never_cloud_types().into_iter().collect();
-    let mut keeps: Vec<String> = matches
-        .iter()
-        .map(|m| m.kind.clone())
-        .filter(|kind| keep_local.contains(kind))
-        .collect();
-    keeps.sort();
-    keeps.dedup();
     Ok(Json(json!({
         "redacted": redacted,
         "matches": matches.iter().map(|m| json!({

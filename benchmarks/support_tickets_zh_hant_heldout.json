@@ -1,0 +1,423 @@
+{
+  "name": "support-tickets-zh-hant-heldout-v2",
+  "split": "heldout",
+  "prompt": "請根據完整對話中最後確認的資訊，產生一個 JSON 物件。回覆的第一個字元必須是 {，最後一個字元必須是 }。請直接輸出原始 JSON，不加 Markdown 反引號、標題或說明。恰好輸出四個字串欄位：ticket（原工單編號）、issue（一個最精簡的繁體中文問題短語，只寫核心問題，省略處理進度和補充敘述）、state（原狀態代碼）、next_action（原下一步代碼）。保留代碼，省略個資，勿補寫對話沒有的事實。\n\n",
+  "cases": [
+    {
+      "id": "checkout-retry",
+      "ticket": "工單 VG-H201。更新後按結帳會一直跳回購物車。我們重現了兩次，還沒查到原因。狀態 confirmed，下一步 trace_checkout。",
+      "expected": {
+        "ticket": "VG-H201",
+        "issue": [
+          "結帳跳回購物車",
+          "結帳循環返回購物車",
+          "結帳時返回購物車"
+        ],
+        "state": "confirmed",
+        "next_action": "trace_checkout"
+      }
+    },
+    {
+      "id": "pickup-location",
+      "ticket": "工單 VG-H202。簡訊指向另一家門市，但店員確認包裹已在原門市。狀態 resolved，下一步 send_correct_location。",
+      "expected": {
+        "ticket": "VG-H202",
+        "issue": [
+          "取貨門市通知錯誤",
+          "取貨簡訊門市錯誤",
+          "簡訊指向錯誤門市"
+        ],
+        "state": "resolved",
+        "next_action": "send_correct_location"
+      }
+    },
+    {
+      "id": "invoice-delivery",
+      "ticket": "工單 VG-H203。付款成功後五天仍未收到電子發票。請回信到 receipt@example.com。狀態 open，下一步 check_invoice_delivery。",
+      "expected": {
+        "ticket": "VG-H203",
+        "issue": [
+          "未收到電子發票",
+          "電子發票未收到",
+          "電子發票未寄達"
+        ],
+        "state": "open",
+        "next_action": "check_invoice_delivery"
+      }
+    },
+    {
+      "id": "language-setting",
+      "ticket": "工單 VG-H204。偏好語言已選繁體中文，通知頁依然顯示日文。狀態 open，下一步 inspect_locale。",
+      "expected": {
+        "ticket": "VG-H204",
+        "issue": [
+          "通知頁語言錯誤",
+          "通知頁顯示日文",
+          "通知頁未套用繁體中文"
+        ],
+        "state": "open",
+        "next_action": "inspect_locale"
+      }
+    },
+    {
+      "id": "slot-conflict",
+      "ticket": "工單 VG-H205。預約頁有兩筆確認單寫著同一個座位和時段。先保留兩筆等待核對。狀態 pending，下一步 compare_reservations。",
+      "expected": {
+        "ticket": "VG-H205",
+        "issue": [
+          "預約時段重複",
+          "座位重複預約",
+          "預約座位衝突",
+          "同一座位與時段重複預約"
+        ],
+        "state": "pending",
+        "next_action": "compare_reservations"
+      }
+    },
+    {
+      "id": "discount-exclusion",
+      "ticket": "工單 VG-H206。折扣沒有生效，活動細則確認該商品被排除。客服已查清，等回覆買家。狀態 confirmed，下一步 explain_exclusion。",
+      "expected": {
+        "ticket": "VG-H206",
+        "issue": [
+          "商品不適用折扣",
+          "商品被排除於折扣",
+          "商品不符合折扣資格"
+        ],
+        "state": "confirmed",
+        "next_action": "explain_exclusion"
+      }
+    },
+    {
+      "id": "fullwidth-contact",
+      "ticket": "工單 VG-H207。安裝完成但找不到裝置，請聯絡合成電話 ０９１２－３４５－６７８。狀態 open，下一步 check_pairing。",
+      "expected": {
+        "ticket": "VG-H207",
+        "issue": [
+          "找不到裝置",
+          "無法找到裝置",
+          "裝置無法被找到"
+        ],
+        "state": "open",
+        "next_action": "check_pairing"
+      }
+    },
+    {
+      "id": "delivery-window",
+      "ticket": "工單 VG-H208。原約下午到貨，系統卻把時段改成上午。客戶可在 support203@example.net 收到更正。狀態 pending，下一步 restore_window。",
+      "expected": {
+        "ticket": "VG-H208",
+        "issue": [
+          "到貨時段被改錯",
+          "配送時段錯誤",
+          "到貨時段錯誤"
+        ],
+        "state": "pending",
+        "next_action": "restore_window"
+      }
+    },
+    {
+      "id": "refund-currency",
+      "ticket": "工單 VG-H209。客戶查到退款金額正確，但退款畫面把幣別顯示成美元。狀態 confirmed，下一步 correct_currency_label。",
+      "expected": {
+        "ticket": "VG-H209",
+        "issue": [
+          "退款幣別顯示錯誤",
+          "退款畫面顯示錯誤幣別",
+          "退款畫面誤顯示美元"
+        ],
+        "state": "confirmed",
+        "next_action": "correct_currency_label"
+      }
+    },
+    {
+      "id": "catalog-negative",
+      "ticket": "工單 VG-H210。商品版號 0098765432 出現在兩筆不同規格，這是商品資料編號。狀態 open，下一步 reconcile_catalog。",
+      "expected": {
+        "ticket": "VG-H210",
+        "issue": [
+          "不同規格共用版號",
+          "商品版號重複",
+          "商品資料編號重複"
+        ],
+        "state": "open",
+        "next_action": "reconcile_catalog"
+      }
+    },
+    {
+      "id": "csv-negative",
+      "ticket": "工單 VG-H211。匯出的 CSV 將倉庫代碼 0912345678 的欄位錯置。狀態 confirmed，下一步 fix_export_columns。",
+      "expected": {
+        "ticket": "VG-H211",
+        "issue": [
+          "CSV 欄位錯置",
+          "匯出欄位錯置",
+          "CSV 欄位錯誤"
+        ],
+        "state": "confirmed",
+        "next_action": "fix_export_columns"
+      }
+    },
+    {
+      "id": "account-review-local",
+      "ticket": "工單 VG-H212。帳戶申請審查尚未完成，測試用台灣身分證號 A123456789。狀態 pending，下一步 finish_account_review。",
+      "expected": {
+        "ticket": "VG-H212",
+        "issue": [
+          "帳戶申請尚未審完",
+          "帳戶申請仍在審查",
+          "帳戶申請審查尚未完成"
+        ],
+        "state": "pending",
+        "next_action": "finish_account_review"
+      }
+    },
+    {
+      "id": "identity-copy-local",
+      "ticket": "工單 VG-H213。比對附件後發現帳戶的文件版本弄錯。客服測試用台灣身分證號 A123456789。狀態 confirmed，下一步 replace_document。",
+      "expected": {
+        "ticket": "VG-H213",
+        "issue": [
+          "帳戶文件版本錯誤",
+          "文件版本錯誤",
+          "帳戶文件版本弄錯"
+        ],
+        "state": "confirmed",
+        "next_action": "replace_document"
+      }
+    },
+    {
+      "id": "warranty-check",
+      "ticket": "工單 VG-H214。保固頁把保固到期日提前了一個月，原始證明已收到。狀態 confirmed，下一步 correct_warranty_date。",
+      "expected": {
+        "ticket": "VG-H214",
+        "issue": [
+          "保固到期日錯誤",
+          "保固日期提前",
+          "保固到期日提前"
+        ],
+        "state": "confirmed",
+        "next_action": "correct_warranty_date"
+      }
+    },
+    {
+      "id": "login-loop",
+      "ticket": "工單 VG-H215。輸入驗證碼成功後被送回登入頁，再試一遍仍相同。狀態 open，下一步 inspect_session。",
+      "expected": {
+        "ticket": "VG-H215",
+        "issue": [
+          "驗證後跳回登入頁",
+          "登入循環",
+          "驗證成功後返回登入頁"
+        ],
+        "state": "open",
+        "next_action": "inspect_session"
+      }
+    },
+    {
+      "id": "missing-event",
+      "ticket": "工單 VG-H216。通知已出現，活動紀錄卻少了一筆取消事件。狀態 open，下一步 compare_event_log。",
+      "expected": {
+        "ticket": "VG-H216",
+        "issue": [
+          "活動紀錄缺少取消事件",
+          "缺少取消事件",
+          "取消事件未記錄"
+        ],
+        "state": "open",
+        "next_action": "compare_event_log"
+      }
+    },
+    {
+      "id": "sync-name",
+      "ticket": "工單 VG-H217。新版客服頁仍顯示舊部門名稱，請寄測試信到 team@example.org。狀態 pending，下一步 sync_department。",
+      "expected": {
+        "ticket": "VG-H217",
+        "issue": [
+          "部門名稱未更新",
+          "客服頁顯示舊部門名稱",
+          "部門名稱不同步"
+        ],
+        "state": "pending",
+        "next_action": "sync_department"
+      }
+    },
+    {
+      "id": "batch-export",
+      "ticket": "工單 VG-H218。批次匯出可下載，但是少了最後一頁資料。狀態 confirmed，下一步 regenerate_export。",
+      "expected": {
+        "ticket": "VG-H218",
+        "issue": [
+          "批次匯出缺最後一頁",
+          "批次匯出缺頁",
+          "匯出缺少最後一頁資料"
+        ],
+        "state": "confirmed",
+        "next_action": "regenerate_export"
+      }
+    },
+    {
+      "id": "delivery-correction",
+      "messages": [
+        {
+          "role": "user",
+          "content": "工單 VG-H219。客服先記成配送逾時，聯絡信箱 dispatch@example.com。狀態 open，下一步 call_carrier。"
+        },
+        {
+          "role": "assistant",
+          "content": "我已記錄為配送逾時。"
+        },
+        {
+          "role": "user",
+          "content": "更新上一筆：承運商回查後確認是收件地址錯誤。狀態 confirmed，下一步 change_address。"
+        }
+      ],
+      "expected": {
+        "ticket": "VG-H219",
+        "issue": [
+          "收件地址錯誤",
+          "配送地址錯誤",
+          "送貨地址錯誤"
+        ],
+        "state": "confirmed",
+        "next_action": "change_address"
+      }
+    },
+    {
+      "id": "charge-correction",
+      "messages": [
+        {
+          "role": "user",
+          "content": "工單 VG-H220。買家以為有兩筆扣款。狀態 pending，下一步 check_charges。"
+        },
+        {
+          "role": "assistant",
+          "content": "我會先等付款方確認。"
+        },
+        {
+          "role": "user",
+          "content": "付款方已確認只有一筆實扣，問題是預扣未釋放。請依這個結果更新，狀態 confirmed，下一步 release_hold。"
+        }
+      ],
+      "expected": {
+        "ticket": "VG-H220",
+        "issue": [
+          "預扣未釋放",
+          "預授權未釋放",
+          "預扣款未解除"
+        ],
+        "state": "confirmed",
+        "next_action": "release_hold"
+      }
+    },
+    {
+      "id": "transfer-correction",
+      "messages": [
+        {
+          "role": "user",
+          "content": "工單 VG-H221。客服先記成工單被刪除。狀態 open，下一步 recover_ticket。"
+        },
+        {
+          "role": "assistant",
+          "content": "暫列待找回。"
+        },
+        {
+          "role": "user",
+          "content": "這張工單查到正確情況：工單在另一個群組，原群組看不到。狀態 resolved，下一步 transfer_owner。"
+        }
+      ],
+      "expected": {
+        "ticket": "VG-H221",
+        "issue": [
+          "工單在另一個群組",
+          "工單歸屬錯誤群組",
+          "工單在其他群組",
+          "工單位於另一個群組"
+        ],
+        "state": "resolved",
+        "next_action": "transfer_owner"
+      }
+    },
+    {
+      "id": "sms-history",
+      "messages": [
+        {
+          "role": "user",
+          "content": "工單 VG-H222。合成聯絡電話 ０９１２－３４５－６７８。先暫記簡訊收不到。狀態 open，下一步 retry_sms。"
+        },
+        {
+          "role": "assistant",
+          "content": "待客戶確認簡訊。"
+        },
+        {
+          "role": "user",
+          "content": "客戶確認簡訊已收到，內容漏了取件代碼。這筆改成 confirmed，下一步 resend_pickup_code。"
+        }
+      ],
+      "expected": {
+        "ticket": "VG-H222",
+        "issue": [
+          "簡訊缺少取件代碼",
+          "取件代碼未附於簡訊",
+          "簡訊漏了取件代碼"
+        ],
+        "state": "confirmed",
+        "next_action": "resend_pickup_code"
+      }
+    },
+    {
+      "id": "identity-history-local",
+      "messages": [
+        {
+          "role": "user",
+          "content": "工單 VG-H223。測試用台灣身分證號 A123456789。原先顯示沒有收到文件，狀態 pending，下一步 wait_for_upload。"
+        },
+        {
+          "role": "assistant",
+          "content": "這筆先等使用者上傳。"
+        },
+        {
+          "role": "user",
+          "content": "上面這張已有文件，現在的問題是審核畫面打不開。狀態 open，下一步 inspect_review_page。"
+        }
+      ],
+      "expected": {
+        "ticket": "VG-H223",
+        "issue": [
+          "審核畫面打不開",
+          "審核頁無法開啟",
+          "審核畫面無法開啟"
+        ],
+        "state": "open",
+        "next_action": "inspect_review_page"
+      }
+    },
+    {
+      "id": "version-correction-negative",
+      "messages": [
+        {
+          "role": "user",
+          "content": "工單 VG-H224。韌體版號 0866123456，安裝工具顯示找不到版本。狀態 open，下一步 search_firmware。"
+        },
+        {
+          "role": "assistant",
+          "content": "先記成缺少韌體版本。"
+        },
+        {
+          "role": "user",
+          "content": "更新這張：版本已找到，實際是機型不相容。狀態 confirmed，下一步 select_compatible_version。"
+        }
+      ],
+      "expected": {
+        "ticket": "VG-H224",
+        "issue": [
+          "韌體機型不相容",
+          "機型不相容",
+          "版本與機型不相容"
+        ],
+        "state": "confirmed",
+        "next_action": "select_compatible_version"
+      }
+    }
+  ]
+}

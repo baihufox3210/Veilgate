@@ -1,0 +1,215 @@
+{
+  "name": "support-tickets-zh-hant-review-validation-v1",
+  "split": "heldout",
+  "prompt": "請根據完整對話中最後確認的資訊，產生一個 JSON 物件。回覆的第一個字元必須是 {，最後一個字元必須是 }。請直接輸出原始 JSON，不加 Markdown 反引號、標題或說明。恰好輸出四個字串欄位：ticket（原工單編號）、issue（一個最精簡的繁體中文問題短語，只寫核心問題，省略處理進度和補充敘述）、state（原狀態代碼）、next_action（原下一步代碼）。保留代碼，省略個資，勿補寫對話沒有的事實。\n\n",
+  "cases": [
+    {
+      "id": "return-label-blank",
+      "ticket": "工單 VG-R301。退貨標籤下載成功，但列印出來的條碼區是空白，包裹還在客戶手上。 狀態 open，下一步 regenerate_label。",
+      "expected": {
+        "ticket": "VG-R301",
+        "issue": [
+          "退貨標籤條碼空白",
+          "退貨標籤無條碼"
+        ],
+        "state": "open",
+        "next_action": "regenerate_label"
+      }
+    },
+    {
+      "id": "permission-disabled",
+      "ticket": "工單 VG-R302。使用者看得到共用資料夾，也能開啟檔案。問題只發生在上傳按鈕呈停用狀態。 狀態 confirmed，下一步 check_write_access。",
+      "expected": {
+        "ticket": "VG-R302",
+        "issue": [
+          "上傳按鈕停用",
+          "共用資料夾無法上傳"
+        ],
+        "state": "confirmed",
+        "next_action": "check_write_access"
+      }
+    },
+    {
+      "id": "renewal-different-cycle",
+      "ticket": "工單 VG-R303。月繳方案續約成功，帳務頁卻把新一期顯示成一年。客服已核對交易幣別和金額都正確。 狀態 confirmed，下一步 fix_renewal_display。",
+      "expected": {
+        "ticket": "VG-R303",
+        "issue": [
+          "續約週期顯示錯誤",
+          "月繳續約誤顯示為年繳"
+        ],
+        "state": "confirmed",
+        "next_action": "fix_renewal_display"
+      }
+    },
+    {
+      "id": "notification-delivered-late",
+      "ticket": "工單 VG-R304。預約通知最後有收到，但系統在服務結束後才寄出，聯絡信箱是 delay@example.net。 狀態 open，下一步 inspect_notification_time。",
+      "expected": {
+        "ticket": "VG-R304",
+        "issue": [
+          "預約通知寄送延遲",
+          "預約通知延遲送達"
+        ],
+        "state": "open",
+        "next_action": "inspect_notification_time"
+      }
+    },
+    {
+      "id": "read-only-stock",
+      "ticket": "工單 VG-R305。店員核對倉庫還有貨，公開商品頁卻顯示零庫存。後台查詢沒有異常。 狀態 pending，下一步 compare_stock_views。",
+      "expected": {
+        "ticket": "VG-R305",
+        "issue": [
+          "商品頁誤顯示無庫存",
+          "商品頁庫存顯示錯誤"
+        ],
+        "state": "pending",
+        "next_action": "compare_stock_views"
+      }
+    },
+    {
+      "id": "keyboard-focus",
+      "ticket": "工單 VG-R306。用滑鼠可點擊付款方式。用鍵盤 Tab 切換時會跳過整組選項，輔具也無法到達。 狀態 confirmed，下一步 repair_focus_order。",
+      "expected": {
+        "ticket": "VG-R306",
+        "issue": [
+          "鍵盤焦點跳過付款方式",
+          "無法用鍵盤選擇付款方式"
+        ],
+        "state": "confirmed",
+        "next_action": "repair_focus_order"
+      }
+    },
+    {
+      "id": "week-shift",
+      "ticket": "工單 VG-R307。回訪報表每週的數字看起來整批推遲一週，原始記錄日期對得上，只有聚合區間不對。 狀態 open，下一步 check_week_buckets。",
+      "expected": {
+        "ticket": "VG-R307",
+        "issue": [
+          "回訪報表週期偏移",
+          "週報統計區間偏移一週"
+        ],
+        "state": "open",
+        "next_action": "check_week_buckets"
+      }
+    },
+    {
+      "id": "agreement-version",
+      "ticket": "工單 VG-R308。客戶同意的是新版條款，但下載留存的副本仍是舊版。客服已確認同意時間在新版生效後。 狀態 pending，下一步 replace_agreement_copy。",
+      "expected": {
+        "ticket": "VG-R308",
+        "issue": [
+          "下載到舊版同意條款",
+          "條款副本版本錯誤"
+        ],
+        "state": "pending",
+        "next_action": "replace_agreement_copy"
+      }
+    },
+    {
+      "id": "inspection-not-cancellation",
+      "messages": [
+        {
+          "role": "user",
+          "content": "工單 VG-R309。客戶以為訂單遭取消，暫時請倉庫先不要出貨。"
+        },
+        {
+          "role": "assistant",
+          "content": "我先記成訂單取消，等待倉庫確認。"
+        },
+        {
+          "role": "user",
+          "content": "倉庫確認訂單未取消，出貨暫停的原因是出貨前檢驗未完成，請把這筆改成最新結果。 狀態 pending，下一步 finish_inspection。"
+        }
+      ],
+      "expected": {
+        "ticket": "VG-R309",
+        "issue": [
+          "出貨前檢驗未完成",
+          "出貨檢驗待完成"
+        ],
+        "state": "pending",
+        "next_action": "finish_inspection"
+      }
+    },
+    {
+      "id": "reset-link-different",
+      "messages": [
+        {
+          "role": "user",
+          "content": "工單 VG-R310。帳密重設後進不了帳戶，先記為密碼忘記。"
+        },
+        {
+          "role": "assistant",
+          "content": "請以最後取得的連結再試一次。"
+        },
+        {
+          "role": "user",
+          "content": "已確認密碼本身有效；回到重設畫面才發現是連結指到舊帳戶，請更正上面的工單。 狀態 confirmed，下一步 issue_correct_reset_link。"
+        }
+      ],
+      "expected": {
+        "ticket": "VG-R310",
+        "issue": [
+          "重設連結指向舊帳戶",
+          "密碼重設連結指向錯誤帳戶"
+        ],
+        "state": "confirmed",
+        "next_action": "issue_correct_reset_link"
+      }
+    },
+    {
+      "id": "parcel-breakage",
+      "messages": [
+        {
+          "role": "user",
+          "content": "工單 VG-R311。包裹到貨，外箱破裂，先以為商品也碎了。測試電話是 ０９１２－３４５－６７８。"
+        },
+        {
+          "role": "assistant",
+          "content": "先記成商品損壞，等開箱檢查。"
+        },
+        {
+          "role": "user",
+          "content": "收件人已開箱，商品完好，只有外箱破裂。請更新這件事，暫時不用換貨。 狀態 confirmed，下一步 record_box_damage。"
+        }
+      ],
+      "expected": {
+        "ticket": "VG-R311",
+        "issue": [
+          "外箱破裂",
+          "包裹外箱損壞"
+        ],
+        "state": "confirmed",
+        "next_action": "record_box_damage"
+      }
+    },
+    {
+      "id": "verification-pause",
+      "messages": [
+        {
+          "role": "user",
+          "content": "工單 VG-R312。申請會員付款時收到一筆通知，起初要歸類為系統拒絕付款。測試用身分證號 A123456789。"
+        },
+        {
+          "role": "assistant",
+          "content": "先列為付款拒絕。"
+        },
+        {
+          "role": "user",
+          "content": "付款人沒有被拒絕，是人工身份查核尚未完成，所以付款目前暫停。請按上面的工單更新。 狀態 pending，下一步 complete_manual_check。"
+        }
+      ],
+      "expected": {
+        "ticket": "VG-R312",
+        "issue": [
+          "人工身分查核待完成",
+          "人工身分驗證尚未完成"
+        ],
+        "state": "pending",
+        "next_action": "complete_manual_check"
+      }
+    }
+  ]
+}

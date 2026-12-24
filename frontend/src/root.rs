@@ -1,10 +1,11 @@
+use dioxus::dioxus_core::use_hook_with_cleanup;
 use dioxus::prelude::*;
 use wasm_bindgen::{closure::Closure, JsCast};
 
 use crate::api::{self, AuthStatus, Session, User};
 use crate::app::{App, Notice};
 use crate::auth::AuthScreen;
-use crate::common::Spinner;
+use crate::common::{Front, Spinner};
 use crate::shared::SharedView;
 use crate::util::window;
 
@@ -69,7 +70,13 @@ fn share_param() -> Option<String> {
 pub fn Root() -> Element {
     let mut status = use_signal(|| None::<AuthStatus>);
     let mut status_error = use_signal(|| false);
-    let mut session = use_signal(api::load_session);
+    let mut session = use_signal(|| {
+        let current = api::load_session();
+        api::set_tab_session(current.as_ref());
+        current
+    });
+    let mut deleting_account = use_signal(|| false);
+    let mut delete_error = use_signal(String::new);
     let sso = use_hook(read_sso_result);
     let sso_token = sso.token.clone();
     let mut sso_error = use_signal({
@@ -91,7 +98,21 @@ pub fn Root() -> Element {
     });
 
     let update_session = Callback::new(move |next: Option<Session>| {
-        api::save_session(next.as_ref());
+        let previous_token = api::token();
+        let persisted_token = api::load_session().map(|s| s.token);
+        let token_changed = previous_token.as_deref() != next.as_ref().map(|s| s.token.as_str());
+        // Profile updates from this tab must not replace another tab's sign-in.
+        if next.is_some() && !token_changed && persisted_token != previous_token {
+            return;
+        }
+        if token_changed {
+            deleting_account.set(false);
+            delete_error.set(String::new());
+        }
+        if next.is_some() || persisted_token == previous_token {
+            api::save_session(next.as_ref());
+        }
+        api::set_tab_session(next.as_ref());
         session.set(next.clone());
         if next.is_some() {
             if let Some(s) = status.write().as_mut() {
@@ -125,6 +146,38 @@ pub fn Root() -> Element {
         );
         signed_out.forget();
     });
+
+    use_hook_with_cleanup(
+        move || {
+            let check_session = Callback::new(move |()| {
+                let persisted = api::load_session().map(|s| s.token);
+                if api::token().is_some_and(|token| Some(token) != persisted) {
+                    update_session.call(None);
+                    load_status.call(());
+                }
+            });
+            let listener = Closure::<dyn FnMut(web_sys::StorageEvent)>::new(
+                move |event: web_sys::StorageEvent| {
+                    if event
+                        .key()
+                        .as_deref()
+                        .is_none_or(|key| key == api::SESSION_STORAGE)
+                    {
+                        check_session.call(());
+                    }
+                },
+            );
+            let _ = window()
+                .add_event_listener_with_callback("storage", listener.as_ref().unchecked_ref());
+            std::rc::Rc::new(listener)
+        },
+        |listener| {
+            let _ = window().remove_event_listener_with_callback(
+                "storage",
+                listener.as_ref().as_ref().unchecked_ref(),
+            );
+        },
+    );
 
     use_hook({
         let link_code = sso.link_code.clone();
@@ -193,16 +246,19 @@ pub fn Root() -> Element {
     use_effect(use_reactive!(|token| {
         let Some(token) = token else { return };
         spawn(async move {
-            if let Ok(reply) = api::get_as("/v1/veilgate/auth/me", &token).await {
-                if reply.ok() {
-                    if let (Ok(user), Some(current)) =
-                        (reply.json::<User>(), session.peek().clone())
-                    {
-                        if current.token == token && current.user != user {
-                            update_session.call(Some(Session { user, ..current }));
-                        }
-                    }
-                }
+            let Ok(reply) = api::get_as("/v1/veilgate/auth/me", &token).await else {
+                return;
+            };
+            if !reply.ok() {
+                return;
+            }
+            let Ok(user) = reply.json::<User>() else {
+                return;
+            };
+            // Release the signal's read guard before updating the same session.
+            let current = session.peek().clone();
+            if let Some(current) = current.filter(|s| s.token == token && s.user != user) {
+                update_session.call(Some(Session { user, ..current }));
             }
         });
     }));
@@ -220,15 +276,12 @@ pub fn Root() -> Element {
 
     let Some(current_status) = status() else {
         return rsx! {
-            main { class: "auth-page",
-                section { class: "auth-card auth-loading",
-                    if status_error() {
-                        b { "Cannot reach the gateway." }
-                        p { "Check that the API is running, then try again." }
-                        button { class: "send-button", onclick: move |_| load_status.call(()), "Try again" }
-                    } else {
-                        Spinner { dark: true }
-                    }
+            Front {
+                if status_error() {
+                    h1 { "Cannot reach the gateway" }
+                    button { class: "button primary", onclick: move |_| load_status.call(()), "Try again" }
+                } else {
+                    Spinner {}
                 }
             }
         };
@@ -258,7 +311,7 @@ pub fn Root() -> Element {
 
     if current_status.accounts_enabled && session().is_none() {
         if sso_token.is_some() && sso_error().is_none() {
-            return rsx! { main { class: "auth-page", section { class: "auth-card auth-loading", Spinner { dark: true, label: "Signing in" } } } };
+            return rsx! { Front { Spinner { label: "Signing in" } } };
         }
         let key = current_status.has_users.to_string();
         return rsx! {
@@ -276,13 +329,45 @@ pub fn Root() -> Element {
             notice: notice(),
             on_dismiss_notice: move |_| notice.set(None),
             on_user_change: move |next: User| {
-                if let Some(current) = session.peek().clone() {
+                let current = session.peek().clone();
+                if let Some(current) = current {
                     update_session.call(Some(Session { user: next, ..current }));
                 }
             },
-            on_account_deleted: move |_| {
-                update_session.call(None);
-                load_status.call(());
+            deleting_account: deleting_account(),
+            delete_error: delete_error(),
+            on_delete_account: move |confirmation: serde_json::Value| {
+                if *deleting_account.peek() {
+                    return;
+                }
+                let current = session.peek().clone();
+                let Some(current) = current else { return };
+                deleting_account.set(true);
+                delete_error.set(String::new());
+                spawn(async move {
+                    let reply = api::send(
+                        "DELETE",
+                        "/v1/veilgate/auth/me",
+                        Some(confirmation.to_string()),
+                        Some(current.token.clone()),
+                    ).await;
+                    let same_session = session.peek().as_ref().is_some_and(|s| s.token == current.token);
+                    if same_session {
+                        deleting_account.set(false);
+                    }
+                    match reply {
+                        Ok(reply) if reply.ok() => {
+                            crate::store::forget_local_history(Some(&current.user));
+                            if same_session {
+                                update_session.call(None);
+                                load_status.call(());
+                            }
+                        }
+                        Ok(reply) if same_session => delete_error.set(reply.error()),
+                        Err(error) if same_session => delete_error.set(error),
+                        _ => {}
+                    }
+                });
             },
         }
     }

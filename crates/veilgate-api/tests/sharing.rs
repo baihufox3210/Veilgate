@@ -20,7 +20,7 @@ fn answered(id: &str, answer: &str) -> Value {
         "content": answer,
         "model": "local-model",
         "provider": "local",
-        "routing": {"complexity": "simple", "personal_data_types": ["email"]},
+        "routing": {"personal_data_types": ["email"]},
     });
     item
 }
@@ -184,6 +184,42 @@ fn shared_chats_merge_members_turns() {
             sync(&env, &carol, json!({"save": [seen]})).await.code(),
             403
         );
+    });
+}
+
+#[test]
+fn removing_shared_turns_can_clear_the_memory() {
+    run(async {
+        let env = Env::new().await;
+        let alice = env.token("alice").await;
+        let bob = env.token("bob").await;
+        let chat_id = shared_chat(&env, &alice, json!(["bob"])).await;
+        let mut remembered = chat(&env, &alice, &chat_id).await;
+        remembered["memory"] = json!({"text": "hello was said", "coveredTurns": 1});
+        remembered["turns"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id": "t2", "user": "next"}));
+        sync(&env, &alice, json!({"save": [remembered.clone()]})).await;
+
+        // A member who has not seen the memory yet must not erase it.
+        let mut forgetful = remembered.clone();
+        forgetful.as_object_mut().unwrap().remove("memory");
+        sync(&env, &bob, json!({"save": [forgetful.clone()]})).await;
+        let kept = chat(&env, &alice, &chat_id).await;
+        assert_eq!(kept["memory"]["text"], "hello was said");
+
+        // Deleting what it was made from clears it for everyone.
+        forgetful["turns"] = json!([{"id": "t2", "user": "next"}]);
+        sync(
+            &env,
+            &bob,
+            json!({"save": [forgetful], "removed_turns": {chat_id.clone(): ["t1"]}}),
+        )
+        .await;
+        let after = chat(&env, &alice, &chat_id).await;
+        assert_eq!(turn_ids(&after), [json!("t2")]);
+        assert!(after.get("memory").is_none(), "{after}");
     });
 }
 

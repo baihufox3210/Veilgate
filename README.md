@@ -21,7 +21,8 @@ docker compose up -d --build
 ```
 
 Open <http://localhost:7126>. The first account becomes the administrator.
-Set up models on the dashboard's **Models** page. Data lives in the
+Set up models under **Admin → Models** in the dashboard. Sign-in with Google or
+another OpenID provider is under **Admin → Sign-in**. Data lives in the
 `veilgate-data` volume (`veilgate.db` and `secret.key`; back them up together).
 
 ### From source
@@ -45,15 +46,22 @@ veilgate serve
 veilgate list-users
 veilgate reset-password <username> [--password <new>]
 veilgate make-admin <username>
-veilgate check-routing [--limit N]
 veilgate diagnose-analysis <message>... [--no-system-prompt] [--always-ask]
+veilgate evaluate [--iterations N]
 ```
 
 ## Configuration
 
 All settings are environment variables; see `.env.example` for the common ones
-(Docker compose passes `.env` in). Several providers and routing rules:
-`ROUTING_CONFIG=routing.yaml` (see `routing.example.yaml`).
+(Docker compose passes `.env` in). Configure provider defaults and measured Auto
+profiles with `ROUTING_CONFIG=routing.yaml` (see `routing.example.yaml`).
+Auto uses the local default when no measured profile qualifies. Provider selection
+and privacy settings apply to manual and automatic requests. See
+[the benchmark and profile format](benchmarks/README.md).
+
+For existing routing files, remove `rules` and `measured_auto.strategy`.
+Use `veilgate-auto` for automatic OpenAI model selection and
+`provider_selection` for the native chat API.
 
 ## Layout
 
@@ -81,6 +89,7 @@ To build the dashboard by hand (needs the `wasm32-unknown-unknown` target and
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+cargo test --manifest-path frontend/Cargo.toml
 ```
 
 CI runs the same checks plus `cargo deny` and the dashboard build.

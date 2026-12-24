@@ -50,7 +50,12 @@ fn the_default_system_prompt_names_the_assistant_kiri() {
         let env = Env::new().await;
         let alice = env.token("alice").await;
 
-        assert_eq!(env.chat(Some(&alice), json!({})).await.code(), 200);
+        assert_eq!(
+            env.chat(Some(&alice), json!({"provider_selection": "cloud"}))
+                .await
+                .code(),
+            200
+        );
         assert_eq!(
             last_cloud_messages(&env),
             json!([{"role": "system", "content": DEFAULT_SYSTEM_PROMPT}, question()])
@@ -66,7 +71,12 @@ fn the_default_system_prompt_names_the_assistant_kiri() {
 
         env.user_put("/v1/veilgate/system-prompt", &alice, json!({"text": ""}))
             .await;
-        assert_eq!(env.chat(Some(&alice), json!({})).await.code(), 200);
+        assert_eq!(
+            env.chat(Some(&alice), json!({"provider_selection": "cloud"}))
+                .await
+                .code(),
+            200
+        );
         assert_eq!(last_cloud_messages(&env), json!([question()]));
     });
 }
@@ -83,7 +93,7 @@ fn prompts_stack_in_order_as_one_system_message() {
         let response = env
             .chat(
                 Some(&alice),
-                json!({"messages": [memory, question()], "conversation_prompt": " Use metric units. "}),
+                json!({"provider_selection": "cloud", "messages": [memory, question()], "conversation_prompt": " Use metric units. "}),
             )
             .await;
         assert_eq!(response.code(), 200, "{}", response.text());
@@ -102,7 +112,12 @@ fn prompts_stack_in_order_as_one_system_message() {
             ])
         );
 
-        assert_eq!(env.chat(Some(&bob), json!({})).await.code(), 200);
+        assert_eq!(
+            env.chat(Some(&bob), json!({"provider_selection": "cloud"}))
+                .await
+                .code(),
+            200
+        );
         assert_eq!(
             last_cloud_messages(&env),
             json!([{"role": "system", "content": SYSTEM_PROMPT}, question()])
@@ -128,7 +143,7 @@ fn api_keys_get_only_the_system_prompt() {
             .user_post(
                 "/v1/chat/completions",
                 &key,
-                json!({"model": "auto", "messages": [question()]}),
+                json!({"model": "veilgate-cloud", "messages": [question()]}),
             )
             .await;
 
@@ -152,7 +167,12 @@ fn personal_data_in_instructions_is_redacted_like_any_text() {
         )
         .await;
 
-        assert_eq!(env.chat(Some(&alice), json!({})).await.code(), 200);
+        assert_eq!(
+            env.chat(Some(&alice), json!({"provider_selection": "cloud"}))
+                .await
+                .code(),
+            200
+        );
         let sent = system(&env);
         assert!(
             !sent.contains("alex@example.com") && sent.contains("[EMAIL_1]"),
@@ -256,7 +276,7 @@ fn name_recognition_does_not_mask_words_in_the_system_prompt() {
         let response = env
             .chat(
                 Some(&alice),
-                json!({"messages": [{"role": "user", "content": "please design a system for Alex"}]}),
+                json!({"provider_selection": "cloud", "messages": [{"role": "user", "content": "please design a system for Alex"}]}),
             )
             .await;
 
@@ -303,9 +323,12 @@ fn words_the_system_prompt_uses_are_not_taken_for_names_in_history() {
         ]);
 
         assert_eq!(
-            env.chat(Some(&alice), json!({"messages": history}))
-                .await
-                .code(),
+            env.chat(
+                Some(&alice),
+                json!({"provider_selection": "cloud", "messages": history})
+            )
+            .await
+            .code(),
             200
         );
 

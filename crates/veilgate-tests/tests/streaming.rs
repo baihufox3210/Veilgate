@@ -35,7 +35,7 @@ async fn stream(stack: &Stack, text: &str) -> reqwest::Response {
 #[tokio::test]
 async fn the_answer_streams_as_chunks_and_ends_with_done() {
     let stack = Stack::start().await;
-    mount_analysis(&stack.local, "simple").await;
+    mount_analysis(&stack.local).await;
     mount_stream(&stack.local, &["Hel", "lo ", "world"]).await;
 
     let response = stream(&stack, "hi").await;
@@ -64,7 +64,7 @@ async fn the_answer_streams_as_chunks_and_ends_with_done() {
 #[tokio::test]
 async fn placeholders_split_across_chunks_are_restored_before_the_client_sees_them() {
     let stack = Stack::start().await;
-    mount_analysis(&stack.local, "simple").await;
+    mount_analysis(&stack.local).await;
     mount_stream(&stack.local, &["Mail [EM", "AIL_", "1] now"]).await;
 
     let response = stream(&stack, "write to alex@example.com").await;
@@ -82,7 +82,7 @@ async fn placeholders_split_across_chunks_are_restored_before_the_client_sees_th
 #[tokio::test]
 async fn the_model_is_asked_to_stream() {
     let stack = Stack::start().await;
-    mount_analysis(&stack.local, "simple").await;
+    mount_analysis(&stack.local).await;
     mount_stream(&stack.local, &["ok"]).await;
 
     stream(&stack, "hi").await.text().await.unwrap();
@@ -93,10 +93,62 @@ async fn the_model_is_asked_to_stream() {
 #[tokio::test]
 async fn a_failure_before_the_first_chunk_is_a_normal_error_response() {
     let stack = Stack::start().await;
-    mount_analysis(&stack.local, "simple").await;
+    mount_analysis(&stack.local).await;
     mount_status(&stack.local, 400, json!({"error": {"message": "nope"}})).await;
 
     let response = stream(&stack, "hi").await;
 
     assert_eq!(response.status(), 502);
+}
+
+#[tokio::test]
+async fn interrupted_cloud_reasoning_uses_the_local_attempts_preview() {
+    let stack = Stack::measured_cloud().await;
+    mount_analysis(&stack.local).await;
+    mount_interrupted_reasoning(&stack.cloud).await;
+    mount_stream(&stack.local, &["Mail [EM", "AIL_1] now"]).await;
+
+    let response = stack
+        .http
+        .post(stack.url("/v1/veilgate/chat/stream"))
+        .json(&json!({
+            "include_upstream_preview": true,
+            "messages": [{
+                "role": "user",
+                "content": "Design a distributed billing system for alex@example.com today."
+            }]
+        }))
+        .send()
+        .await
+        .unwrap();
+    let body = response.text().await.unwrap();
+    let events: Vec<Value> = body
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert!(
+        events.iter().any(|event| event["type"] == "reset"),
+        "{body}"
+    );
+    let result = &events
+        .iter()
+        .find(|event| event["type"] == "result")
+        .unwrap()["data"];
+    assert_eq!(result["provider"], "local");
+    assert_eq!(result["routing"]["fallback_from"], "cloud");
+    assert_eq!(result["content"], "Mail alex@example.com now");
+    let timing = &result["performance"];
+    let first = timing["first_text_ms"].as_f64().unwrap();
+    assert!(first >= 0.0 && first <= timing["total_ms"].as_f64().unwrap());
+
+    let cloud = received(&stack.cloud).await;
+    let local = generations(&stack.local).await;
+    assert_eq!(cloud.len(), 1);
+    assert_eq!(local.len(), 1);
+    assert!(!cloud[0].to_string().contains("alex@example.com"));
+    let messages = local[0]["messages"].as_array().unwrap();
+    assert_eq!(
+        result["upstream_preview"],
+        messages.last().unwrap()["content"]
+    );
 }

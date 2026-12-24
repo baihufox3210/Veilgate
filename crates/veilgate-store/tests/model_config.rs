@@ -18,23 +18,6 @@ fn coder() -> serde_json::Value {
 }
 
 #[test]
-fn configuration_saved_with_presets_keeps_the_active_provider() {
-    let mut old_local = local();
-    old_local["preset"] = json!("ollama");
-    let mut claude = cloud();
-    claude["model"] = json!("claude");
-    let stored = StoredModels::from_value(json!({
-        "local": old_local,
-        "cloud_enabled": true,
-        "cloud_active": "anthropic",
-        "cloud": {"openai": {"model": "gpt"}, "anthropic": claude},
-    }))
-    .unwrap();
-    assert_eq!(stored.cloud.base.model, "claude");
-    assert!(stored.active_cloud().is_some());
-}
-
-#[test]
 fn env_settings_seed_the_first_configuration() {
     let settings = Settings::from_map(
         &[
@@ -85,40 +68,15 @@ fn a_separate_analysis_model_analyzes_requests() {
 }
 
 #[test]
-fn rules_send_matching_requests_to_extra_models_first() {
+fn extra_models_remain_available_for_manual_selection() {
     let stored = StoredModels::from_value(json!({
         "local": local(), "cloud_enabled": true, "cloud": cloud(), "extra": [coder()],
-        "rules": [
-            {"name": "code", "when": {"task_type": ["coding"]}, "target": "coder"},
-            {"name": "short", "when": {"max_chars": 40}, "target": "local"},
-        ],
     }))
     .unwrap();
     let routing = to_routing(&stored);
-    let names: Vec<_> = routing.rules.iter().map(|r| r.name.as_str()).collect();
-    assert_eq!(names, ["code", "short", "moderate-or-complex-to-cloud"]);
     let provider = routing.provider("extra-coder").unwrap();
     assert_eq!(provider.locality, Locality::Cloud);
     assert_eq!(provider.models[0].id, "code-xl");
-}
-
-#[test]
-fn rules_to_a_disabled_cloud_are_skipped() {
-    let stored = StoredModels::from_value(json!({
-        "local": local(),
-        "rules": [{"name": "big", "when": {"complexity": ["complex"]}, "target": "cloud"}],
-    }))
-    .unwrap();
-    assert!(to_routing(&stored).rules.is_empty());
-}
-
-#[test]
-fn rules_must_point_at_a_known_model() {
-    let error = StoredModels::from_value(json!({
-        "local": local(), "rules": [{"name": "x", "target": "nope"}],
-    }))
-    .unwrap_err();
-    assert!(error.contains("unknown model"), "{error}");
 }
 
 #[test]

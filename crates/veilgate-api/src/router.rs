@@ -4,6 +4,7 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
 use serde_json::json;
+use tower_http::compression::CompressionLayer;
 
 use crate::middleware::{mark_api_prefix, security_headers};
 use crate::routes;
@@ -31,10 +32,15 @@ async fn json_405(request: Request, next: Next) -> Response {
 
 pub fn build(state: AppState) -> Router {
     let api = routes::all();
+    // Only the dashboard's files: compressing API replies would hold back streams.
+    let dashboard = Router::new()
+        .fallback(static_files::serve)
+        .layer(CompressionLayer::new())
+        .with_state(state.clone());
     Router::new()
         .merge(api.clone())
         .nest("/api", api.layer(middleware::from_fn(mark_api_prefix)))
-        .fallback(static_files::serve)
+        .fallback_service(dashboard)
         .layer(middleware::from_fn(json_405))
         .layer(middleware::from_fn(security_headers))
         .with_state(state)

@@ -17,21 +17,22 @@ impl SseDecoder {
     pub fn feed(&mut self, bytes: &[u8]) -> Vec<SseEvent> {
         self.buffer.extend_from_slice(bytes);
         let mut events = Vec::new();
-        while let Some((end, width)) = self.line_end() {
-            let line = String::from_utf8_lossy(&self.buffer[..end]).into_owned();
-            self.buffer.drain(..end + width);
+        let mut consumed = 0;
+        while let Some((end, width)) = Self::line_end(&self.buffer[consumed..]) {
+            let line = String::from_utf8_lossy(&self.buffer[consumed..consumed + end]).into_owned();
+            consumed += end + width;
             if let Some(event) = self.line(&line) {
                 events.push(event);
             }
         }
+        self.buffer.drain(..consumed);
         events
     }
-    fn line_end(&self) -> Option<(usize, usize)> {
-        self.buffer.iter().enumerate().find_map(|(i, b)| match b {
+
+    fn line_end(buffer: &[u8]) -> Option<(usize, usize)> {
+        buffer.iter().enumerate().find_map(|(i, b)| match b {
             b'\n' => Some((i, 1)),
-            b'\r' if i + 1 < self.buffer.len() => {
-                Some((i, if self.buffer[i + 1] == b'\n' { 2 } else { 1 }))
-            }
+            b'\r' if i + 1 < buffer.len() => Some((i, if buffer[i + 1] == b'\n' { 2 } else { 1 })),
             _ => None,
         })
     }

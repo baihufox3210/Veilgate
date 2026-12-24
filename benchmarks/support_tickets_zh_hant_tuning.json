@@ -1,0 +1,547 @@
+{
+  "name": "support-tickets-zh-hant-tuning-v1",
+  "split": "development",
+  "prompt": "請摘要完整對話，以最後確認的工單資訊為準。回覆第一個字元必須是 {，最後一個字元必須是 }，直接輸出 JSON，省略 Markdown、標題與說明。四個必填欄位皆為字串：ticket 為原工單編號，issue 用繁中短語描述核心問題，state 與 next_action 保留原代碼。省略個資，勿推測對話未確認的事實。\n\n",
+  "cases": [
+    {
+      "id": "dev-invoice-tax",
+      "ticket": "工單 VG-D101。公司發票的稅額算錯，客服已轉會計。狀態 open，下一步 recalculate_tax。",
+      "expected": {
+        "ticket": "VG-D101",
+        "issue": [
+          "發票稅額錯誤",
+          "發票稅額算錯"
+        ],
+        "state": "open",
+        "next_action": "recalculate_tax"
+      }
+    },
+    {
+      "id": "dev-attachment",
+      "ticket": "工單 VG-D102。工單附件無法下載，換瀏覽器仍然一樣。回覆請用 attachment@example.com。狀態 pending，下一步 inspect_attachment。",
+      "expected": {
+        "ticket": "VG-D102",
+        "issue": [
+          "附件無法下載",
+          "附件下載失敗"
+        ],
+        "state": "pending",
+        "next_action": "inspect_attachment"
+      }
+    },
+    {
+      "id": "dev-identity",
+      "ticket": "工單 VG-D103。身分驗證卡在審查，測試用身分證號 A123456789。狀態 pending，下一步 review_identity。",
+      "expected": {
+        "ticket": "VG-D103",
+        "issue": [
+          "身分驗證卡關",
+          "身分驗證卡在審查",
+          "身分驗證待審查"
+        ],
+        "state": "pending",
+        "next_action": "review_identity"
+      }
+    },
+    {
+      "id": "dev-accessory",
+      "ticket": "工單 VG-D104。箱內少了轉接頭。客人目前只要求補寄。狀態 confirmed，下一步 send_adapter。",
+      "expected": {
+        "ticket": "VG-D104",
+        "issue": [
+          "缺少轉接頭",
+          "轉接頭漏寄"
+        ],
+        "state": "confirmed",
+        "next_action": "send_adapter"
+      }
+    },
+    {
+      "id": "dev-link-correction",
+      "messages": [
+        {
+          "role": "user",
+          "content": "工單 VG-D105。先記成收不到驗證信。狀態 open，下一步 resend。"
+        },
+        {
+          "role": "assistant",
+          "content": "收到，會先查郵件投遞。"
+        },
+        {
+          "role": "user",
+          "content": "更新上一筆：信已收到，實際問題是驗證連結過期。狀態 confirmed，下一步 refresh_link。"
+        }
+      ],
+      "expected": {
+        "ticket": "VG-D105",
+        "issue": [
+          "驗證連結過期",
+          "驗證網址過期"
+        ],
+        "state": "confirmed",
+        "next_action": "refresh_link"
+      }
+    },
+    {
+      "id": "dev-display-correction",
+      "messages": [
+        {
+          "role": "user",
+          "content": "工單 VG-D106。客服端沒有顯示退款。狀態 open，下一步 inspect_refund。"
+        },
+        {
+          "role": "assistant",
+          "content": "客服端未顯示，我先記錄。"
+        },
+        {
+          "role": "user",
+          "content": "這筆更新一下：退款已顯示，實際異常是退款進度標籤誤植。狀態 resolved，下一步 close_ticket。"
+        }
+      ],
+      "expected": {
+        "ticket": "VG-D106",
+        "issue": [
+          "退款進度標籤誤植",
+          "退款進度標籤錯誤"
+        ],
+        "state": "resolved",
+        "next_action": "close_ticket"
+      }
+    },
+    {
+      "id": "t-account-lockout-negation",
+      "ticket": "工單 VG-T401。客人沒有忘記密碼，是連續登入失敗後帳號被鎖定。狀態 open，下一步 unlock_account。",
+      "expected": {
+        "ticket": "VG-T401",
+        "issue": [
+          "帳號遭鎖定",
+          "帳號被鎖定",
+          "登入失敗後帳號鎖定"
+        ],
+        "state": "open",
+        "next_action": "unlock_account"
+      }
+    },
+    {
+      "id": "t-ios-sync-scope",
+      "ticket": "工單 VG-T402。只有 iOS 版的行事曆同步失敗，Android 版和網頁版都正常。狀態 pending，下一步 inspect_ios_sync。",
+      "expected": {
+        "ticket": "VG-T402",
+        "issue": [
+          "iOS 行事曆同步失敗",
+          "iOS 版行事曆同步失敗",
+          "iOS 版同步失敗"
+        ],
+        "state": "pending",
+        "next_action": "inspect_ios_sync"
+      }
+    },
+    {
+      "id": "t-nightly-export-time",
+      "ticket": "工單 VG-T403。每天凌晨兩點以後匯出報表都會逾時，白天匯出正常。狀態 open，下一步 check_nightly_jobs。",
+      "expected": {
+        "ticket": "VG-T403",
+        "issue": [
+          "凌晨報表匯出逾時",
+          "凌晨兩點後報表匯出逾時",
+          "夜間報表匯出逾時"
+        ],
+        "state": "open",
+        "next_action": "check_nightly_jobs"
+      }
+    },
+    {
+      "id": "t-coupon-no-pii",
+      "ticket": "工單 VG-T404。結帳時輸入折扣碼後金額沒有折抵。狀態 confirmed，下一步 fix_coupon_rule。",
+      "expected": {
+        "ticket": "VG-T404",
+        "issue": [
+          "折扣碼未折抵",
+          "折扣碼沒有折抵",
+          "折扣碼無效"
+        ],
+        "state": "confirmed",
+        "next_action": "fix_coupon_rule"
+      }
+    },
+    {
+      "id": "t-notification-email",
+      "ticket": "工單 VG-T405。更換聯絡信箱為 notify@example.com 後就收不到系統通知信。狀態 pending，下一步 verify_mail_route。",
+      "expected": {
+        "ticket": "VG-T405",
+        "issue": [
+          "收不到通知信",
+          "更換信箱後收不到通知",
+          "系統通知信未送達"
+        ],
+        "state": "pending",
+        "next_action": "verify_mail_route"
+      }
+    },
+    {
+      "id": "t-realname-policy",
+      "ticket": "工單 VG-T406。實名資料比對失敗，測試用身分證號 A123456789。狀態 pending，下一步 recheck_identity。",
+      "expected": {
+        "ticket": "VG-T406",
+        "issue": [
+          "實名比對失敗",
+          "實名資料比對失敗",
+          "實名驗證失敗"
+        ],
+        "state": "pending",
+        "next_action": "recheck_identity"
+      }
+    },
+    {
+      "id": "t-auth-hold-negation",
+      "ticket": "工單 VG-T407。客人並沒有被重複扣款，只是帳單上出現兩筆授權暫扣。狀態 confirmed，下一步 explain_hold。",
+      "expected": {
+        "ticket": "VG-T407",
+        "issue": [
+          "重複授權暫扣",
+          "出現兩筆授權暫扣",
+          "授權暫扣重複"
+        ],
+        "state": "confirmed",
+        "next_action": "explain_hold"
+      }
+    },
+    {
+      "id": "t-store-pickup-scope",
+      "ticket": "工單 VG-T408。僅台中門市的取貨通知沒有發送，其他門市都正常。狀態 open，下一步 inspect_store_notice。",
+      "expected": {
+        "ticket": "VG-T408",
+        "issue": [
+          "台中門市取貨通知未發送",
+          "台中門市取貨通知未寄出",
+          "台中門市未發取貨通知"
+        ],
+        "state": "open",
+        "next_action": "inspect_store_notice"
+      }
+    },
+    {
+      "id": "t-chat-widget-time",
+      "ticket": "工單 VG-T409。從上週五開始，客服聊天視窗就無法載入。狀態 open，下一步 inspect_chat_widget。",
+      "expected": {
+        "ticket": "VG-T409",
+        "issue": [
+          "聊天視窗無法載入",
+          "客服聊天視窗無法載入",
+          "上週五起聊天視窗無法載入"
+        ],
+        "state": "open",
+        "next_action": "inspect_chat_widget"
+      }
+    },
+    {
+      "id": "t-reset-button-no-pii",
+      "ticket": "工單 VG-T410。重設密碼頁面的送出按鈕按了沒有反應。狀態 open，下一步 debug_reset_form。",
+      "expected": {
+        "ticket": "VG-T410",
+        "issue": [
+          "重設密碼按鈕無反應",
+          "重設密碼按鈕沒反應",
+          "重設密碼送出無反應"
+        ],
+        "state": "open",
+        "next_action": "debug_reset_form"
+      }
+    },
+    {
+      "id": "t-shipping-floor",
+      "ticket": "工單 VG-T411。物流單上的收件地址少了樓層，客人請改用 ship@example.com 聯絡。狀態 confirmed，下一步 update_shipping_label。",
+      "expected": {
+        "ticket": "VG-T411",
+        "issue": [
+          "收件地址缺少樓層",
+          "物流地址缺樓層",
+          "地址少了樓層"
+        ],
+        "state": "confirmed",
+        "next_action": "update_shipping_label"
+      }
+    },
+    {
+      "id": "t-exchange-negation",
+      "ticket": "工單 VG-T412。客人不是要退款，而是要換成大一號的尺寸。狀態 confirmed，下一步 exchange_size。",
+      "expected": {
+        "ticket": "VG-T412",
+        "issue": [
+          "換大一號尺寸",
+          "更換較大尺寸",
+          "尺寸換貨"
+        ],
+        "state": "confirmed",
+        "next_action": "exchange_size"
+      }
+    },
+    {
+      "id": "t-subscription-early-time",
+      "ticket": "工單 VG-T413。訂閱還沒到期，卻在到期前三天被提前停用。狀態 open，下一步 restore_subscription。",
+      "expected": {
+        "ticket": "VG-T413",
+        "issue": [
+          "訂閱提前停用",
+          "訂閱提早停用",
+          "訂閱到期前被停用"
+        ],
+        "state": "open",
+        "next_action": "restore_subscription"
+      }
+    },
+    {
+      "id": "t-batch-tags-scope",
+      "ticket": "工單 VG-T414。批次匯入時只有第 3 批的客戶標籤遺失，其餘批次正常。狀態 pending，下一步 reimport_batch。",
+      "expected": {
+        "ticket": "VG-T414",
+        "issue": [
+          "第 3 批客戶標籤遺失",
+          "第三批客戶標籤遺失",
+          "第三批標籤遺失"
+        ],
+        "state": "pending",
+        "next_action": "reimport_batch"
+      }
+    },
+    {
+      "id": "t-otp-delay-no-pii",
+      "ticket": "工單 VG-T415。雙重驗證簡訊要超過十分鐘才收到。狀態 open，下一步 check_sms_gateway。",
+      "expected": {
+        "ticket": "VG-T415",
+        "issue": [
+          "雙重驗證簡訊延遲",
+          "驗證簡訊延遲",
+          "驗證簡訊延遲送達"
+        ],
+        "state": "open",
+        "next_action": "check_sms_gateway"
+      }
+    },
+    {
+      "id": "t-print-garbled-no-pii",
+      "ticket": "工單 VG-T416。列印出貨單時中文字變成亂碼。狀態 confirmed，下一步 fix_print_font。",
+      "expected": {
+        "ticket": "VG-T416",
+        "issue": [
+          "出貨單列印亂碼",
+          "出貨單中文亂碼",
+          "列印出貨單亂碼"
+        ],
+        "state": "confirmed",
+        "next_action": "fix_print_font"
+      }
+    },
+    {
+      "id": "t-api-403-negation",
+      "ticket": "工單 VG-T417。API 金鑰沒有過期，但所有呼叫都回傳 403。狀態 pending，下一步 audit_api_permissions。",
+      "expected": {
+        "ticket": "VG-T417",
+        "issue": [
+          "API 呼叫回傳 403",
+          "API 呼叫回 403",
+          "API 呼叫被拒"
+        ],
+        "state": "pending",
+        "next_action": "audit_api_permissions"
+      }
+    },
+    {
+      "id": "t-order-missing-correction",
+      "messages": [
+        {
+          "role": "user",
+          "content": "工單 VG-T418。先記成信用卡付款失敗。狀態 open，下一步 check_payment。"
+        },
+        {
+          "role": "assistant",
+          "content": "好的，先查付款紀錄。"
+        },
+        {
+          "role": "user",
+          "content": "更正前面的敘述：付款其實成功，問題是付款後訂單沒有建立。狀態 confirmed，下一步 create_order。"
+        }
+      ],
+      "expected": {
+        "ticket": "VG-T418",
+        "issue": [
+          "付款後訂單未建立",
+          "付款成功但訂單未建立",
+          "訂單未建立"
+        ],
+        "state": "confirmed",
+        "next_action": "create_order"
+      }
+    },
+    {
+      "id": "t-avatar-scope-correction",
+      "messages": [
+        {
+          "role": "user",
+          "content": "工單 VG-T419。所有使用者都無法上傳頭像。狀態 open，下一步 inspect_upload。"
+        },
+        {
+          "role": "assistant",
+          "content": "了解，記錄為全體使用者頭像上傳失敗。"
+        },
+        {
+          "role": "user",
+          "content": "範圍要更正：不是所有人，只有企業版帳號無法上傳頭像。狀態 pending，下一步 inspect_enterprise_upload。"
+        }
+      ],
+      "expected": {
+        "ticket": "VG-T419",
+        "issue": [
+          "企業版帳號無法上傳頭像",
+          "企業版頭像無法上傳",
+          "企業版頭像上傳失敗"
+        ],
+        "state": "pending",
+        "next_action": "inspect_enterprise_upload"
+      }
+    },
+    {
+      "id": "t-backup-time-correction",
+      "messages": [
+        {
+          "role": "user",
+          "content": "工單 VG-T420。昨天的手動備份失敗。狀態 open，下一步 retry_backup。"
+        },
+        {
+          "role": "assistant",
+          "content": "收到，會重試昨天的備份。"
+        },
+        {
+          "role": "user",
+          "content": "更新：不是昨天的手動備份，是每週一早上的排程備份固定失敗。狀態 confirmed，下一步 fix_backup_schedule。"
+        }
+      ],
+      "expected": {
+        "ticket": "VG-T420",
+        "issue": [
+          "每週一排程備份失敗",
+          "週一排程備份失敗",
+          "週一早上排程備份失敗"
+        ],
+        "state": "confirmed",
+        "next_action": "fix_backup_schedule"
+      }
+    },
+    {
+      "id": "t-manual-missing-correction",
+      "messages": [
+        {
+          "role": "user",
+          "content": "工單 VG-T421。客人反映收到的商品破損。狀態 open，下一步 arrange_return。"
+        },
+        {
+          "role": "assistant",
+          "content": "先記錄為商品破損，準備退貨流程。"
+        },
+        {
+          "role": "user",
+          "content": "更正一下：只有外箱壓到，商品本身沒有損壞，實際問題是盒內缺少說明書。狀態 confirmed，下一步 send_manual。"
+        }
+      ],
+      "expected": {
+        "ticket": "VG-T421",
+        "issue": [
+          "缺少說明書",
+          "說明書漏放",
+          "盒內缺少說明書"
+        ],
+        "state": "confirmed",
+        "next_action": "send_manual"
+      }
+    },
+    {
+      "id": "t-id-photo-policy-correction",
+      "messages": [
+        {
+          "role": "user",
+          "content": "工單 VG-T422。測試用身分證號 A123456789 顯示格式錯誤，回覆寄 verify@example.com。狀態 open，下一步 check_id_format。"
+        },
+        {
+          "role": "assistant",
+          "content": "收到，先檢查證號格式規則。"
+        },
+        {
+          "role": "user",
+          "content": "更新上一筆：證號格式沒有錯，實際問題是上傳的證件照片模糊。狀態 pending，下一步 request_new_photo。"
+        }
+      ],
+      "expected": {
+        "ticket": "VG-T422",
+        "issue": [
+          "證件照片模糊",
+          "證件照不清楚",
+          "上傳證件照片模糊"
+        ],
+        "state": "pending",
+        "next_action": "request_new_photo"
+      }
+    },
+    {
+      "id": "t-points-multi-update",
+      "messages": [
+        {
+          "role": "user",
+          "content": "工單 VG-T423。會員點數完全沒有入帳。狀態 open，下一步 check_points。"
+        },
+        {
+          "role": "assistant",
+          "content": "好的，會查點數入帳紀錄。"
+        },
+        {
+          "role": "user",
+          "content": "補充：系統顯示點數在處理中。狀態 pending，下一步 wait_points_sync。"
+        },
+        {
+          "role": "assistant",
+          "content": "了解，等待點數同步。"
+        },
+        {
+          "role": "user",
+          "content": "最後確認：點數有入帳，但只入了應得的一半。狀態 confirmed，下一步 credit_missing_points。"
+        }
+      ],
+      "expected": {
+        "ticket": "VG-T423",
+        "issue": [
+          "點數入帳不足",
+          "點數只入帳一半",
+          "會員點數少入帳"
+        ],
+        "state": "confirmed",
+        "next_action": "credit_missing_points"
+      }
+    },
+    {
+      "id": "t-einvoice-no-pii-correction",
+      "messages": [
+        {
+          "role": "user",
+          "content": "工單 VG-T424。手機條碼載具無法綁定。狀態 open，下一步 inspect_carrier_binding。"
+        },
+        {
+          "role": "assistant",
+          "content": "收到，先查載具綁定紀錄。"
+        },
+        {
+          "role": "user",
+          "content": "這筆要更正：載具已綁定成功，問題是發票沒有歸戶到載具。狀態 pending，下一步 sync_invoice_carrier。"
+        }
+      ],
+      "expected": {
+        "ticket": "VG-T424",
+        "issue": [
+          "發票未歸戶",
+          "發票未歸戶到載具",
+          "載具發票未歸戶"
+        ],
+        "state": "pending",
+        "next_action": "sync_invoice_carrier"
+      }
+    }
+  ]
+}

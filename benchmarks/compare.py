@@ -1,0 +1,598 @@
+#!/usr/bin/env python3
+"""Run the same synthetic tickets through each gateway provider selection."""
+
+import argparse
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import platform
+import subprocess
+import time
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+from review_issues import digest, encode, make_packet
+
+MODES = ("local", "cloud", "auto")
+FIXTURE = Path(__file__).with_name("support_tickets.json")
+FIELDS = ("ticket", "issue", "state", "next_action")
+PROMPT = (
+    "Extract a support summary as one JSON object with string keys "
+    "ticket, issue, state, next_action. Use the ticket's short phrases without "
+    "inventing facts. Return only the JSON object.\n\n"
+)
+POLICY_ERRORS = {"PolicyViolation", "PrivacyRedaction"}
+TOKEN_FIELDS = ("prompt_tokens", "completion_tokens")
+
+
+def http(base, path, body=None):
+    headers = {}
+    if key := os.environ.get("VEILGATE_BENCH_KEY"):
+        headers["Authorization"] = f"Bearer {key}"
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+        body = json.dumps(body).encode()
+    return urlopen(Request(base.rstrip("/") + path, data=body, headers=headers), timeout=120)
+
+
+def score_answer(content, expected):
+    try:
+        value = json.loads(content)
+    except (TypeError, ValueError):
+        return {
+            "json_parsed": False, "field_matches": None,
+            "quality_fields": 0, "usable_summary": False,
+        }
+    matches = {}
+    for field in FIELDS:
+        answer = value.get(field) if isinstance(value, dict) else None
+        accepted = expected[field]
+        if isinstance(accepted, str):
+            accepted = [accepted]
+        matches[field] = isinstance(answer, str) and answer.strip().casefold() in {
+            option.strip().casefold() for option in accepted
+        }
+    return {
+        "json_parsed": True,
+        "field_matches": matches,
+        "quality_fields": sum(matches.values()),
+        "usable_summary": all(matches.values()),
+    }
+
+
+def validate_cases(cases):
+    if not cases or len({case["id"] for case in cases}) != len(cases):
+        raise ValueError("fixture must contain cases with distinct IDs")
+    for case in cases:
+        if ("ticket" in case) == ("messages" in case):
+            raise ValueError(f"{case['id']}: supply either ticket or messages")
+        messages = case_messages(case, "")
+        if (
+            not messages
+            or messages[-1]["role"] != "user"
+            or any(message["role"] not in {"user", "assistant"}
+                   or not isinstance(message["content"], str) or not message["content"].strip()
+                   for message in messages)
+        ):
+            raise ValueError(f"{case['id']}: expected nonempty user/assistant text ending with a user turn")
+        if set(case["expected"]) != set(FIELDS):
+            raise ValueError(f"{case['id']}: expected exactly {', '.join(FIELDS)}")
+        for field, value in case["expected"].items():
+            valid = isinstance(value, str) and bool(value.strip())
+            if field == "issue" and isinstance(value, list):
+                valid = bool(value) and all(isinstance(item, str) and item.strip() for item in value)
+            if not valid:
+                raise ValueError(f"{case['id']}: invalid expected value for {field}")
+
+
+def case_messages(case, prompt):
+    if "ticket" in case:
+        return [{"role": "user", "content": prompt + case["ticket"]}]
+    messages = case["messages"]
+    if not messages:
+        return []
+    latest = messages[-1]
+    return [*messages[:-1], {**latest, "content": prompt + latest["content"]}]
+
+
+def request_case(base, mode, case, repeat, prompt=PROMPT, *, save_answers=False, review_issues=False):
+    messages = case_messages(case, prompt)
+    row = {
+        "mode": mode, "case": case["id"], "repeat": repeat,
+        "history_messages": len(messages) - 1, "outcome": "failed", "generation_attempts": [],
+    }
+    started = time.monotonic()
+    attempt = None
+    stage = "request"
+    try:
+        with http(base, "/v1/veilgate/chat/stream", {
+            "provider_selection": mode,
+            "temperature": 0,
+            "messages": messages,
+        }) as response:
+            for line in response:
+                event = json.loads(line)
+                elapsed = (time.monotonic() - started) * 1000
+                if event["type"] == "analysis_started":
+                    stage = "analysis"
+                if event["type"] in {"analysis_completed", "routed", "fallback"}:
+                    stage = "routing"
+                if event["type"] == "delta" and event.get("content") and "first_text_ms" not in row:
+                    row["first_text_ms"] = elapsed
+                    if attempt is not None:
+                        attempt["first_text_ms"] = elapsed - attempt["started_ms"]
+                if event["type"] == "analysis_completed" and "classification" in event:
+                    row["classification"] = event["classification"]
+                    row["classification_ms"] = event["classification_ms"]
+                    row["gateway_analysis_ms"] = event.get("analysis_ms")
+                if event["type"] == "routed":
+                    row["initial_provider"] = event.get("provider")
+                    row["candidate_assessments"] = event.get("candidate_assessments")
+                if event["type"] == "generation_started":
+                    stage = "generation"
+                    row["configured_model"] = event.get("model")
+                    attempt = {
+                        "provider": event.get("provider"), "provider_name": event.get("provider_name"),
+                        "model": event.get("model"), "started_ms": elapsed, "outcome": "failed",
+                        "usage": None, "estimated_cost_usd": None,
+                    }
+                    row["generation_attempts"].append(attempt)
+                if event["type"] == "fallback":
+                    row["fallback_from"] = event.get("from")
+                    if attempt is not None:
+                        attempt["duration_ms"] = elapsed - attempt["started_ms"]
+                        attempt = None
+                if event["type"] == "error":
+                    row["error"] = event.get("code", "GatewayError")
+                    if row["error"] in POLICY_ERRORS:
+                        row["outcome"] = "policy_denied"
+                    elif row["error"] == "UnsupportedModelCapability":
+                        row["outcome"] = "capability_denied"
+                    elif row["error"] == "ClarificationRequired":
+                        row["outcome"] = "needs_clarification"
+                    break
+                if event["type"] != "result":
+                    continue
+                result = event["data"]
+                routing = result["routing"]
+                provider = result["provider"]
+                fallback_from = routing.get("fallback_from") or row.get("fallback_from")
+                outcome = "success"
+                if mode != "auto" and provider != mode:
+                    rule = routing.get("rule") or ""
+                    if fallback_from:
+                        outcome = "fallback_answered"
+                    elif rule.startswith(("privacy.", "guard.")):
+                        outcome = "policy_redirected"
+                    else:
+                        outcome = "route_mismatch"
+                usage = result.get("usage") or {}
+                performance = result.get("performance") or {}
+                if attempt is not None:
+                    attempt.update(
+                        outcome="completed", duration_ms=elapsed - attempt["started_ms"],
+                        usage=usage.get("generation"),
+                    )
+                row.update(
+                    outcome=outcome,
+                    request_id=result["id"],
+                    provider=provider,
+                    provider_name=routing.get("provider_name"),
+                    model=result["model"],
+                    rule=routing.get("rule"),
+                    fallback_from=fallback_from,
+                    finish_reason=result.get("finish_reason"),
+                    analysis_usage=usage.get("analysis"),
+                    generation_usage=usage.get("generation"),
+                    gateway_first_text_ms=performance.get("first_text_ms"),
+                    gateway_generation_ms=performance.get("generation_ms"),
+                    gateway_total_ms=performance.get("total_ms"),
+                )
+                row.update(score_answer(result["content"], case["expected"]))
+                if review_issues and row["json_parsed"] and not row["field_matches"]["issue"]:
+                    value = json.loads(result["content"])
+                    issue = value.get("issue") if isinstance(value, dict) else None
+                    if isinstance(issue, str) and issue.strip():
+                        row["_review_issue"] = issue.strip()
+                if save_answers:
+                    row["answer"] = result["content"]
+                break
+            else:
+                row["error"] = "MissingTerminalEvent"
+    except HTTPError as error:
+        row["error"] = f"HTTP {error.code}"
+    except (URLError, TimeoutError, OSError, ValueError, KeyError) as error:
+        row["error"] = type(error).__name__
+    row["total_ms"] = (time.monotonic() - started) * 1000
+    if row["outcome"] == "failed":
+        row["failure_stage"] = stage
+    if attempt is not None and "duration_ms" not in attempt:
+        attempt["duration_ms"] = row["total_ms"] - attempt["started_ms"]
+    return row
+
+
+def add_costs(base, rows):
+    requests = {row["request_id"]: row for row in rows if "request_id" in row}
+    before = None
+    while requests:
+        query = {"limit": 200}
+        if before is not None:
+            query["before"] = before
+        with http(base, "/v1/veilgate/requests?" + urlencode(query)) as response:
+            page = json.load(response)["data"]
+        for item in page:
+            if row := requests.pop(item["id"], None):
+                row["cost_record"] = {
+                    key: item.get(key) for key in (
+                        *TOKEN_FIELDS, "cost_usd", "price_source", "baseline_cost_usd",
+                        "baseline_model", "baseline_source",
+                    )
+                }
+        if len(page) < 200:
+            break
+        before = page[-1]["created_at"]
+
+
+def percentile(rows, field, quantile):
+    values = sorted(row[field] for row in rows if row.get(field) is not None)
+    return values[math.ceil(len(values) * quantile) - 1] if values else None
+
+
+def summarize(rows):
+    trials = {}
+    for row in rows:
+        pair = (row["case"], row["repeat"])
+        modes = trials.setdefault(pair, set())
+        if row["outcome"] == "success":
+            modes.add(row["mode"])
+    common = {pair for pair, modes in trials.items() if modes == set(MODES)}
+    groups = {}
+    for mode in MODES:
+        group = [row for row in rows if row["mode"] == mode]
+        paired = [row for row in group if (row["case"], row["repeat"]) in common]
+        counts = {outcome: sum(row["outcome"] == outcome for row in group) for outcome in (
+            "success", "policy_denied", "policy_redirected", "capability_denied",
+            "needs_clarification", "fallback_answered", "route_mismatch", "failed",
+        )}
+        groups[mode] = {
+            "requests": len(group),
+            "outcomes": counts,
+            "success_rate": counts["success"] / len(group),
+            "policy_denied_rate": counts["policy_denied"] / len(group),
+            "policy_redirected_rate": counts["policy_redirected"] / len(group),
+            "answered_by": {side: sum(row.get("provider") == side for row in group) for side in MODES[:2]},
+            "fallbacks": sum(bool(row.get("fallback_from")) for row in group),
+            "quality": summarize_quality(group),
+            "paired_quality": summarize_quality(paired),
+            "paired_count": len(paired),
+            "paired_quality_fields_fraction": (
+                sum(row["quality_fields"] for row in paired) / (len(paired) * len(FIELDS))
+                if paired else None
+            ),
+            "paired_latency_ms": {
+                field: {
+                    "count": sum(row.get(field) is not None for row in paired),
+                    "p50": percentile(paired, field, .50),
+                    "p95": percentile(paired, field, .95),
+                } for field in ("first_text_ms", "total_ms", "gateway_first_text_ms", "gateway_total_ms")
+            },
+            "cost": summarize_cost(group),
+        }
+    return {
+        "trial_count": len(trials),
+        "paired_trial_count": len(common),
+        "excluded_trial_count": len(trials) - len(common),
+        "paired_trials": [{"case": case, "repeat": repeat} for case, repeat in sorted(common)],
+        "paired_case_ids": sorted({case for case, _ in common}),
+        "groups": groups,
+    }
+
+
+def summarize_quality(rows):
+    summaries = [row for row in rows if "json_parsed" in row]
+    parsed = [row for row in summaries if row["json_parsed"]]
+    correct = sum(row["quality_fields"] for row in parsed)
+    usable = sum(row["usable_summary"] for row in summaries)
+    return {
+        "answers": len(summaries),
+        "json_parsed": len(parsed),
+        "json_parse_rate": len(parsed) / len(summaries) if summaries else None,
+        "correct_fields": correct,
+        "scored_fields": len(parsed) * len(FIELDS),
+        "field_accuracy_on_parsed": correct / (len(parsed) * len(FIELDS)) if parsed else None,
+        "correct_by_field_on_parsed": {
+            field: sum(row["field_matches"][field] for row in parsed)
+            for field in FIELDS
+        },
+        "usable_summaries": usable,
+        "usable_summary_rate": usable / len(rows) if rows else None,
+    }
+
+
+def summarize_cost(rows):
+    clouds = [row for row in rows if row.get("provider") == "cloud"]
+    locals_ = [row for row in rows if row.get("provider") == "local"]
+    cloud_estimates = [cost for row in clouds if (cost := generation_cost(row)) is not None]
+    local_estimates = [cost for row in locals_ if (cost := generation_cost(row)) is not None]
+    usable = sum(row.get("usable_summary", False) for row in rows)
+    return {
+        "cloud_generation_estimate": {
+            "answered_requests": len(clouds),
+            "priced_requests": len(cloud_estimates),
+            "observed_usd": sum(cloud_estimates) if cloud_estimates else None,
+        },
+        "local_generation_assumption": {
+            "answered_requests": len(locals_),
+            "estimated_requests": len(local_estimates),
+            "observed_usd": sum(local_estimates) if local_estimates else None,
+        },
+        "requests_with_analysis_usage": sum(bool(row.get("analysis_usage")) for row in rows),
+        "requests_with_generation_usage": sum(bool(row.get("generation_usage")) for row in rows),
+        "fallback_requests": sum(bool(row.get("fallback_from")) for row in rows),
+        "generation_estimate_usd_per_usable_summary": (
+            (sum(cloud_estimates) + sum(local_estimates)) / usable
+            if usable and len(cloud_estimates) + len(local_estimates) == len(rows)
+            and not any(row.get("fallback_from") for row in rows)
+            else None
+        ),
+    }
+
+def generation_cost(row):
+    if row["provider"] == "local":
+        return row.get("local_generation_assumption_usd")
+    record = row.get("cost_record") or {}
+    usage = row.get("generation_usage") or {}
+    if (
+        record.get("price_source") not in {None, "", "none", "unknown"}
+        and (usage.get("prompt_tokens", 0) or usage.get("completion_tokens", 0))
+    ):
+        return record.get("cost_usd")
+    return None
+
+
+def replay_baselines(rows):
+    """Compare successful, policy-allowed forced routes without new provider calls."""
+    pairs = {}
+    for row in rows:
+        if row["mode"] in MODES[:2] and row["outcome"] == "success":
+            pairs.setdefault((row["case"], row["repeat"]), {})[row["mode"]] = row
+
+    selected = {"local_first": [], "lowest_estimated_generation_cost": [], "best_observed_quality": []}
+    for options_by_mode in pairs.values():
+        options = list(options_by_mode.values())
+        quality = max(options, key=lambda row: (row["quality_fields"], row["provider"] == "local"))
+        selected["best_observed_quality"].append(quality)
+        selected["local_first"].append(options_by_mode.get("local", options[0]))
+        costs = [generation_cost(row) for row in options]
+        if all(cost is not None for cost in costs):
+            index = min(range(len(options)), key=lambda index: (costs[index], options[index]["provider"] != "local"))
+            selected["lowest_estimated_generation_cost"].append(options[index])
+
+    return {
+        name: {
+            "covered_pairs": len(chosen),
+            "quality_fields_fraction": (
+                sum(row["quality_fields"] for row in chosen) / (len(chosen) * len(FIELDS))
+                if chosen else None
+            ),
+            "cloud_calls": sum(row["provider"] == "cloud" for row in chosen),
+        }
+        for name, chosen in selected.items()
+    }
+
+
+def routing_quality(rows):
+    """Check the final Auto model against forced runs with a passing answer."""
+    trials = {}
+    for row in rows:
+        trials.setdefault((row["case"], row["repeat"]), {})[row["mode"]] = row
+
+    eligible = matched = passed = 0
+    for modes in trials.values():
+        passing_models = {
+            (row.get("provider_name"), row.get("configured_model"))
+            for mode in MODES[:2]
+            if (row := modes.get(mode))
+            and row["outcome"] == "success"
+            and row.get("quality_fields") == len(FIELDS)
+            and not row.get("fallback_from")
+            and row.get("provider_name")
+            and row.get("configured_model")
+        }
+        if not passing_models:
+            continue
+        eligible += 1
+        auto = modes.get("auto") or {}
+        match = (auto.get("provider_name"), auto.get("configured_model")) in passing_models
+        matched += match and auto.get("outcome") == "success"
+        passed += auto.get("outcome") == "success" and auto.get("quality_fields") == len(FIELDS)
+    return {
+        "total_trials": len(trials),
+        "trials_with_passing_candidate": eligible,
+        "auto_selected_passing_candidate": matched,
+        "auto_selected_passing_candidate_rate": matched / eligible if eligible else None,
+        "auto_answers_passing_rubric_on_eligible_trials": passed,
+    }
+
+
+def profile_measurements(rows):
+    """Measure forced single-turn model attempts, including failed generation."""
+    groups = {}
+    for row in rows:
+        classification = row.get("classification") or {}
+        if (
+            row["mode"] not in MODES[:2]
+            or row.get("outcome") not in {"success", "failed"}
+            or row.get("history_messages", 0) > 0
+            or classification.get("context") != "standalone"
+            or classification.get("disposition") != "ready"
+            or classification.get("requirements")
+            or classification.get("secondary_intents")
+            or classification.get("operation")
+        ):
+            continue
+        attempts = row.get("generation_attempts")
+        if attempts is None and row["outcome"] == "success" and not row.get("fallback_from"):
+            # Successful rows from older reports identify their model on the result.
+            provider = row.get("provider_name")
+            model = row.get("configured_model")
+        elif attempts and len(attempts) == 1 and attempts[0]["provider"] == row["mode"]:
+            provider = attempts[0]["provider_name"]
+            model = attempts[0]["model"]
+        else:
+            continue
+        key = (provider, model, classification.get("intent"))
+        if all(key):
+            groups.setdefault(key, []).append(row)
+
+    measurements = []
+    for (provider, model, intent), observed in sorted(groups.items()):
+        completed = [row for row in observed if row["outcome"] == "success"]
+        costs = [cost for row in completed if (cost := generation_cost(row)) is not None]
+        first_text_count = sum(row.get("first_text_ms") is not None for row in observed)
+        passed = sum(row.get("quality_fields") == len(FIELDS) for row in completed)
+        measurements.append({
+            "provider": provider,
+            "model": model,
+            "intent": intent,
+            "samples": len({row["case"] for row in observed}),
+            "quality": passed / len(observed),
+            "generation_cost_usd": math.fsum(costs) / len(observed) if len(costs) == len(observed) else None,
+            "first_text_p95_ms": percentile(observed, "first_text_ms", .95),
+            "max_context_chars": max(row["classification"]["context_chars"] for row in observed),
+            "attempts": len(observed),
+            "completed": len(completed),
+            "failed": len(observed) - len(completed),
+            "passed": passed,
+            "known_cost_attempts": len(costs),
+            "first_text_count": first_text_count,
+        })
+    return measurements
+
+
+def measured_profiles(measurements):
+    """Export only measurements with usable cost and timing for routing configuration."""
+    fields = (
+        "provider", "model", "intent", "samples", "quality", "generation_cost_usd",
+        "first_text_p95_ms", "max_context_chars",
+    )
+    return [
+        {field: row[field] for field in fields}
+        for row in measurements
+        if row["generation_cost_usd"] is not None and row["first_text_count"] == row["attempts"]
+    ]
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--url", default="http://127.0.0.1:7126")
+    parser.add_argument("--fixture", type=Path, default=FIXTURE)
+    parser.add_argument("--warmup", type=int, default=1)
+    parser.add_argument("--repeats", type=int, default=3)
+    parser.add_argument("--deployment", required=True, help="Gateway commit, release profile, machine and model/policy configuration")
+    parser.add_argument("--local-generation-usd-per-hour", type=float)
+    parser.add_argument("--save-answers", action="store_true", help="Include raw output in the report for synthetic development cases")
+    parser.add_argument("--issue-review-output", type=Path, help="Write blinded issue candidates for synthetic fixtures")
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    if args.warmup < 0 or args.repeats < 1:
+        parser.error("warmup must be nonnegative and repeats must be positive")
+    if args.local_generation_usd_per_hour is not None and (
+        not math.isfinite(args.local_generation_usd_per_hour) or args.local_generation_usd_per_hour < 0
+    ):
+        parser.error("local generation rate must be finite and nonnegative")
+    try:
+        fixture_bytes = args.fixture.read_bytes()
+        fixture = json.loads(fixture_bytes)
+        dataset = fixture["name"]
+        cases = fixture["cases"]
+        prompt = fixture.get("prompt", PROMPT)
+        split = fixture.get("split", "development")
+        if not isinstance(prompt, str) or not prompt.strip():
+            raise ValueError("fixture prompt must be nonempty text")
+        if split not in {"development", "heldout"}:
+            raise ValueError("fixture split must be development or heldout")
+        validate_cases(cases)
+    except (KeyError, OSError, TypeError, ValueError) as error:
+        parser.error(f"invalid fixture: {error}")
+    if args.save_answers and split != "development":
+        parser.error("--save-answers is for synthetic development fixtures")
+    paths = [args.fixture.resolve(), args.output.resolve()]
+    if args.issue_review_output:
+        paths.append(args.issue_review_output.resolve())
+    if len(set(paths)) != len(paths):
+        parser.error("fixture, report, and issue review paths must differ")
+    for repeat in range(args.warmup):
+        for case in cases:
+            for mode in MODES:
+                request_case(args.url, mode, case, repeat, prompt)
+    rows = []
+    for repeat in range(args.repeats):
+        # Rotate the mode order to reduce systematic warm-cache and load bias.
+        for index, case in enumerate(cases):
+            offset = (index + repeat) % len(MODES)
+            for mode in MODES[offset:] + MODES[:offset]:
+                rows.append(request_case(
+                    args.url, mode, case, repeat, prompt, save_answers=args.save_answers,
+                    review_issues=args.issue_review_output is not None,
+                ))
+    candidates = make_packet(rows, cases) if args.issue_review_output else None
+    cost_error = None
+    try:
+        add_costs(args.url, rows)
+    except (URLError, TimeoutError, OSError, ValueError, KeyError) as error:
+        cost_error = type(error).__name__
+    for row in rows:
+        cost = row.get("cost_record")
+        usage = row.get("generation_usage") or {}
+        row["baseline_comparable"] = bool(
+            cost and (usage.get("prompt_tokens", 0) or usage.get("completion_tokens", 0))
+            and all(cost[key] not in {None, "", "none", "unknown"} for key in ("price_source", "baseline_source"))
+        )
+        if (
+            args.local_generation_usd_per_hour is not None
+            and row.get("gateway_generation_ms") is not None
+            and row.get("provider") == "local"
+            and not row.get("fallback_from")
+        ):
+            row["local_generation_assumption_usd"] = (
+                args.local_generation_usd_per_hour * row["gateway_generation_ms"] / 3_600_000
+            )
+        attempts = row["generation_attempts"]
+        if attempts and attempts[-1]["outcome"] == "completed":
+            attempts[-1]["estimated_cost_usd"] = generation_cost(row)
+    measurements = profile_measurements(rows)
+    report = {
+        "dataset": dataset,
+        "dataset_split": split,
+        "dataset_sha256": hashlib.sha256(fixture_bytes).hexdigest(),
+        "runner_commit": subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=FIXTURE.parent, text=True,
+        ).strip(),
+        "runner_source_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+        "runner_machine": platform.platform(),
+        "deployment": args.deployment,
+        "sample_count": len(cases),
+        "warmup_per_mode_and_case": args.warmup,
+        "repeats_per_mode_and_case": args.repeats,
+        "cost_source": "Gateway generation token estimates, not provider invoices",
+        "cost_error": cost_error,
+        "local_generation_usd_per_hour": args.local_generation_usd_per_hour,
+        "summary": summarize(rows),
+        "offline_replay": replay_baselines(rows),
+        "routing_quality": routing_quality(rows),
+        "evidence_profile_measurements": measurements,
+        "evidence_profile_candidates": measured_profiles(measurements) if split == "development" else [],
+        "requests": rows,
+    }
+    report_bytes = encode(report)
+    args.output.write_bytes(report_bytes)
+    if args.issue_review_output:
+        args.issue_review_output.write_bytes(encode({"report_sha256": digest(report_bytes), "candidates": candidates}))
+    return 0 if report["summary"]["paired_case_ids"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -206,6 +206,24 @@ impl Store {
     }
 
     pub async fn verify_login(&self, username: &str, password: &str) -> Result<Option<UserView>> {
+        let Some(mut view) = self.verify_credentials(username, password).await? else {
+            return Ok(None);
+        };
+        let when = now();
+        sqlx::query("UPDATE users SET last_login_at = ? WHERE id = ?")
+            .bind(when)
+            .bind(&view.id)
+            .execute(&self.pool)
+            .await?;
+        view.last_login_at = Some(when);
+        Ok(Some(view))
+    }
+
+    pub async fn verify_credentials(
+        &self,
+        username: &str,
+        password: &str,
+    ) -> Result<Option<UserView>> {
         let row = sqlx::query("SELECT * FROM users WHERE username = ?")
             .bind(username)
             .fetch_optional(&self.pool)
@@ -231,16 +249,7 @@ impl Store {
         if disabled {
             return Err(StoreError::AccountDisabled(row.try_get("username")?));
         }
-        let when = now();
-        let id: String = row.try_get("id")?;
-        sqlx::query("UPDATE users SET last_login_at = ? WHERE id = ?")
-            .bind(when)
-            .bind(&id)
-            .execute(&self.pool)
-            .await?;
-        let mut view = user_view(&row)?;
-        view.last_login_at = Some(when);
-        Ok(Some(view))
+        Ok(Some(user_view(&row)?))
     }
 
     pub async fn create_session(&self, user_id: &str, ttl_seconds: f64) -> Result<(String, f64)> {

@@ -10,12 +10,12 @@ use veilgate_config::routing::RoutingConfig;
 use veilgate_config::settings::{AnalysisMode, OutputPiiAction, Settings};
 use veilgate_core::message::ChatMessage;
 use veilgate_core::model::{Level, Reasoning, Style, Thinking};
-use veilgate_privacy::policy::RoutingPolicy;
 use veilgate_providers::Provider;
 use veilgate_services::analyzer::{Analyzer, RequestAnalyzer};
 use veilgate_services::gateway::{ChatRequest, GatewayEvent, GatewayParts, GatewayService};
 
-const ANALYSIS: &str = r#"{"complexity": "simple", "task_type": "general", "contains_personal_data": false, "personal_data_types": [], "personal_data_values": [], "reason": "ok"}"#;
+const ANALYSIS: &str =
+    r#"{"contains_personal_data": false, "personal_data_types": [], "personal_data_values": []}"#;
 
 async fn service_with(
     local: Arc<FakeProvider>,
@@ -31,7 +31,6 @@ async fn service_with(
         "providers": [{"name": "local", "locality": "local", "models": [entry]}],
         "defaults": {"local": {"provider": "local"}},
         "analysis": {"provider": "local"},
-        "rules": [],
         "show_thinking": show_thinking,
     }))
     .unwrap();
@@ -47,7 +46,6 @@ async fn service_with(
         local_provider: local,
         cloud_provider: None,
         analyzer,
-        policy: RoutingPolicy::new(true),
         routing: Some(routing),
         providers: Some(providers),
         usage_store: None,

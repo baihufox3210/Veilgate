@@ -1,11 +1,10 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use veilgate_config::routing::{
-    Condition, Defaults, ModelConfig, PrivacyConfig, ProviderConfig, RoutingConfig, Rule, Target,
-    cloud_rule,
+    Defaults, ModelConfig, PrivacyConfig, ProviderConfig, RoutingConfig, Target,
 };
-use veilgate_config::settings::{CloudFrom, Settings};
-use veilgate_core::model::{Complexity, Locality, Reasoning, TaskType};
+use veilgate_config::settings::Settings;
+use veilgate_core::model::{Locality, Reasoning};
 
 use crate::secret_box::SecretBox;
 
@@ -85,47 +84,12 @@ impl ExtraModel {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct RuleCondition {
-    pub complexity: Vec<Complexity>,
-    pub task_type: Vec<TaskType>,
-    pub contains_personal_data: Option<bool>,
-    pub min_chars: Option<u64>,
-    pub max_chars: Option<u64>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RouteRule {
-    pub name: String,
-    #[serde(default)]
-    pub when: RuleCondition,
-    pub target: String,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum StoredAnalysisMode {
     #[default]
     Hybrid,
     Llm,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum StoredCloudFrom {
-    #[default]
-    Moderate,
-    Complex,
-}
-
-impl From<StoredCloudFrom> for CloudFrom {
-    fn from(value: StoredCloudFrom) -> Self {
-        match value {
-            StoredCloudFrom::Moderate => CloudFrom::Moderate,
-            StoredCloudFrom::Complex => CloudFrom::Complex,
-        }
-    }
 }
 
 fn default_true() -> bool {
@@ -139,10 +103,8 @@ pub struct StoredModels {
     pub cloud_enabled: bool,
     pub cloud: CloudModel,
     pub analysis_mode: StoredAnalysisMode,
-    pub cloud_from: StoredCloudFrom,
     pub show_thinking: bool,
     pub extra: Vec<ExtraModel>,
-    pub rules: Vec<RouteRule>,
     pub order: Vec<String>,
 }
 
@@ -153,10 +115,8 @@ impl Default for StoredModels {
             cloud_enabled: false,
             cloud: CloudModel::default(),
             analysis_mode: StoredAnalysisMode::default(),
-            cloud_from: StoredCloudFrom::default(),
             show_thinking: default_true(),
             extra: Vec::new(),
-            rules: Vec::new(),
             order: Vec::new(),
         }
     }
@@ -173,30 +133,10 @@ fn valid_extra_id(id: &str) -> bool {
 }
 
 impl StoredModels {
-    pub fn from_value(mut data: Value) -> Result<Self, String> {
-        Self::from_preset_layout(&mut data);
+    pub fn from_value(data: Value) -> Result<Self, String> {
         let mut stored: Self = serde_json::from_value(data).map_err(|e| e.to_string())?;
         stored.validate()?;
         Ok(stored)
-    }
-
-    fn from_preset_layout(data: &mut Value) {
-        let Some(map) = data.as_object_mut() else {
-            return;
-        };
-        if !map.contains_key("cloud_active") {
-            return;
-        }
-        let active = map.remove("cloud_active");
-        let clouds = map.remove("cloud");
-        let chosen = match (clouds, active.as_ref().and_then(Value::as_str)) {
-            (Some(Value::Object(clouds)), Some(name)) => clouds.get(name).cloned(),
-            _ => None,
-        };
-        map.insert("cloud".into(), chosen.unwrap_or_else(|| json!({})));
-        if let Some(Value::Object(local)) = map.get_mut("local") {
-            local.remove("preset");
-        }
     }
 
     fn validate(&mut self) -> Result<(), String> {
@@ -235,9 +175,6 @@ impl StoredModels {
         if self.extra.len() > 20 {
             return Err("extra: List should have at most 20 items".into());
         }
-        if self.rules.len() > 50 {
-            return Err("rules: List should have at most 50 items".into());
-        }
         if self.order.len() > 50 {
             return Err("order: List should have at most 50 items".into());
         }
@@ -252,14 +189,6 @@ impl StoredModels {
             let name_len = extra.name.chars().count();
             if !(1..=60).contains(&name_len) {
                 return Err("extra.name: String should have between 1 and 60 characters".into());
-            }
-        }
-        for rule in &self.rules {
-            if !(1..=60).contains(&rule.name.chars().count()) {
-                return Err("rules.name: String should have between 1 and 60 characters".into());
-            }
-            if !(1..=40).contains(&rule.target.chars().count()) {
-                return Err("rules.target: String should have between 1 and 40 characters".into());
             }
         }
         self.check_references()
@@ -287,14 +216,6 @@ impl StoredModels {
             }
         }
         self.order = known;
-        for rule in &self.rules {
-            if !targets.contains(&rule.target) {
-                return Err(format!(
-                    "Value error, Rule '{}' sends requests to an unknown model",
-                    rule.name
-                ));
-            }
-        }
         Ok(())
     }
 
@@ -368,23 +289,12 @@ pub fn from_settings(settings: &Settings) -> StoredModels {
         } else {
             StoredAnalysisMode::Hybrid
         },
-        cloud_from: match settings.cloud_from {
-            CloudFrom::Moderate => StoredCloudFrom::Moderate,
-            CloudFrom::Complex => StoredCloudFrom::Complex,
-        },
         ..StoredModels::default()
     }
 }
 
 fn non_empty(text: &str) -> Option<String> {
     (!text.is_empty()).then(|| text.to_string())
-}
-
-fn task_type_name(task: TaskType) -> String {
-    serde_json::to_value(task)
-        .ok()
-        .and_then(|v| v.as_str().map(str::to_string))
-        .unwrap_or_default()
 }
 
 pub fn to_routing(stored: &StoredModels) -> RoutingConfig {
@@ -395,6 +305,7 @@ pub fn to_routing(stored: &StoredModels) -> RoutingConfig {
         input_cost_per_million: 0.0,
         output_cost_per_million: 0.0,
         reasoning: local.base.reasoning,
+        capabilities: None,
     }];
     if !local.analysis_model.is_empty() && local.analysis_model != local.base.model {
         local_models.push(ModelConfig {
@@ -403,6 +314,7 @@ pub fn to_routing(stored: &StoredModels) -> RoutingConfig {
             input_cost_per_million: 0.0,
             output_cost_per_million: 0.0,
             reasoning: local.base.reasoning,
+            capabilities: None,
         });
     }
     let mut providers = vec![ProviderConfig {
@@ -417,7 +329,6 @@ pub fn to_routing(stored: &StoredModels) -> RoutingConfig {
         api_key_env: None,
         models: local_models,
     }];
-    let mut targets: Vec<(String, Target)> = vec![("local".into(), Target::provider("local"))];
     for extra in &stored.extra {
         if !extra.usable() {
             continue;
@@ -442,9 +353,9 @@ pub fn to_routing(stored: &StoredModels) -> RoutingConfig {
                 input_cost_per_million: extra.cloud.input_cost_per_million,
                 output_cost_per_million: extra.cloud.output_cost_per_million,
                 reasoning: base.reasoning,
+                capabilities: None,
             }],
         });
-        targets.push((extra.id.clone(), Target::provider(&extra.provider())));
     }
     let mut cloud_target = None;
     if let Some(cloud) = stored.active_cloud() {
@@ -460,34 +371,11 @@ pub fn to_routing(stored: &StoredModels) -> RoutingConfig {
                 input_cost_per_million: cloud.input_cost_per_million,
                 output_cost_per_million: cloud.output_cost_per_million,
                 reasoning: cloud.base.reasoning,
+                capabilities: None,
             }],
         });
         let target = Target::provider("cloud");
-        targets.push(("cloud".into(), target.clone()));
         cloud_target = Some(target);
-    }
-    let mut rules = Vec::new();
-    for rule in &stored.rules {
-        let Some((_, route)) = targets.iter().find(|(name, _)| *name == rule.target) else {
-            continue;
-        };
-        let when = &rule.when;
-        rules.push(Rule {
-            name: rule.name.clone(),
-            when: Condition {
-                complexity: (!when.complexity.is_empty()).then(|| when.complexity.clone()),
-                task_type: (!when.task_type.is_empty())
-                    .then(|| when.task_type.iter().map(|t| task_type_name(*t)).collect()),
-                contains_personal_data: when.contains_personal_data,
-                personal_data_types: None,
-                min_chars: when.min_chars,
-                max_chars: when.max_chars,
-            },
-            route: route.clone(),
-        });
-    }
-    if let Some(target) = &cloud_target {
-        rules.push(cloud_rule(stored.cloud_from.into(), target.clone()));
     }
     RoutingConfig {
         providers,
@@ -500,8 +388,8 @@ pub fn to_routing(stored: &StoredModels) -> RoutingConfig {
             model: non_empty(&local.analysis_model),
         },
         privacy: PrivacyConfig::default(),
-        rules,
         show_thinking: stored.show_thinking,
+        measured_auto: None,
     }
 }
 
@@ -537,10 +425,8 @@ pub fn public_view(stored: &StoredModels) -> Value {
         "cloud_enabled": stored.cloud_enabled,
         "cloud": masked(&stored.cloud),
         "analysis_mode": stored.analysis_mode,
-        "cloud_from": stored.cloud_from,
         "show_thinking": stored.show_thinking,
         "extra": stored.extra.iter().map(masked).collect::<Vec<_>>(),
-        "rules": stored.rules,
         "order": stored.order,
     })
 }

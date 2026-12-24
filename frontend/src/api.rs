@@ -1,14 +1,14 @@
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
-use web_sys::{AbortSignal, Headers, Request, RequestInit, Response};
+use web_sys::{AbortController, AbortSignal, Headers, Request, RequestInit, Response};
 
 use crate::util::{
     local_get, local_remove, local_set, random_hex, session_get, session_remove, session_set,
     window,
 };
 
-const SESSION_STORAGE: &str = "veilgate-session";
+pub(crate) const SESSION_STORAGE: &str = "veilgate-session";
 const SSO_BROWSER_STORAGE: &str = "veilgate-sso-browser";
 pub const API_URL: &str = "/api";
 
@@ -107,8 +107,16 @@ pub fn save_session(session: Option<&Session>) {
     }
 }
 
+thread_local! {
+    static TAB_TOKEN: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+pub fn set_tab_session(session: Option<&Session>) {
+    TAB_TOKEN.with(|token| *token.borrow_mut() = session.map(|s| s.token.clone()));
+}
+
 pub fn token() -> Option<String> {
-    load_session().map(|s| s.token)
+    TAB_TOKEN.with(|token| token.borrow().clone())
 }
 
 pub fn signed_out_event() {
@@ -173,7 +181,7 @@ pub async fn fetch_raw(
         .await
         .map_err(|_| "Cannot reach the gateway.".to_string())?
         .unchecked_into();
-    if response.status() == 401 && sent {
+    if response.status() == 401 && sent && token == self::token() {
         signed_out_event();
     }
     Ok(response)
@@ -200,8 +208,19 @@ pub async fn send(
     body: Option<String>,
     token: Option<String>,
 ) -> Result<Reply, String> {
-    let response = fetch_raw(method, path, body, token, None).await?;
-    Ok(reply_of(&response).await)
+    let controller = AbortController::new().map_err(js_error)?;
+    let signal = controller.signal();
+    let _timeout = gloo_timers::callback::Timeout::new(30_000, move || controller.abort());
+    let result = async {
+        let response = fetch_raw(method, path, body, token, Some(&signal)).await?;
+        Ok(reply_of(&response).await)
+    }
+    .await;
+    if signal.aborted() {
+        Err("The gateway did not respond in time. Please try again.".into())
+    } else {
+        result
+    }
 }
 
 pub async fn get(path: &str) -> Result<Reply, String> {

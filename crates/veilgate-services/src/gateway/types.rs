@@ -3,7 +3,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use veilgate_core::message::ChatMessage;
-use veilgate_core::model::{Complexity, Locality, TaskType};
+use veilgate_core::model::Locality;
 use veilgate_core::usage::TokenUsage;
 use veilgate_routing::Selection;
 use veilgate_tools::Toolset;
@@ -12,14 +12,9 @@ fn default_temperature() -> f64 {
     0.2
 }
 
-fn default_provider() -> String {
-    "local".into()
-}
-
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ChatRequest {
-    #[serde(default = "default_provider")]
-    pub provider: String,
     #[serde(default)]
     pub provider_selection: Selection,
     #[serde(default)]
@@ -29,6 +24,8 @@ pub struct ChatRequest {
     pub temperature: f64,
     #[serde(default)]
     pub conversation_prompt: String,
+    #[serde(default)]
+    pub include_upstream_preview: bool,
     #[serde(skip)]
     pub trusted_messages: usize,
     #[serde(default)]
@@ -44,14 +41,22 @@ pub struct ChatRequest {
 }
 
 impl ChatRequest {
+    pub(super) fn generation_effort(&self) -> Option<&str> {
+        self.reasoning_effort.as_deref().or_else(|| {
+            self.thinking
+                .as_deref()
+                .map(|value| if value == "off" { "none" } else { value })
+        })
+    }
+
     pub fn new(messages: Vec<ChatMessage>) -> Self {
         Self {
-            provider: default_provider(),
             provider_selection: Selection::Auto,
             model: None,
             messages,
             temperature: default_temperature(),
             conversation_prompt: String::new(),
+            include_upstream_preview: false,
             trusted_messages: 0,
             reasoning_effort: None,
             thinking: None,
@@ -72,8 +77,9 @@ pub struct Redaction {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct RoutingInfo {
-    pub complexity: Complexity,
-    pub task_type: TaskType,
+    pub classification: super::RequestClassification,
+    pub classification_ms: f64,
+    pub candidate_assessments: Vec<super::CandidateAssessment>,
     pub contains_personal_data: bool,
     pub personal_data_types: Vec<String>,
     pub provider: Locality,
@@ -98,6 +104,8 @@ pub struct UsageStats {
 pub struct PerformanceStats {
     pub analysis_ms: f64,
     pub generation_ms: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_text_ms: Option<f64>,
     pub total_ms: f64,
 }
 
@@ -110,6 +118,10 @@ pub struct ChatResponse {
     pub finish_reason: Option<String>,
     pub provider: Locality,
     pub routing: RoutingInfo,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upstream_preview: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upstream_preview_omitted: Option<&'static str>,
     pub usage: Option<UsageStats>,
     pub performance: Option<PerformanceStats>,
 }

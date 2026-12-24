@@ -77,8 +77,6 @@ impl AnalysisCache {
 mod tests {
     use std::sync::Mutex;
 
-    use veilgate_core::model::{Complexity, TaskType};
-
     use super::*;
 
     fn make_analysis() -> RequestAnalysis {
@@ -86,9 +84,7 @@ mod tests {
             contains_personal_data: false,
             personal_data_types: vec![],
             personal_data_values: vec![],
-            complexity: Complexity::Simple,
-            task_type: TaskType::General,
-            reason: "r".into(),
+            semantic_intent: None,
             usage: None,
         }
     }

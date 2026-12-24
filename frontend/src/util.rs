@@ -49,6 +49,15 @@ pub fn session_remove(key: &str) {
     }
 }
 
+/// Local midnight today, in milliseconds.
+pub fn today_start_ms() -> f64 {
+    let date = js_sys::Date::new_0();
+    date.set_minutes(0);
+    date.set_seconds(0);
+    date.set_milliseconds(0);
+    date.set_hours(0)
+}
+
 pub fn random_hex(bytes: usize) -> String {
     let mut buffer = vec![0u8; bytes];
     if let Ok(crypto) = window().crypto() {
@@ -159,10 +168,33 @@ pub fn element_by_id(id: &str) -> Option<web_sys::HtmlElement> {
     document().get_element_by_id(id)?.dyn_into().ok()
 }
 
+pub fn focus_element(id: &'static str) {
+    wasm_bindgen_futures::spawn_local(async move {
+        // After the pending render, which may be what puts it on the page.
+        sleep(0).await;
+        if let Some(el) = element_by_id(id) {
+            let _ = el.focus();
+        }
+    });
+}
+
 pub fn scroll_to_bottom(id: &str) {
     if let Some(el) = element_by_id(id) {
         el.set_scroll_top(el.scroll_height());
     }
+}
+
+/// The same, but the way there can be seen.
+pub fn glide_to_bottom(id: &str) {
+    let Some(el) = element_by_id(id) else { return };
+    if crate::motion::still() {
+        el.set_scroll_top(el.scroll_height());
+        return;
+    }
+    let to = web_sys::ScrollToOptions::new();
+    to.set_top(f64::from(el.scroll_height()));
+    to.set_behavior(web_sys::ScrollBehavior::Smooth);
+    el.scroll_to_with_scroll_to_options(&to);
 }
 
 pub fn set_theme_attr(theme: Option<&str>) {
@@ -211,8 +243,13 @@ pub fn object_url(bytes: &[u8], mime: &str) -> Option<String> {
     web_sys::Url::create_object_url_with_blob(&blob).ok()
 }
 
+/// Not at once: what shows it may still be fading out.
 pub fn revoke_object_url(url: &str) {
-    let _ = web_sys::Url::revoke_object_url(url);
+    let url = url.to_string();
+    wasm_bindgen_futures::spawn_local(async move {
+        sleep(1000).await;
+        let _ = web_sys::Url::revoke_object_url(&url);
+    });
 }
 
 pub fn click_element(id: &str) {

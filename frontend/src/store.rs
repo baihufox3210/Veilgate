@@ -47,6 +47,21 @@ pub struct Store {
     inner: Rc<RefCell<Inner>>,
 }
 
+struct BackgroundListeners {
+    refresh: Closure<dyn FnMut()>,
+    leave: Closure<dyn FnMut()>,
+}
+
+impl Drop for BackgroundListeners {
+    fn drop(&mut self) {
+        let refresh = self.refresh.as_ref().unchecked_ref();
+        let _ = window().remove_event_listener_with_callback("focus", refresh);
+        let _ = document().remove_event_listener_with_callback("visibilitychange", refresh);
+        let _ = window()
+            .remove_event_listener_with_callback("pagehide", self.leave.as_ref().unchecked_ref());
+    }
+}
+
 fn by_recent(mut items: Vec<Conversation>) -> Vec<Conversation> {
     items.sort_by(|a, b| {
         b.updated_at
@@ -99,7 +114,7 @@ pub fn use_store(user: Option<User>, busy: Memo<bool>) -> Store {
     {
         let store = store.clone();
         use_hook(move || {
-            let Some(user) = user else { return };
+            let user = user?;
             let keys = [
                 format!("{STORAGE_KEY}:{}", user.id),
                 STORAGE_KEY.to_string(),
@@ -117,7 +132,7 @@ pub fn use_store(user: Option<User>, busy: Memo<bool>) -> Store {
                     first.push().await;
                 }
             });
-            store.start_background();
+            Some(Rc::new(store.start_background()))
         });
     }
 
@@ -167,6 +182,28 @@ impl Store {
             .cloned()
             .collect();
         (save, remove)
+    }
+
+    /// Shared chats are merged by the gateway, so it has to be told which
+    /// exchanges were deleted here rather than never seen.
+    fn sync_body(&self, save: &[Conversation], remove: &[String]) -> serde_json::Value {
+        let inner = self.inner.borrow();
+        let mut removed_turns = serde_json::Map::new();
+        for item in save.iter().filter(|c| c.shared.is_some()) {
+            let Some(base) = inner.synced.get(&item.id) else {
+                continue;
+            };
+            let gone: Vec<&String> = base
+                .turns
+                .iter()
+                .filter(|t| !item.turns.iter().any(|k| k.id == t.id))
+                .map(|t| &t.id)
+                .collect();
+            if !gone.is_empty() {
+                removed_turns.insert(item.id.clone(), json!(gone));
+            }
+        }
+        json!({"save": save, "delete": remove, "removed_turns": removed_turns})
     }
 
     pub async fn pull(&self) {
@@ -255,28 +292,10 @@ impl Store {
         if save.is_empty() && remove.is_empty() {
             return;
         }
-        let mut removed_turns = serde_json::Map::new();
-        {
-            let inner = self.inner.borrow();
-            for item in save.iter().filter(|c| c.shared.is_some()) {
-                let Some(base) = inner.synced.get(&item.id) else {
-                    continue;
-                };
-                let gone: Vec<&String> = base
-                    .turns
-                    .iter()
-                    .filter(|t| !item.turns.iter().any(|k| k.id == t.id))
-                    .map(|t| &t.id)
-                    .collect();
-                if !gone.is_empty() {
-                    removed_turns.insert(item.id.clone(), json!(gone));
-                }
-            }
-        }
         self.inner.borrow_mut().saving = true;
         let mut status = self.status;
         status.set(SyncStatus::Saving);
-        let body = json!({"save": save, "delete": remove, "removed_turns": removed_turns});
+        let body = self.sync_body(&save, &remove);
         let result = match api::post("/v1/veilgate/conversations/sync", &body).await {
             Ok(r) if r.ok() => Ok(()),
             Ok(r) => Err(r.error()),
@@ -349,7 +368,7 @@ impl Store {
         }
     }
 
-    fn start_background(&self) {
+    fn start_background(&self) -> BackgroundListeners {
         let ticker = self.clone();
         spawn(async move {
             let mut ticks = 0;
@@ -368,12 +387,12 @@ impl Store {
             }
         });
         let on_focus = self.clone();
-        let refresh = Closure::<dyn FnMut()>::new(move || on_focus.refresh());
+        let refresh_in_scope = Callback::new(move |()| on_focus.refresh());
+        let refresh = Closure::<dyn FnMut()>::new(move || refresh_in_scope.call(()));
         let _ =
             window().add_event_listener_with_callback("focus", refresh.as_ref().unchecked_ref());
         let _ = document()
             .add_event_listener_with_callback("visibilitychange", refresh.as_ref().unchecked_ref());
-        refresh.forget();
         let on_leave = self.clone();
         let leave = Closure::<dyn FnMut()>::new(move || {
             let (save, remove) = on_leave.changes();
@@ -381,7 +400,7 @@ impl Store {
             if save.is_empty() && remove.is_empty() {
                 return;
             }
-            let body = json!({"save": save, "delete": remove}).to_string();
+            let body = on_leave.sync_body(&save, &remove).to_string();
             if let Ok((request, _)) = api::build_request(
                 "POST",
                 "/v1/veilgate/conversations/sync",
@@ -397,6 +416,6 @@ impl Store {
         });
         let _ =
             window().add_event_listener_with_callback("pagehide", leave.as_ref().unchecked_ref());
-        leave.forget();
+        BackgroundListeners { refresh, leave }
     }
 }

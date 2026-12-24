@@ -3,7 +3,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::api;
-use crate::widgets::{ErrorBox, Probe, Status};
+use crate::common::Icon;
+use crate::icons;
+use crate::rows::{AddRow, Foot, Group, RowText, TextBox, Toggle};
+use crate::widgets::{ErrorBox, Status};
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct Rule {
@@ -45,15 +48,13 @@ struct Privacy {
 struct Preview {
     redacted: String,
     #[serde(default)]
-    matches: Vec<serde_json::Value>,
-    #[serde(default)]
     keeps_local: Vec<String>,
 }
 
 #[component]
 pub fn PrivacyPage() -> Element {
     let mut rules = use_signal(Vec::<Rule>::new);
-    let mut loaded = use_signal(|| false);
+    let mut saved = use_signal(|| None::<Vec<Rule>>);
     let mut error = use_signal(String::new);
     let mut saving = use_signal(|| false);
     let mut save_state = use_signal(|| None::<Status>);
@@ -65,8 +66,8 @@ pub fn PrivacyPage() -> Element {
         spawn(async move {
             match api::load::<Privacy>("/v1/veilgate/privacy").await {
                 Ok(p) => {
+                    saved.set(Some(p.rules.clone()));
                     rules.set(p.rules);
-                    loaded.set(true);
                 }
                 Err(e) => error.set(e),
             }
@@ -74,11 +75,11 @@ pub fn PrivacyPage() -> Element {
     });
 
     if !error().is_empty() {
-        return rsx! { div { class: "settings-section first", ErrorBox { message: error() } } };
+        return rsx! { ErrorBox { message: error() } };
     }
-    if !loaded() {
-        return rsx! { div { class: "settings-section first", p { "Loading…" } } };
-    }
+    let Some(before) = saved() else {
+        return rsx! {};
+    };
     let settings = move || json!({"rules": rules().into_iter().map(|r| Rule { name: r.name.trim().to_string(), ..r }).collect::<Vec<_>>()});
 
     let save = move |_| {
@@ -87,8 +88,9 @@ pub fn PrivacyPage() -> Element {
         spawn(async move {
             match api::call_json::<Privacy>("PUT", "/v1/veilgate/privacy", Some(settings())).await {
                 Ok(p) => {
+                    saved.set(Some(p.rules.clone()));
                     rules.set(p.rules);
-                    save_state.set(Status::ok("Saved. New requests use these rules."));
+                    save_state.set(Status::ok("Saved"));
                 }
                 Err(e) => save_state.set(Status::err(e)),
             }
@@ -112,54 +114,52 @@ pub fn PrivacyPage() -> Element {
         });
     };
 
+    let list = rules();
+    let changed = list != before;
+    let mut edit = move |index: usize, change: &dyn Fn(&mut Rule)| {
+        change(&mut rules.write()[index]);
+        save_state.set(None);
+    };
     rsx! {
-        p { class: "models-note", "Personal data (emails, phone numbers, ID, passport and card numbers, keys, passwords and more) is always redacted automatically before any model sees it, and restored in the reply. Add your own terms below to redact them too." }
-        div { class: "settings-section first",
-            h3 { "Custom terms" }
-            p { "Words or patterns that must not reach the cloud as written, such as project code names, client names or internal hostnames. They are replaced by placeholders before any cloud request and restored in the reply." }
-            div { class: "rule-list",
-                for (index, rule) in rules().into_iter().enumerate() {
-                    div { key: "{index}", class: "rule-card",
-                        div { class: "rule-head",
-                            input { value: "{rule.name}", placeholder: "Name, e.g. Project", "aria-label": "Rule name", maxlength: "40", oninput: move |e| rules.write()[index].name = e.value() }
-                            select { value: "{rule.kind}", "aria-label": "Rule type", onchange: move |e| rules.write()[index].kind = e.value(),
-                                option { value: "keyword", selected: rule.kind == "keyword", "Keywords" }
-                                option { value: "regex", selected: rule.kind == "regex", "Regular expression" }
+        Group { title: "Your own terms to mask",
+            for (index, rule) in list.into_iter().enumerate() {
+                div { key: "{index}", class: "block",
+                    div { class: "field-row",
+                        input { value: "{rule.name}", placeholder: "Name", "aria-label": "Rule name", maxlength: "40", oninput: move |e| edit(index, &|r| r.name = e.value()) }
+                        div { class: "segmented", role: "radiogroup", "aria-label": "Rule type",
+                            for (kind, label) in [("keyword", "Words"), ("regex", "Pattern")] {
+                                button { key: "{kind}", r#type: "button", role: "radio", "aria-checked": "{rule.kind == kind}", class: if rule.kind == kind { "selected" }, onclick: move |_| edit(index, &|r| r.kind = kind.into()), "{label}" }
                             }
-                            button { r#type: "button", class: "text-action danger", onclick: move |_| { rules.write().remove(index); }, "Remove" }
                         }
-                        if rule.kind == "keyword" {
-                            textarea { value: "{rule.pattern}", rows: "{rule.pattern.split('\\n').count().clamp(2, 6)}", placeholder: "One term per line, e.g.\nFalcon\nBlue Sky", "aria-label": "Keywords", spellcheck: "false", oninput: move |e| rules.write()[index].pattern = e.value() }
-                        } else {
-                            input { class: "mono", value: "{rule.pattern}", placeholder: "e.g. OPS-\\d{{4}}", "aria-label": "Regular expression", spellcheck: "false", oninput: move |e| rules.write()[index].pattern = e.value() }
-                        }
-                        div { class: "rule-options",
-                            label { input { r#type: "checkbox", checked: rule.case_sensitive, onchange: move |e| rules.write()[index].case_sensitive = e.checked() } " Match case" }
-                            label { input { r#type: "checkbox", checked: rule.keep_local, onchange: move |e| rules.write()[index].keep_local = e.checked() } " Keep requests containing it on the local model" }
-                        }
+                        button { r#type: "button", class: "icon-button", "aria-label": "Remove {rule.name}", title: "Remove", onclick: move |_| { rules.write().remove(index); save_state.set(None); }, Icon { d: icons::TRASH } }
                     }
+                    if rule.kind == "keyword" {
+                        TextBox { value: rule.pattern.clone(), label: "Words", rows: 2, placeholder: "Falcon\nBlue Sky", on_input: move |text: String| edit(index, &|r| r.pattern = text.clone()) }
+                    } else {
+                        input { class: "mono", value: "{rule.pattern}", placeholder: "OPS-\\d{{4}}", "aria-label": "Regular expression", spellcheck: "false", oninput: move |e| edit(index, &|r| r.pattern = e.value()) }
+                    }
+                    Toggle { label: "Match case", checked: rule.case_sensitive, on_change: move |on| edit(index, &|r| r.case_sensitive = on) }
+                    Toggle { label: "Never send to the cloud", checked: rule.keep_local, on_change: move |on| edit(index, &|r| r.keep_local = on) }
                 }
             }
-            button { r#type: "button", class: "cancel-button add-rule", onclick: move |_| rules.write().push(Rule::default()), "+ Add a term" }
-        }
-        div { class: "settings-section",
-            h3 { "Try it" }
-            p { "See what the cloud would receive for some text, using the rules on this page (saved or not)." }
-            textarea { class: "try-text", value: "{sample}", rows: "3", placeholder: "e.g. Email the Falcon plan to alex@example.com", maxlength: "5000", oninput: move |e| sample.set(e.value()) }
-            div { class: "probe-row",
-                button { r#type: "button", class: "cancel-button", onclick: try_it, disabled: sample().trim().is_empty(), "Preview" }
-                if !preview_error().is_empty() { span { class: "probe error", "{preview_error}" } }
+            AddRow { label: "Add a term", on_add: move |()| { rules.write().push(Rule::default()); save_state.set(None); } }
+            Foot { shown: changed || save_state().is_some(), status: save_state(),
+                if changed {
+                    button { r#type: "button", class: "button primary", onclick: save, disabled: saving(), if saving() { "Saving…" } else { "Save" } }
+                }
             }
+        }
+        Group { title: "Try it",
+            TextBox { value: sample(), label: "Text to try", rows: 3, max_length: Some(5000), placeholder: "Email the Falcon plan to alex@example.com", on_input: move |text| sample.set(text) }
             if let Some(p) = preview() {
-                div { class: "preview-box",
+                div { class: "row field",
+                    RowText { label: if p.keeps_local.is_empty() { "What the cloud gets" } else { "Stays on the local model" } }
                     code { "{p.redacted}" }
-                    small { {format!("{}{}", if p.matches.is_empty() { "Nothing would be replaced".to_string() } else { format!("{} item(s) replaced", p.matches.len()) }, if p.keeps_local.is_empty() { "" } else { " · this request would stay on the local model" })} }
                 }
             }
-        }
-        div { class: "models-save",
-            Probe { status: save_state() }
-            button { r#type: "button", class: "send-button", onclick: save, disabled: saving(), if saving() { "Saving…" } else { "Save privacy rules" } }
+            Foot { status: if preview_error().is_empty() { None } else { Status::err(preview_error()) },
+                button { r#type: "button", class: "button", onclick: try_it, disabled: sample().trim().is_empty(), "Preview" }
+            }
         }
     }
 }

@@ -31,7 +31,7 @@ async fn models_lists_the_automatic_route_and_the_configured_models() {
 #[tokio::test]
 async fn a_chat_completion_has_the_openai_shape_and_the_veilgate_headers() {
     let stack = Stack::start().await;
-    mount_analysis(&stack.local, "simple").await;
+    mount_analysis(&stack.local).await;
     mount_answer(&stack.local, "Hello there").await;
 
     let response = stack.chat(None, user("hi")).await;
@@ -51,7 +51,7 @@ async fn a_chat_completion_has_the_openai_shape_and_the_veilgate_headers() {
 #[tokio::test]
 async fn personal_data_never_reaches_the_model_and_comes_back_in_the_answer() {
     let stack = Stack::start().await;
-    mount_analysis(&stack.local, "simple").await;
+    mount_analysis(&stack.local).await;
     mount_answer(&stack.local, "I will write to [EMAIL_1] today").await;
 
     let response = stack.chat(None, user("Please mail alex@example.com")).await;
@@ -71,7 +71,7 @@ async fn personal_data_never_reaches_the_model_and_comes_back_in_the_answer() {
 #[tokio::test]
 async fn upstream_failures_become_a_502_that_does_not_echo_the_upstream() {
     let stack = Stack::start().await;
-    mount_analysis(&stack.local, "simple").await;
+    mount_analysis(&stack.local).await;
     mount_status(
         &stack.local,
         400,

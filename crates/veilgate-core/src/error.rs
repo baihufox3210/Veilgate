@@ -7,6 +7,10 @@ pub enum GatewayError {
     #[error("{0}")]
     InvalidChatRequest(String),
     #[error("{0}")]
+    UnsupportedModelCapability(String),
+    #[error("{0}")]
+    ClarificationRequired(String),
+    #[error("{0}")]
     RequestTooLarge(String),
     #[error("{0}")]
     PrivacyRedaction(String),
@@ -37,6 +41,8 @@ impl GatewayError {
         match self {
             Self::Configuration(_) => "Configuration",
             Self::InvalidChatRequest(_) => "InvalidChatRequest",
+            Self::UnsupportedModelCapability(_) => "UnsupportedModelCapability",
+            Self::ClarificationRequired(_) => "ClarificationRequired",
             Self::RequestTooLarge(_) => "RequestTooLarge",
             Self::PrivacyRedaction(_) => "PrivacyRedaction",
             Self::ModelNotFound(_) => "ModelNotFound",

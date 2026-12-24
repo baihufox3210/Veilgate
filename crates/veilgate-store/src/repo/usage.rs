@@ -25,8 +25,6 @@ pub struct UsageRecord {
     pub provider_name: Option<String>,
     pub model: Option<String>,
     pub rule: Option<String>,
-    pub task_type: Option<String>,
-    pub complexity: Option<String>,
     pub analysis_source: Option<String>,
     pub personal_data_types: Vec<String>,
     pub redacted_values: i64,
@@ -60,8 +58,6 @@ impl UsageRecord {
             provider_name: None,
             model: None,
             rule: None,
-            task_type: None,
-            complexity: None,
             analysis_source: None,
             personal_data_types: Vec::new(),
             redacted_values: 0,
@@ -117,13 +113,13 @@ impl Store {
     pub async fn record(&self, record: &UsageRecord) -> Result<()> {
         sqlx::query(
             "INSERT OR REPLACE INTO requests (id, created_at, api_key_id, user_id, status, \
-             error, provider, provider_name, model, rule, task_type, complexity, \
+             error, provider, provider_name, model, rule, \
              analysis_source, personal_data_types, redacted_values, fallback_from, \
              prompt_tokens, completion_tokens, analysis_ms, generation_ms, total_ms, \
              cost_usd, baseline_cost_usd, price_source, price_model, price_match, \
              baseline_source, baseline_model, injection_signals, output_redactions) \
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, \
-             ?, ?, ?, ?, ?, ?, ?)",
+             ?, ?, ?, ?, ?)",
         )
         .bind(&record.id)
         .bind(record.created_at)
@@ -135,8 +131,6 @@ impl Store {
         .bind(&record.provider_name)
         .bind(&record.model)
         .bind(&record.rule)
-        .bind(&record.task_type)
-        .bind(&record.complexity)
         .bind(&record.analysis_source)
         .bind(json_list(&record.personal_data_types))
         .bind(record.redacted_values)
@@ -213,6 +207,8 @@ impl Store {
             COALESCE(SUM(status = 'ok' AND provider = 'cloud'), 0) AS cloud, \
             COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens, \
             COALESCE(SUM(completion_tokens), 0) AS completion_tokens, \
+            COALESCE(SUM(CASE WHEN status = 'ok' AND provider = 'local' THEN completion_tokens END), 0) AS local_completion_tokens, \
+            COALESCE(SUM(CASE WHEN status = 'ok' AND provider = 'local' THEN generation_ms END), 0) AS local_generation_ms, \
             COALESCE(SUM(generation_ms), 0) AS generation_ms, \
             COALESCE(SUM(cost_usd), 0) AS cost_usd, \
             COALESCE(SUM(baseline_cost_usd), 0) AS baseline_cost_usd, \
@@ -375,7 +371,15 @@ impl Store {
         scope: Scope<'_>,
     ) -> Result<Vec<Map<String, Value>>> {
         let mut query = format!(
-            "SELECT requests.*, feedback.rating FROM requests \
+            "SELECT requests.id, requests.created_at, requests.api_key_id, requests.user_id, \
+             requests.status, requests.error, requests.provider, requests.provider_name, \
+             requests.model, requests.rule, requests.analysis_source, requests.personal_data_types, \
+             requests.redacted_values, requests.fallback_from, requests.prompt_tokens, \
+             requests.completion_tokens, requests.analysis_ms, requests.generation_ms, requests.total_ms, \
+             requests.cost_usd, requests.baseline_cost_usd, requests.price_source, \
+             requests.price_model, requests.price_match, requests.baseline_source, \
+             requests.baseline_model, requests.injection_signals, requests.output_redactions, \
+             feedback.rating FROM requests \
              LEFT JOIN feedback ON feedback.request_id = requests.id WHERE {}",
             scope_sql("requests.")
         );
