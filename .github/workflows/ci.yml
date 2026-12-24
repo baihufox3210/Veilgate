@@ -51,4 +51,5 @@ jobs:
           workspaces: frontend
       - run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
       - run: cargo clippy --manifest-path frontend/Cargo.toml --target wasm32-unknown-unknown --locked -- -D warnings
+      - run: cargo test --manifest-path frontend/Cargo.toml --locked
       - run: frontend/build.sh

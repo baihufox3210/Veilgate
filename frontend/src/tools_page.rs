@@ -416,8 +416,7 @@ fn TryTool(name: String, parameters: Value, #[props(default)] draft: Option<Draf
                     }
                 }
             }
-            if properties.is_empty() { small { class: "tool-description", "This tool takes no parameters." } }
-            div { button { r#type: "submit", class: "cancel-button", disabled: busy(), if busy() { "Running…" } else { "Run" } } }
+            div { button { r#type: "submit", class: "button", disabled: busy(), if busy() { "Running…" } else { "Run" } } }
             if let Some((ok, text)) = result() {
                 pre { class: if ok { "tool-result" } else { "tool-result failed" }, "{text}" }
             }
@@ -436,10 +435,10 @@ fn HeaderFields(headers: Vec<HeaderDraft>, on_change: EventHandler<Vec<HeaderDra
                         oninput: { let list = list.clone(); move |e| { let mut next = list.clone(); next[index].name = e.value(); on_change.call(next); } } }
                     input { r#type: "password", value: "{header.value}", placeholder: if header.stored { "Stored; type to replace" } else { "Value (stored encrypted)" }, "aria-label": "Header value", autocomplete: "off",
                         oninput: { let list = list.clone(); move |e| { let mut next = list.clone(); next[index].value = e.value(); on_change.call(next); } } }
-                    button { r#type: "button", class: "text-action danger", onclick: { let list = list.clone(); move |_| { let mut next = list.clone(); next.remove(index); on_change.call(next); } }, "Remove" }
+                    button { r#type: "button", class: "text-action", onclick: { let list = list.clone(); move |_| { let mut next = list.clone(); next.remove(index); on_change.call(next); } }, "Remove" }
                 }
             }
-            button { r#type: "button", class: "cancel-button add-rule", onclick: move |_| { let mut next = list.clone(); next.push(HeaderDraft::default()); on_change.call(next); }, "+ Add a header" }
+            button { r#type: "button", class: "button add-rule", onclick: move |_| { let mut next = list.clone(); next.push(HeaderDraft::default()); on_change.call(next); }, "+ Add a header" }
         }
     }
 }
@@ -466,7 +465,7 @@ fn ToolCard(
                 if item.editable {
                     if is_mcp { button { r#type: "button", class: "text-action", onclick: { let item = item.clone(); move |_| on_refresh.call(item.clone()) }, "Refresh tools" } }
                     button { r#type: "button", class: "text-action", onclick: { let item = item.clone(); move |_| on_edit.call(item.clone()) }, "Edit" }
-                    button { r#type: "button", class: "text-action danger", onclick: { let item = item.clone(); move |_| on_delete.call(item.clone()) }, "Delete" }
+                    button { r#type: "button", class: "text-action", onclick: { let item = item.clone(); move |_| on_delete.call(item.clone()) }, "Delete" }
                 }
                 if is_http {
                     button { r#type: "button", class: "text-action", onclick: { let name = name.clone(); move |_| trying.set(if trying() == Some(name.clone()) { None } else { Some(name.clone()) }) }, "Try" }
@@ -690,7 +689,7 @@ pub fn ToolsPage(can_share: bool) -> Element {
                 }
                 if kind == "http" {
                     div { class: "tool-params",
-                        div { class: "tool-params-head", b { "Parameters" } small { "What the model fills in when it calls this tool. Use " code { "{{name}}" } " in the address to put one there; the rest go in the query (GET, DELETE) or as a JSON body." } }
+                        div { class: "tool-params-head", b { "Parameters" } small { "Write " code { "{{name}}" } " in the address to put one there." } }
                         if let Some(text) = d.json.clone() {
                             textarea { class: "mono", value: "{text}", rows: "8", "aria-label": "Parameters as JSON schema", spellcheck: "false", oninput: move |e| if let Some(d) = draft.write().as_mut() { d.json = Some(e.value()) } }
                             div { class: "tool-params-actions",
@@ -714,11 +713,11 @@ pub fn ToolsPage(can_share: bool) -> Element {
                                     }
                                     input { value: "{row.description}", placeholder: "What it is, for the model", "aria-label": "Parameter description", oninput: move |e| if let Some(d) = draft.write().as_mut() { d.params[index].description = e.value() } }
                                     label { class: "tool-required", input { r#type: "checkbox", checked: row.required, onchange: move |e| if let Some(d) = draft.write().as_mut() { d.params[index].required = e.checked() } } " required" }
-                                    button { r#type: "button", class: "text-action danger", onclick: move |_| if let Some(d) = draft.write().as_mut() { d.params.remove(index); }, "Remove" }
+                                    button { r#type: "button", class: "text-action", onclick: move |_| if let Some(d) = draft.write().as_mut() { d.params.remove(index); }, "Remove" }
                                 }
                             }
                             div { class: "tool-params-actions",
-                                button { r#type: "button", class: "cancel-button add-rule", onclick: move |_| if let Some(d) = draft.write().as_mut() { d.params.push(Param { ty: "string".into(), ..Default::default() }) }, "+ Add a parameter" }
+                                button { r#type: "button", class: "button add-rule", onclick: move |_| if let Some(d) = draft.write().as_mut() { d.params.push(Param { ty: "string".into(), ..Default::default() }) }, "+ Add a parameter" }
                                 button { r#type: "button", class: "text-action", onclick: move |_| if let Some(d) = draft.write().as_mut() { d.json = Some(serde_json::to_string_pretty(&schema_of(&d.params)).unwrap_or_default()) }, "Edit as JSON schema" }
                             }
                         }
@@ -738,8 +737,8 @@ pub fn ToolsPage(can_share: bool) -> Element {
                 }
                 ErrorBox { message: save_error() }
                 div { class: "models-save inline",
-                    button { r#type: "button", class: "cancel-button", onclick: move |_| draft.set(None), "Cancel" }
-                    button { r#type: "button", class: "send-button", onclick: save, disabled: saving() || d.name.trim().is_empty(), if saving() { "Saving…" } else { "Save" } }
+                    button { r#type: "button", class: "button", onclick: move |_| draft.set(None), "Cancel" }
+                    button { r#type: "button", class: "button primary", onclick: save, disabled: saving() || d.name.trim().is_empty(), if saving() { "Saving…" } else { "Save" } }
                 }
             }
         }
@@ -750,30 +749,28 @@ pub fn ToolsPage(can_share: bool) -> Element {
     let adding = move |kind: &'static str, label: &'static str| {
         rsx! {
             if writable && draft().is_none() {
-                button { r#type: "button", class: "cancel-button add-rule", onclick: move |_| { draft.set(Some(blank(kind))); save_error.set(String::new()); }, "+ {label}" }
+                button { r#type: "button", class: "button add-rule", onclick: move |_| { draft.set(Some(blank(kind))); save_error.set(String::new()); }, "+ {label}" }
             }
         }
     };
 
     rsx! {
-        p { class: "models-note tools-note", "Give a model things to do. An " b { "agent" } " is a saved role with instructions and tools; pick it under the message box, or call it from the API as model " code { "agent:name" } ". " b { "Tools" } " are web addresses the model may call, and " b { "MCP servers" } " bring tools of their own. Personal data is masked before a model sees it, so tools get placeholders, and what they return is masked before the model reads it." }
-        if !current.writable { p { class: "models-note", "Sign in to create your own; an API key can only use shared ones." } }
+        if !current.writable { p { class: "models-note", "Sign in to add your own." } }
         ErrorBox { message: error() }
         div { class: "settings-section first",
             h3 { "Agents" }
+            if current.agents.is_empty() { p { "A saved role with its own instructions and tools." } }
             div { class: "rule-list",
                 for agent in current.agents.iter() {
                     ToolCard { key: "{agent.id}", item: agent.clone(), trying, on_edit, on_delete, on_refresh,
                         summary: format!("{} tool{} · up to {} steps{}", agent.tools.as_array().map_or(0, Vec::len), plural(agent.tools.as_array().map_or(0, Vec::len)), agent.max_steps, agent.model.as_ref().map(|m| format!(" · {m}")).unwrap_or_default()) }
                 }
-                if current.agents.is_empty() { small { class: "tool-description", "No agents yet." } }
             }
             if draft_kind.as_deref() == Some("agent") { {editor.clone()} }
             {adding("agent", "New agent")}
         }
         div { class: "settings-section",
             h3 { "Tools" }
-            p { "Built in, ready to use. Try them here:" }
             div { class: "rule-list",
                 for tool in current.builtin.iter() {
                     div { key: "{tool.name}", class: "rule-card tool-card",
@@ -783,7 +780,6 @@ pub fn ToolsPage(can_share: bool) -> Element {
                     }
                 }
             }
-            p { "Your own HTTP tools:" }
             div { class: "rule-list",
                 for tool in current.tools.iter() {
                     ToolCard { key: "{tool.id}", item: tool.clone(), trying, on_edit, on_delete, on_refresh, summary: format!("{} {}", tool.method, tool.url) }
@@ -794,7 +790,7 @@ pub fn ToolsPage(can_share: bool) -> Element {
         }
         div { class: "settings-section",
             h3 { "MCP servers" }
-            p { "Servers that speak MCP over HTTP (streamable). Their tools are named " code { "server__tool" } ". Servers that run as local programs are not supported." }
+            p { "Over HTTP only, not local programs." }
             div { class: "rule-list",
                 for server in current.mcp.iter() {
                     ToolCard { key: "{server.id}", item: server.clone(), trying, on_edit, on_delete, on_refresh,

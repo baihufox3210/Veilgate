@@ -5,7 +5,7 @@ use wasm_bindgen::{closure::Closure, JsCast};
 use crate::api::{self, AuthStatus, Session, User};
 use crate::app::{App, Notice};
 use crate::auth::AuthScreen;
-use crate::common::Spinner;
+use crate::common::{Front, Spinner};
 use crate::shared::SharedView;
 use crate::util::window;
 
@@ -158,17 +158,23 @@ pub fn Root() -> Element {
             });
             let listener = Closure::<dyn FnMut(web_sys::StorageEvent)>::new(
                 move |event: web_sys::StorageEvent| {
-                    if event.key().as_deref().is_none_or(|key| key == api::SESSION_STORAGE) {
+                    if event
+                        .key()
+                        .as_deref()
+                        .is_none_or(|key| key == api::SESSION_STORAGE)
+                    {
                         check_session.call(());
                     }
                 },
             );
-            let _ = window().add_event_listener_with_callback("storage", listener.as_ref().unchecked_ref());
+            let _ = window()
+                .add_event_listener_with_callback("storage", listener.as_ref().unchecked_ref());
             std::rc::Rc::new(listener)
         },
         |listener| {
             let _ = window().remove_event_listener_with_callback(
-                "storage", listener.as_ref().as_ref().unchecked_ref(),
+                "storage",
+                listener.as_ref().as_ref().unchecked_ref(),
             );
         },
     );
@@ -270,15 +276,13 @@ pub fn Root() -> Element {
 
     let Some(current_status) = status() else {
         return rsx! {
-            main { class: "auth-page",
-                section { class: "auth-card auth-loading",
-                    if status_error() {
-                        b { "Cannot reach the gateway." }
-                        p { "Check that the API is running, then try again." }
-                        button { class: "send-button", onclick: move |_| load_status.call(()), "Try again" }
-                    } else {
-                        Spinner { dark: true }
-                    }
+            Front {
+                if status_error() {
+                    h1 { "Cannot reach the gateway" }
+                    p { "Check that the API is running, then try again." }
+                    button { class: "button primary", onclick: move |_| load_status.call(()), "Try again" }
+                } else {
+                    Spinner {}
                 }
             }
         };
@@ -308,7 +312,7 @@ pub fn Root() -> Element {
 
     if current_status.accounts_enabled && session().is_none() {
         if sso_token.is_some() && sso_error().is_none() {
-            return rsx! { main { class: "auth-page", section { class: "auth-card auth-loading", Spinner { dark: true, label: "Signing in" } } } };
+            return rsx! { Front { Spinner { label: "Signing in" } } };
         }
         let key = current_status.has_users.to_string();
         return rsx! {

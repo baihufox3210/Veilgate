@@ -3,6 +3,8 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::api;
+use crate::common::Icon;
+use crate::icons;
 use crate::util::{confirm, download};
 use crate::widgets::{ErrorBox, Probe, Status};
 
@@ -208,7 +210,7 @@ pub fn PricingPage() -> Element {
             .await
             {
                 Ok(_) => {
-                    saved.set(Status::ok("Saved. New requests use these prices."));
+                    saved.set(Status::ok("Saved"));
                     load.call(());
                 }
                 Err(e) => saved.set(Status::err(e)),
@@ -235,7 +237,6 @@ pub fn PricingPage() -> Element {
             if !unknown_used.is_empty() {
                 div { class: "pricing-warning", role: "status",
                     b { "No price for {unknown_names.join(\", \")}" }
-                    span { "These models answered requests, but no price is known, so they count as no saving." }
                     span {
                         for item in unknown_used.iter() {
                             button { key: "{item.model}", r#type: "button", class: "text-action",
@@ -248,7 +249,7 @@ pub fn PricingPage() -> Element {
             div { class: "pricing-check",
                 input { value: "{check_name}", placeholder: "Check a model name, e.g. vertex_ai/claude-haiku-5-5@20260101", "aria-label": "Model name to check",
                     oninput: move |e| check_name.set(e.value()), onkeydown: move |e| if e.key() == Key::Enter { check.call(check_name()) } }
-                button { r#type: "button", class: "cancel-button", onclick: move |_| check.call(check_name()), disabled: check_name().trim().is_empty(), "Check" }
+                button { r#type: "button", class: "button", onclick: move |_| check.call(check_name()), disabled: check_name().trim().is_empty(), "Check" }
             }
             if let Some(m) = matched() {
                 div { class: if m.source == "unknown" { "preview-box pricing-result unknown" } else { "preview-box pricing-result" },
@@ -279,7 +280,6 @@ pub fn PricingPage() -> Element {
                 }
             }
             h4 { "Your prices" }
-            p { class: "settings-hint", "Add a model that is missing, or correct a built-in price. Kept separately from the built-in list and applied first." }
             div { class: "pricing-rows",
                 for (index, row) in rows.iter().enumerate() {
                     div { key: "{index}", class: "pricing-row",
@@ -287,20 +287,19 @@ pub fn PricingPage() -> Element {
                         input { value: "{row.input}", inputmode: "decimal", placeholder: "Input $/1M", "aria-label": "Input price", oninput: move |e| custom.write()[index].input = e.value() }
                         input { value: "{row.output}", inputmode: "decimal", placeholder: "Output $/1M", "aria-label": "Output price", oninput: move |e| custom.write()[index].output = e.value() }
                         input { value: "{row.note}", placeholder: "Note (optional)", "aria-label": "Note", maxlength: "200", oninput: move |e| custom.write()[index].note = e.value() }
-                        button { r#type: "button", class: "text-action danger", onclick: move |_| { custom.write().remove(index); }, "Remove" }
+                        button { r#type: "button", class: "text-action", onclick: move |_| { custom.write().remove(index); }, "Remove" }
                     }
                 }
             }
             div { class: "probe-row",
-                button { r#type: "button", class: "cancel-button", onclick: move |_| custom.write().push(Row::default()), "+ Add a price" }
-                button { r#type: "button", class: "send-button", onclick: save, disabled: saving() || !changed, if saving() { "Saving…" } else { "Save prices" } }
+                button { r#type: "button", class: "button", onclick: move |_| custom.write().push(Row::default()), "+ Add a price" }
+                button { r#type: "button", class: "button primary", onclick: save, disabled: saving() || !changed, if saving() { "Saving…" } else { "Save prices" } }
                 button { r#type: "button", class: "text-action", onclick: download_json, "Download JSON" }
                 Probe { status: saved() }
             }
             h4 { button { r#type: "button", class: "text-action pricing-toggle", onclick: move |_| open.set(!open()), "aria-expanded": "{open()}",
-                {format!("{} Built-in list ({} models, updated {})", if open() { "▾" } else { "▸" }, current.catalog.len(), current.updated)} } }
+                "Built-in list ({current.catalog.len()} models, updated {current.updated})" Icon { d: icons::CHEVRON } } }
             if open() {
-                p { class: "settings-hint", "{current.note}" }
                 div { class: "pricing-filter",
                     input { value: "{filter}", placeholder: "Search models", "aria-label": "Search models", oninput: move |e| filter.set(e.value()) }
                     select { value: "{vendor}", "aria-label": "Vendor", onchange: move |e| vendor.set(e.value()),

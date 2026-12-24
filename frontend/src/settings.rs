@@ -3,8 +3,10 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::api::{self, AuthStatus, User};
-use crate::common::{Avatar, Modal};
+use crate::common::{Avatar, Icon};
 use crate::cropper::AvatarCropper;
+use crate::device::use_phone;
+use crate::icons;
 use crate::models_page::ModelsPage;
 use crate::pricing_page::PricingPage;
 use crate::privacy_page::PrivacyPage;
@@ -42,7 +44,7 @@ fn AppearanceSection() -> Element {
                 h3 { "Appearance" }
                 div { class: "segmented", role: "radiogroup", "aria-label": "Theme",
                     for value in [Theme::System, Theme::Light, Theme::Dark] {
-                        button { r#type: "button", key: "{value.label()}", role: "radio", class: if current() == value { "selected" } else { "" },
+                        button { r#type: "button", key: "{value.label()}", role: "radio", "aria-checked": "{current() == value}", class: if current() == value { "selected" },
                             onclick: move |_| { theme::apply(value); current.set(value); }, "{value.label()}" }
                     }
                 }
@@ -111,13 +113,13 @@ fn SsoAccountSection(user: User, on_user_change: EventHandler<User>) -> Element 
             if user.sso {
                 p { {format!("Linked{}. You can sign in with {provider}{}.", user.email.as_ref().map(|e| format!(" to {e}")).unwrap_or_default(), if user.has_password { " or your password" } else { "" })} }
             } else {
-                p { "Link your {provider} account to sign in to this account with it. If you already signed in with {provider} once, that created a separate account: an administrator must delete it first." }
+                p { "If you ever signed in with {provider} directly, an administrator must delete that account first." }
             }
             div { class: "probe-row",
                 if user.sso {
-                    button { r#type: "button", class: "cancel-button", onclick: unlink, disabled: working() || !user.has_password, title: if user.has_password { "" } else { "Set a password first" }, "Unlink" }
+                    button { r#type: "button", class: "button", onclick: unlink, disabled: working() || !user.has_password, title: if user.has_password { "" } else { "Set a password first" }, "Unlink" }
                 } else if sso().is_some() {
-                    button { r#type: "button", class: "cancel-button sso-link-button", onclick: link, disabled: working(), if working() { "Opening…" } else if google { "Link Google account" } else { "Link {provider}" } }
+                    button { r#type: "button", class: "button sso-link-button", onclick: link, disabled: working(), if working() { "Opening…" } else if google { "Link Google account" } else { "Link {provider}" } }
                 }
                 if user.sso && !user.has_password { span { class: "probe", "Set a password below before unlinking." } }
                 Probe { status: state() }
@@ -158,7 +160,11 @@ fn PasswordSection(has_password: bool, on_password_set: EventHandler<()>) -> Ele
                     current.set(String::new());
                     next.set(String::new());
                     confirm_password.set(String::new());
-                    state.set(Status::ok(if has_password { "Password changed. Other browsers signed in to this account were signed out." } else { "Password set. You can now also sign in with your username." }));
+                    state.set(Status::ok(if has_password {
+                        "Changed. Other browsers were signed out."
+                    } else {
+                        "Password set"
+                    }));
                     if !has_password {
                         on_password_set.call(());
                     }
@@ -172,14 +178,14 @@ fn PasswordSection(has_password: bool, on_password_set: EventHandler<()>) -> Ele
     rsx! {
         form { class: "settings-section password-form", onsubmit: submit,
             h3 { "Password" }
-            if !has_password { p { "You sign in with single sign-on. Set a password to also sign in with your username and password." } }
+            if !has_password { p { "Lets you sign in with your username too." } }
             if has_password {
                 input { r#type: "password", value: "{current}", oninput: move |e| current.set(e.value()), placeholder: "Current password", "aria-label": "Current password", autocomplete: "current-password", required: true }
             }
             input { r#type: "password", value: "{next}", oninput: move |e| next.set(e.value()), placeholder: "New password (8+ characters)", "aria-label": "New password", autocomplete: "new-password", required: true }
             input { r#type: "password", value: "{confirm_password}", oninput: move |e| confirm_password.set(e.value()), placeholder: "Confirm new password", "aria-label": "Confirm new password", autocomplete: "new-password", required: true }
             div { class: "probe-row",
-                button { class: "cancel-button", r#type: "submit", disabled: working(), if working() { "Saving…" } else if has_password { "Change password" } else { "Set password" } }
+                button { class: "button", r#type: "submit", disabled: working(), if working() { "Saving…" } else if has_password { "Change password" } else { "Set password" } }
                 Probe { status: state() }
             }
         }
@@ -242,13 +248,13 @@ fn AccountPage(
     };
 
     let role = if user.is_admin {
-        "Administrator · manages API keys and sees all usage"
+        "Administrator"
     } else {
-        "Member · sees only your own usage"
+        "Member"
     };
     let sso_note = if user.sso {
         format!(
-            " · single sign-on{}",
+            ", signs in with single sign-on{}",
             user.email
                 .as_ref()
                 .map(|e| format!(" ({e})"))
@@ -258,7 +264,14 @@ fn AccountPage(
         String::new()
     };
     let has_avatar = user.avatar.as_ref().is_some_and(|a| !a.is_empty());
-    let delete_note = format!("Permanently deletes your account, your sign-in sessions and your usage records, plus the conversations saved in this browser. This cannot be undone.{}", if user.is_admin { " If you are the last administrator, the oldest remaining account becomes administrator." } else { "" });
+    let delete_note = format!(
+        "Your chats and usage records go with it. This cannot be undone.{}",
+        if user.is_admin {
+            " Without another administrator, the oldest account becomes one."
+        } else {
+            ""
+        }
+    );
     let confirm_placeholder = if has_password {
         "Enter your password to confirm".to_string()
     } else {
@@ -277,7 +290,7 @@ fn AccountPage(
                     b { "{user.username}" }
                     small { "{role}{sso_note}" }
                     span { class: "profile-actions",
-                        button { r#type: "button", class: "cancel-button", onclick: move |_| click_element("avatar-file"), disabled: saving(), if saving() { "Saving…" } else if has_avatar { "Change picture" } else { "Upload picture" } }
+                        button { r#type: "button", class: "button", onclick: move |_| click_element("avatar-file"), disabled: saving(), if saving() { "Saving…" } else if has_avatar { "Change picture" } else { "Upload picture" } }
                         if has_avatar { button { r#type: "button", class: "text-action", onclick: move |_| save_avatar.call(None), disabled: saving(), "Remove" } }
                     }
                 }
@@ -300,19 +313,14 @@ fn AccountPage(
                     },
                 }
             }
-            small { class: "settings-hint", "After choosing a picture you can move and zoom it to fit the circle." }
             if cropping().is_none() { ErrorBox { message: avatar_error() } }
         }
-        AppearanceSection {}
-        PromptEditor { title: "Custom instructions", path: "/v1/veilgate/auth/me/instructions", max_length: 4000, placeholder: "e.g. I am a nurse in Taipei. Answer in Traditional Chinese and keep it short." }
-        RedactionSettings { title: "Personal data to redact", path: "/v1/veilgate/privacy/redaction" }
         SsoAccountSection { user: user.clone(), on_user_change }
         PasswordSection { has_password: user.has_password, on_password_set: { let user = user.clone(); move |_| on_user_change.call(User { has_password: true, ..user.clone() }) } }
         div { class: "settings-section",
-            h3 { "Session" }
             div { class: "settings-line",
-                p { "Signed in on this browser. Signing out keeps your saved conversations here." }
-                button { class: "cancel-button", r#type: "button", onclick: move |_| on_sign_out.call(()), "Sign out" }
+                h3 { "This browser" }
+                button { class: "button", r#type: "button", onclick: move |_| on_sign_out.call(()), "Sign out" }
             }
         }
         div { class: "settings-section danger-zone",
@@ -322,11 +330,11 @@ fn AccountPage(
                 form { class: "settings-row", onsubmit: delete_account,
                     input { r#type: if has_password { "password" } else { "text" }, value: "{delete_password}", placeholder: "{confirm_placeholder}", autocomplete: "off", spellcheck: "false", autofocus: true,
                         "aria-label": if has_password { "Password" } else { "Username" }, oninput: move |e| { delete_password.set(e.value()); } }
-                    button { class: "danger-button", r#type: "submit", disabled: saving() || deleting_account || delete_password().is_empty(), if deleting_account { "Deleting…" } else { "Delete permanently" } }
-                    button { class: "cancel-button", r#type: "button", onclick: move |_| { deleting.set(false); delete_password.set(String::new()); }, "Cancel" }
+                    button { class: "button danger", r#type: "submit", disabled: saving() || deleting_account || delete_password().is_empty(), if deleting_account { "Deleting…" } else { "Delete permanently" } }
+                    button { class: "button", r#type: "button", onclick: move |_| { deleting.set(false); delete_password.set(String::new()); }, "Cancel" }
                 }
             } else {
-                button { class: "danger-outline-button", r#type: "button", onclick: move |_| deleting.set(true), "Delete my account…" }
+                button { class: "button danger-start", r#type: "button", onclick: move |_| deleting.set(true), "Delete my account…" }
             }
             ErrorBox { message: delete_error }
         }
@@ -472,7 +480,7 @@ fn ApiKeysPage() -> Element {
                 div { class: "created-key", role: "status",
                     b { "The key for \"{key_name}\" is shown only once:" }
                     code { "{key}" }
-                    button { class: "cancel-button", r#type: "button", onclick: move |_| { let key = key.clone(); spawn(async move { copied.set(copy_text(&key).await); }); }, if copied() { "Copied" } else { "Copy" } }
+                    button { class: "button", r#type: "button", onclick: move |_| { let key = key.clone(); spawn(async move { copied.set(copy_text(&key).await); }); }, if copied() { "Copied" } else { "Copy" } }
                 }
             }
             ErrorBox { message: keys_error() }
@@ -482,9 +490,9 @@ fn ApiKeysPage() -> Element {
                     NumberStepper { value: budget(), on_change: move |v| budget.set(v), min: 0.0, decimals: 2, placeholder: "Budget USD/mo", label: "Monthly cloud budget" }
                     NumberStepper { value: rate_limit(), on_change: move |v| rate_limit.set(v), min: 1.0, decimals: 0, whole: true, placeholder: "Max req/min", label: "Requests per minute limit" }
                     label { class: "key-check", input { r#type: "checkbox", checked: allow_cloud(), onchange: move |e| allow_cloud.set(e.checked()) } " Allow cloud models" }
-                    button { class: "send-button", r#type: "submit", disabled: working() || name().trim().is_empty(), "Create key" }
+                    button { class: "button primary", r#type: "submit", disabled: working() || name().trim().is_empty(), "Create key" }
                 }
-                small { class: "settings-hint", "Leave budget or rate limit empty for no limit. Budget arrows step $0.10 below $10 and $1 from $10 up." }
+                small { class: "settings-hint", "An empty budget or rate means no limit." }
             }
         }
         if let Some(list) = keys() {
@@ -535,8 +543,22 @@ fn ApiKeysPage() -> Element {
     }
 }
 
+fn page_icon(page: SettingsPage) -> &'static str {
+    match page {
+        SettingsPage::General => icons::GEAR,
+        SettingsPage::Account => icons::USER,
+        SettingsPage::Users => icons::PEOPLE,
+        SettingsPage::Tools => icons::TOOL,
+        SettingsPage::Models => icons::MODEL,
+        SettingsPage::Privacy => icons::SHIELD,
+        SettingsPage::Keys => icons::KEY,
+    }
+}
+
+/// The settings, laid out like the rest of the app: where to go on the left,
+/// the page itself beside it.
 #[component]
-pub fn SettingsDialog(
+pub fn Settings(
     user: Option<User>,
     page: SettingsPage,
     on_page_change: EventHandler<SettingsPage>,
@@ -553,56 +575,77 @@ pub fn SettingsDialog(
     let avatar_error = use_signal(String::new);
     let can_manage = user.as_ref().is_none_or(|u| u.is_admin);
 
-    let mut pages: Vec<SettingsPage> = Vec::new();
+    let phone = use_phone();
+    let mut pages = vec![SettingsPage::General];
     if user.is_some() {
         pages.push(SettingsPage::Account);
     }
-    pages.push(SettingsPage::Tools);
-    if can_manage {
-        if user.is_some() {
-            pages.push(SettingsPage::Users);
+    // Running the gateway needs a computer screen.
+    if !phone {
+        pages.push(SettingsPage::Tools);
+        if can_manage {
+            if user.is_some() {
+                pages.push(SettingsPage::Users);
+            }
+            pages.extend([
+                SettingsPage::Models,
+                SettingsPage::Privacy,
+                SettingsPage::Keys,
+            ]);
         }
-        pages.extend([
-            SettingsPage::Models,
-            SettingsPage::Privacy,
-            SettingsPage::Keys,
-        ]);
     }
     let current = if pages.contains(&page) {
         page
     } else {
         pages[0]
     };
-    let title = current.label();
+
+    let pages = rsx! {
+        nav { class: "settings-nav", "aria-label": "Settings pages",
+            for item in pages {
+                button { r#type: "button", key: "{item.label()}", class: if current == item { "active" }, "aria-current": if current == item { "page" }, onclick: move |_| on_page_change.call(item), Icon { d: page_icon(item) } "{item.label()}" }
+            }
+        }
+    };
 
     rsx! {
-        Modal { on_close: move |_| on_close.call(()),
-            section { class: "confirm-modal settings-modal", role: "dialog", "aria-modal": "true", "aria-labelledby": "settings-title",
-                div { class: "settings-head",
-                    div { span { class: "eyebrow", "SETTINGS" } h2 { id: "settings-title", "{title}" } }
-                    button { class: "icon-button", onclick: move |_| on_close.call(()), "aria-label": "Close settings", "×" }
+        if !phone {
+            aside { class: "sidebar settings-side",
+                button { r#type: "button", class: "settings-back", onclick: move |_| on_close.call(()), Icon { d: icons::BACK } "Back to chats" }
+                {pages.clone()}
+            }
+        }
+        main { class: "main settings",
+            if phone {
+                header { class: "topbar",
+                    h1 { class: "topbar-title", "Settings" }
+                    button { r#type: "button", class: "icon-button", onclick: move |_| on_close.call(()), "aria-label": "Close settings", Icon { d: icons::CLOSE } }
                 }
-                if pages.len() > 1 {
-                    div { class: "settings-tabs", role: "tablist", "aria-label": "Settings pages",
-                        for item in pages.iter().copied() {
-                            button { r#type: "button", key: "{item.label()}", role: "tab", class: if current == item { "selected" } else { "" }, onclick: move |_| on_page_change.call(item), "{item.label()}" }
+                {pages}
+            }
+            div { class: "settings-page", key: "{current.label()}",
+                        if !phone { h1 { "{current.label()}" } }
+                        match (current, user.clone()) {
+                            (SettingsPage::General, account) => rsx! {
+                                AppearanceSection {}
+                                if account.is_some() {
+                                    PromptEditor { title: "Custom instructions", path: "/v1/veilgate/auth/me/instructions", max_length: 4000, placeholder: "For example: I am a nurse in Taipei. Answer in Traditional Chinese and keep it short." }
+                                    RedactionSettings { title: "Personal data to mask", path: "/v1/veilgate/privacy/redaction" }
+                                }
+                            },
+                            (SettingsPage::Account, Some(account)) => rsx! { AccountPage { user: account, cropping, saving, avatar_error, on_user_change, on_sign_out, on_delete_account, deleting_account, delete_error: delete_error.clone() } },
+                            (SettingsPage::Tools, _) => rsx! { ToolsPage { can_share: can_manage } },
+                            (SettingsPage::Users, _) => rsx! { UsersPage { current_user_id: user.as_ref().map(|u| u.id.clone()) } },
+                            (SettingsPage::Models, _) => rsx! {
+                                PromptEditor { first: true, title: "System prompt", path: "/v1/veilgate/system-prompt", max_length: 8000, placeholder: "For example: You are the assistant of Acme Clinic. Answer in Traditional Chinese and never give a diagnosis." }
+                                ModelsPage { on_saved: move |_| on_models_saved.call(()) }
+                                PricingPage {}
+                            },
+                            (SettingsPage::Privacy, _) => rsx! { PrivacyPage {} },
+                            (SettingsPage::Keys, _) => rsx! { ApiKeysPage {} },
+                            _ => rsx! {},
                         }
                     }
-                }
-                match (current, user.clone()) {
-                    (SettingsPage::Account, Some(account)) => rsx! { AccountPage { user: account, cropping, saving, avatar_error, on_user_change, on_sign_out, on_delete_account, deleting_account, delete_error: delete_error.clone() } },
-                    (SettingsPage::Tools, _) => rsx! { ToolsPage { can_share: can_manage } },
-                    (SettingsPage::Users, _) => rsx! { UsersPage { current_user_id: user.as_ref().map(|u| u.id.clone()) } },
-                    (SettingsPage::Models, _) => rsx! {
-                        PromptEditor { first: true, title: "System prompt", path: "/v1/veilgate/system-prompt", max_length: 8000, placeholder: "e.g. You are the assistant of Acme Clinic. Answer in Traditional Chinese and never give a diagnosis." }
-                        ModelsPage { on_saved: move |_| on_models_saved.call(()) }
-                        PricingPage {}
-                    },
-                    (SettingsPage::Privacy, _) => rsx! { PrivacyPage {} },
-                    (SettingsPage::Keys, _) => rsx! { ApiKeysPage {} },
-                    _ => rsx! {},
-                }
-            }
         }
         if let Some(url) = cropping() {
             AvatarCropper {

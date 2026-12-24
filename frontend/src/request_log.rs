@@ -70,7 +70,7 @@ pub fn data_label(kind: &str) -> String {
         "private_key" => "private key",
         "password" => "password",
         "person_name" => "name",
-        "other" => "other (found by the analysis model)",
+        "other" => "other",
         _ => kind,
     }
     .to_string()
@@ -208,7 +208,9 @@ pub fn apply_event(mut entry: LogEntry, event: &Value) -> LogEntry {
                 if field(classification, "intent_source") == "local_model" {
                     summary.push_str(" · classified by the local model");
                 }
-                entry.lines.push(line(Tone::Info, "classification", summary));
+                entry
+                    .lines
+                    .push(line(Tone::Info, "classification", summary));
             }
             let found = event
                 .get("contains_personal_data")
@@ -390,7 +392,9 @@ pub fn finish_entry(mut entry: LogEntry, result: &ChatResult) -> LogEntry {
         ),
     ));
     if let Some(first) = perf.and_then(|p| p.first_text_ms) {
-        entry.lines.push(line(Tone::Info, "first text", ms(Some(first))));
+        entry
+            .lines
+            .push(line(Tone::Info, "first text", ms(Some(first))));
     }
     if let Some(u) = usage {
         entry.lines.push(line(

@@ -144,18 +144,17 @@ pub fn UsersPage(current_user_id: Option<String>) -> Element {
                     }
                 }
             }
-            p { "When closed, only existing accounts can sign in. Close it once everyone who needs an account has one." }
         }
         SsoSection {}
         div { class: "settings-section",
             h3 { "Accounts" }
-            p { "Sorted by this month’s cloud cost. A budget keeps that person on the local model once their cloud spend this month reaches it." }
+            p { "Past their monthly budget, a person only gets the local model." }
             if let Some((name, password, copied)) = reset_for() {
                 div { class: "created-key", role: "status",
                     b { "New password for {name}, shown only once:" }
                     code { "{password}" }
                     span { class: "profile-actions",
-                        button { class: "cancel-button", r#type: "button", onclick: { let name = name.clone(); let password = password.clone(); move |_| { let (name, password) = (name.clone(), password.clone()); spawn(async move { let ok = copy_text(&password).await; reset_for.set(Some((name, password, ok))); }); } }, if copied { "Copied" } else { "Copy" } }
+                        button { class: "button", r#type: "button", onclick: { let name = name.clone(); let password = password.clone(); move |_| { let (name, password) = (name.clone(), password.clone()); spawn(async move { let ok = copy_text(&password).await; reset_for.set(Some((name, password, ok))); }); } }, if copied { "Copied" } else { "Copy" } }
                         button { class: "text-action", r#type: "button", onclick: move |_| reset_for.set(None), "Done" }
                     }
                 }
@@ -189,7 +188,7 @@ pub fn UsersPage(current_user_id: Option<String>) -> Element {
                                             span { class: "user-budget",
                                                 NumberStepper { value: budget.clone(), on_change: { let id = id.clone(); move |v: String| { budgets.write().insert(id.clone(), v); } }, min: 0.0, decimals: 2, placeholder: "No budget", label: format!("Monthly budget for {name}") }
                                                 if budget != saved_budget {
-                                                    button { class: "cancel-button", r#type: "button", disabled: busy, onclick: { let patch = patch.clone(); let budget = budget.clone(); move |_| patch(json!({"monthly_budget_usd": budget.parse::<f64>().ok()})) }, "Save" }
+                                                    button { class: "button", r#type: "button", disabled: busy, onclick: { let patch = patch.clone(); let budget = budget.clone(); move |_| patch(json!({"monthly_budget_usd": budget.parse::<f64>().ok()})) }, "Save" }
                                                 }
                                             }
                                             if !is_self {
@@ -207,7 +206,7 @@ pub fn UsersPage(current_user_id: Option<String>) -> Element {
                                                             act.call((id.clone(), "POST", format!("/v1/veilgate/users/{id}/reset-password"), None, Some(show)));
                                                         }
                                                     }, "Reset password" }
-                                                    button { class: "text-action danger", disabled: busy, onclick: {
+                                                    button { class: "text-action", disabled: busy, onclick: {
                                                         let (id, name) = (id.clone(), name.clone());
                                                         move |_| {
                                                             if !confirm(&format!("Delete {name}? Their sessions, usage records and feedback are removed. This cannot be undone.")) { return; }
@@ -327,11 +326,7 @@ fn SsoSection() -> Element {
         spawn(async move {
             match api::call_json::<Sso>("PUT", "/v1/veilgate/sso", Some(body())).await {
                 Ok(sso) => {
-                    status.set(Status::ok(if sso.enabled {
-                        "Saved. The sign-in screen shows the single sign-on button."
-                    } else {
-                        "Saved."
-                    }));
+                    status.set(Status::ok(if sso.enabled { "Saved" } else { "Saved." }));
                     form.set(to_form(&sso));
                     saved.set(Some(sso));
                 }
@@ -401,7 +396,7 @@ fn SsoSection() -> Element {
                     li { "Copy the " b { "Client ID" } " and " b { "Client secret" } " here, turn single sign-on on and save." }
                 }
             } else {
-                p { "Let people sign in with an OpenID Connect provider such as Microsoft Entra ID, Okta, Keycloak or Authentik. Register the callback URL below with the provider, then copy its issuer URL and client credentials here." }
+                p { "Register the callback URL with your provider, then fill in what it gives you." }
             }
             div { class: "callback-row",
                 span { "Callback URL" }
@@ -422,20 +417,20 @@ fn SsoSection() -> Element {
                     }
                 }
                 label { "Button label" input { value: "{f.button_label}", maxlength: "40", placeholder: if google { "Sign in with Google" } else { "Sign in with SSO" }, oninput: move |e| { form.write().button_label = e.value(); status.set(None); } } }
-                label { "Allowed email domains " small { "Comma-separated; leave empty to allow anyone the provider signs in" }
+                label { "Allowed email domains " small { "separated by commas, empty for any" }
                     input { value: "{f.domains}", placeholder: if google { "your-company.com (empty: any Google account)" } else { "example.com" }, spellcheck: "false", oninput: move |e| { form.write().domains = e.value(); status.set(None); } }
                 }
                 label { class: "check-row", input { r#type: "checkbox", checked: f.auto_create, onchange: move |e| { form.write().auto_create = e.checked(); status.set(None); } } " Create an account the first time someone signs in" }
                 details { class: "advanced",
                     summary { "Advanced" }
-                    label { "Callback URL override " small { "Only when the gateway sits behind a proxy that changes its address" }
+                    label { "Callback URL override " small { "behind a proxy that changes the address" }
                         input { value: "{f.redirect_uri}", placeholder: "{current.callback_url}", spellcheck: "false", oninput: move |e| { form.write().redirect_uri = e.value(); status.set(None); } }
                     }
                 }
             }
             div { class: "probe-row",
-                button { r#type: "button", class: "cancel-button", onclick: test, disabled: working() || f.issuer.trim().is_empty(), "Check provider" }
-                button { r#type: "button", class: "send-button", onclick: save, disabled: working(), if working() { "Saving…" } else { "Save single sign-on" } }
+                button { r#type: "button", class: "button", onclick: test, disabled: working() || f.issuer.trim().is_empty(), "Check provider" }
+                button { r#type: "button", class: "button primary", onclick: save, disabled: working(), if working() { "Saving…" } else { "Save single sign-on" } }
                 Probe { status: status() }
             }
         }

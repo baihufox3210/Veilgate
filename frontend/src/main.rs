@@ -1,26 +1,31 @@
 mod api;
 mod app;
 mod auth;
+mod chat;
 mod common;
+mod composer;
 mod cropper;
+mod deletion;
+mod device;
 mod export;
-mod flow;
+mod icons;
 mod markdown;
 mod memory;
 mod models_page;
-mod monitor;
+mod overview;
 mod pricing_page;
 mod privacy_page;
-mod prompt;
 mod request_log;
-mod response;
 mod root;
+mod route_panel;
+mod selection;
 mod settings;
 mod share;
 mod shared;
 mod sidebar;
 mod store;
 mod theme;
+mod thread;
 mod tools_page;
 mod types;
 mod users_page;
@@ -29,8 +34,6 @@ mod widgets;
 
 use dioxus::prelude::*;
 use wasm_bindgen::{closure::Closure, JsCast};
-
-const STYLE: &str = include_str!(concat!(env!("OUT_DIR"), "/style.css"));
 
 fn copy_code_blocks() {
     let handler = Closure::<dyn FnMut(web_sys::MouseEvent)>::new(|event: web_sys::MouseEvent| {
@@ -69,7 +72,6 @@ fn copy_code_blocks() {
 fn Shell() -> Element {
     use_hook(copy_code_blocks);
     rsx! {
-        style { "{STYLE}" }
         root::Root {}
     }
 }

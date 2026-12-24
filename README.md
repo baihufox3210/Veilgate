@@ -21,7 +21,8 @@ docker compose up -d --build
 ```
 
 Open <http://localhost:7126>. The first account becomes the administrator.
-Set up models on the dashboard's **Models** page. Data lives in the
+Set up models under **Settings → Models** in the dashboard, on a computer: a
+phone shows chats and personal settings only. Data lives in the
 `veilgate-data` volume (`veilgate.db` and `secret.key`; back them up together).
 
 ### From source
@@ -88,6 +89,7 @@ To build the dashboard by hand (needs the `wasm32-unknown-unknown` target and
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+cargo test --manifest-path frontend/Cargo.toml
 ```
 
 CI runs the same checks plus `cargo deny` and the dashboard build.

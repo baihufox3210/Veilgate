@@ -88,7 +88,7 @@ pub fn PrivacyPage() -> Element {
             match api::call_json::<Privacy>("PUT", "/v1/veilgate/privacy", Some(settings())).await {
                 Ok(p) => {
                     rules.set(p.rules);
-                    save_state.set(Status::ok("Saved. New requests use these rules."));
+                    save_state.set(Status::ok("Saved"));
                 }
                 Err(e) => save_state.set(Status::err(e)),
             }
@@ -113,10 +113,9 @@ pub fn PrivacyPage() -> Element {
     };
 
     rsx! {
-        p { class: "models-note", "Personal data (emails, phone numbers, ID, passport and card numbers, keys, passwords and more) is always redacted automatically before any model sees it, and restored in the reply. Add your own terms below to redact them too." }
         div { class: "settings-section first",
             h3 { "Custom terms" }
-            p { "Words or patterns that must not reach the cloud as written, such as project code names, client names or internal hostnames. They are replaced by placeholders before any cloud request and restored in the reply." }
+            p { "Your own words to mask, such as project or client names." }
             div { class: "rule-list",
                 for (index, rule) in rules().into_iter().enumerate() {
                     div { key: "{index}", class: "rule-card",
@@ -126,7 +125,7 @@ pub fn PrivacyPage() -> Element {
                                 option { value: "keyword", selected: rule.kind == "keyword", "Keywords" }
                                 option { value: "regex", selected: rule.kind == "regex", "Regular expression" }
                             }
-                            button { r#type: "button", class: "text-action danger", onclick: move |_| { rules.write().remove(index); }, "Remove" }
+                            button { r#type: "button", class: "text-action", onclick: move |_| { rules.write().remove(index); }, "Remove" }
                         }
                         if rule.kind == "keyword" {
                             textarea { value: "{rule.pattern}", rows: "{rule.pattern.split('\\n').count().clamp(2, 6)}", placeholder: "One term per line, e.g.\nFalcon\nBlue Sky", "aria-label": "Keywords", spellcheck: "false", oninput: move |e| rules.write()[index].pattern = e.value() }
@@ -135,19 +134,18 @@ pub fn PrivacyPage() -> Element {
                         }
                         div { class: "rule-options",
                             label { input { r#type: "checkbox", checked: rule.case_sensitive, onchange: move |e| rules.write()[index].case_sensitive = e.checked() } " Match case" }
-                            label { input { r#type: "checkbox", checked: rule.keep_local, onchange: move |e| rules.write()[index].keep_local = e.checked() } " Keep requests containing it on the local model" }
+                            label { input { r#type: "checkbox", checked: rule.keep_local, onchange: move |e| rules.write()[index].keep_local = e.checked() } " Never send to the cloud" }
                         }
                     }
                 }
             }
-            button { r#type: "button", class: "cancel-button add-rule", onclick: move |_| rules.write().push(Rule::default()), "+ Add a term" }
+            button { r#type: "button", class: "button add-rule", onclick: move |_| rules.write().push(Rule::default()), "+ Add a term" }
         }
         div { class: "settings-section",
             h3 { "Try it" }
-            p { "See what the cloud would receive for some text, using the rules on this page (saved or not)." }
             textarea { class: "try-text", value: "{sample}", rows: "3", placeholder: "e.g. Email the Falcon plan to alex@example.com", maxlength: "5000", oninput: move |e| sample.set(e.value()) }
             div { class: "probe-row",
-                button { r#type: "button", class: "cancel-button", onclick: try_it, disabled: sample().trim().is_empty(), "Preview" }
+                button { r#type: "button", class: "button", onclick: try_it, disabled: sample().trim().is_empty(), "Preview" }
                 if !preview_error().is_empty() { span { class: "probe error", "{preview_error}" } }
             }
             if let Some(p) = preview() {
@@ -159,7 +157,7 @@ pub fn PrivacyPage() -> Element {
         }
         div { class: "models-save",
             Probe { status: save_state() }
-            button { r#type: "button", class: "send-button", onclick: save, disabled: saving(), if saving() { "Saving…" } else { "Save privacy rules" } }
+            button { r#type: "button", class: "button primary", onclick: save, disabled: saving(), if saving() { "Saving…" } else { "Save privacy rules" } }
         }
     }
 }

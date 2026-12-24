@@ -87,9 +87,9 @@ pub fn PromptEditor(
             match api::call_json::<PromptBody>("PUT", &path, Some(json!({"text": text()}))).await {
                 Ok(body) => {
                     let message = if body.text.is_empty() {
-                        "Removed."
+                        "Removed"
                     } else {
-                        "Saved. New messages use it."
+                        "Saved"
                     };
                     saved.set(Some(body.text.clone()));
                     text.set(body.text);
@@ -117,11 +117,11 @@ pub fn PromptEditor(
                 oninput: move |e| { text.set(e.value()); state.set(None); },
             }
             div { class: "probe-row",
-                button { class: "cancel-button", r#type: "submit", disabled: working() || saved().is_none() || unchanged, if working() { "Saving…" } else { "Save" } }
+                button { class: "button", r#type: "submit", disabled: working() || saved().is_none() || unchanged, if working() { "Saving…" } else { "Save" } }
                 if !fallback().is_empty() && text() != fallback() {
                     button { class: "text-action", r#type: "button", onclick: move |_| { text.set(fallback()); state.set(None); }, "Restore default" }
                 }
-                span { class: "char-count", "{count} / {max_length}" }
+                if count * 5 > max_length * 4 { span { class: "char-count", "{count} / {max_length}" } }
                 Probe { status: state() }
             }
         }
@@ -204,7 +204,7 @@ fn example(kind: &str) -> &'static str {
         "private_key" => "PEM private keys",
         "password" => "password=…",
         "person_name" => "Alex Chen, 王小明",
-        "other" => "anything else the local analysis model points out",
+        "other" => "Anything else the analysis model points out",
         _ => "",
     }
 }
@@ -280,9 +280,9 @@ pub fn RedactionSettings(
                     off.set(Some(list.clone()));
                     saved.set(list.clone());
                     state.set(Status::ok(if list.is_empty() {
-                        "Saved. Everything is redacted."
+                        "Saved"
                     } else {
-                        "Saved. New requests keep the unchecked types as written."
+                        "Saved. The unchecked ones are sent as written."
                     }));
                     if let Some(handler) = on_saved {
                         handler.call(list);
@@ -301,7 +301,7 @@ pub fn RedactionSettings(
             if let (Some(list), Some(_)) = (kinds(), off()) {
                 div { class: "redaction-grid",
                     for kind in list {
-                        label { key: "{kind}", class: if current.contains(&kind) { "off" } else { "" },
+                        label { key: "{kind}", title: "{example(&kind)}", class: if current.contains(&kind) { "off" } else { "" },
                             input {
                                 r#type: "checkbox",
                                 checked: !current.contains(&kind),
@@ -315,15 +315,15 @@ pub fn RedactionSettings(
                                     }
                                 },
                             }
-                            span { b { {data_label(&kind)} } small { "{example(&kind)}" } }
+                            b { {data_label(&kind)} }
                         }
                     }
                 }
             }
             div { class: "probe-row",
-                button { class: "cancel-button", r#type: "button", onclick: save, disabled: working() || !changed, if working() { "Saving…" } else { "Save" } }
+                button { class: "button", r#type: "button", onclick: save, disabled: working() || !changed, if working() { "Saving…" } else { "Save" } }
                 if kinds().is_some() && off().is_some() {
-                    button { class: "text-action", r#type: "button", onclick: move |_| { off.set(Some(Vec::new())); state.set(None); }, disabled: current.is_empty(), "Redact everything" }
+                    button { class: "text-action", r#type: "button", onclick: move |_| { off.set(Some(Vec::new())); state.set(None); }, disabled: current.is_empty(), "Mask everything" }
                 }
                 Probe { status: state() }
             }

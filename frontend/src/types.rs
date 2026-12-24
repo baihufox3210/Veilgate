@@ -216,6 +216,21 @@ impl Conversation {
     pub fn latest_result(&self) -> Option<&ChatResult> {
         self.turns.iter().rev().find_map(|t| t.result.as_ref())
     }
+
+    /// The conversation without some of its exchanges. The memory stands for
+    /// the first `covered_turns` of them, so deleting any of those drops it:
+    /// it would keep the deleted text and hide exchanges it never covered. It
+    /// is made again from what is left when the conversation next needs it.
+    pub fn without_turns(&self, removed: &[String]) -> Self {
+        let gone = |turn: &ConversationTurn| removed.contains(&turn.id);
+        let covered = self.memory.as_ref().map_or(0, |m| m.covered_turns);
+        let stale = self.turns.iter().take(covered).any(gone);
+        Self {
+            turns: self.turns.iter().filter(|t| !gone(t)).cloned().collect(),
+            memory: self.memory.clone().filter(|_| !stale),
+            ..self.clone()
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -332,7 +347,7 @@ pub struct ToolOption {
     pub group: &'static str,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct PiiState {
     pub found: bool,
     pub types: Vec<String>,
@@ -349,8 +364,44 @@ impl PiiState {
     }
 }
 
+/// How one answer came about.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RouteInfo {
+    pub provider: Option<Provider>,
+    pub model: String,
+    pub reason: String,
+    pub pii: Option<PiiState>,
+    pub analysis_source: Option<String>,
+    pub fallback_from: Option<Provider>,
+    pub injection_signals: Vec<String>,
+}
+
+impl RouteInfo {
+    pub fn from_result(result: &ChatResult) -> Self {
+        let routing = &result.routing;
+        Self {
+            provider: Some(result.provider()),
+            model: result.model.clone(),
+            reason: routing.reason.clone(),
+            pii: Some(PiiState::from_result(result)),
+            analysis_source: routing.analysis_source.clone(),
+            fallback_from: routing.fallback_from.as_deref().map(Provider::from_name),
+            injection_signals: routing.injection_signals.clone().unwrap_or_default(),
+        }
+    }
+}
+
+/// What the model was sent for one answer. Kept in this tab only, because it
+/// holds the personal data that was masked.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Preview {
+    pub view: Option<PrivacyView>,
+    pub omitted: Option<String>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsPage {
+    General,
     Account,
     Tools,
     Users,
@@ -362,6 +413,7 @@ pub enum SettingsPage {
 impl SettingsPage {
     pub fn label(self) -> &'static str {
         match self {
+            SettingsPage::General => "General",
             SettingsPage::Account => "Account",
             SettingsPage::Tools => "Tools",
             SettingsPage::Users => "Users",
@@ -369,5 +421,47 @@ impl SettingsPage {
             SettingsPage::Privacy => "Privacy",
             SettingsPage::Keys => "API keys",
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn conversation(turns: &[&str], covered: Option<usize>) -> Conversation {
+        Conversation {
+            turns: turns
+                .iter()
+                .map(|id| ConversationTurn {
+                    id: id.to_string(),
+                    ..Default::default()
+                })
+                .collect(),
+            memory: covered.map(|covered_turns| ConversationMemory {
+                covered_turns,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn left(conversation: &Conversation) -> Vec<&str> {
+        conversation.turns.iter().map(|t| t.id.as_str()).collect()
+    }
+
+    #[test]
+    fn deleting_a_remembered_exchange_drops_the_memory() {
+        let before = conversation(&["a", "b", "c", "d", "e"], Some(3));
+        let after = before.without_turns(&["b".into(), "e".into()]);
+        assert_eq!(left(&after), ["a", "c", "d"]);
+        assert_eq!(after.memory, None);
+    }
+
+    #[test]
+    fn deleting_later_exchanges_keeps_the_memory() {
+        let before = conversation(&["a", "b", "c", "d", "e"], Some(3));
+        let after = before.without_turns(&["d".into(), "e".into()]);
+        assert_eq!(left(&after), ["a", "b", "c"]);
+        assert_eq!(after.memory, before.memory);
     }
 }

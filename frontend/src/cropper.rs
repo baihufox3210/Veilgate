@@ -3,6 +3,7 @@ use dioxus::prelude::*;
 use wasm_bindgen::{closure::Closure, JsCast};
 use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement, HtmlImageElement};
 
+use crate::common::Modal;
 use crate::util::document;
 
 const STAGE: f64 = 240.0;
@@ -22,6 +23,21 @@ fn clamp(position: (f64, f64), natural: (f64, f64), zoom: f64) -> (f64, f64) {
     )
 }
 
+/// Keep getting the drag's events when the pointer leaves the picture.
+fn keep_pointer(event: &Event<PointerData>) {
+    let data = event.data();
+    let Some(event) = data.downcast::<web_sys::PointerEvent>() else {
+        return;
+    };
+    if let Some(stage) = event
+        .target()
+        .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+        .and_then(|e| e.closest(".crop-stage").ok().flatten())
+    {
+        let _ = stage.set_pointer_capture(event.pointer_id());
+    }
+}
+
 #[component]
 pub fn AvatarCropper(
     source: String,
@@ -39,30 +55,33 @@ pub fn AvatarCropper(
     let mut drag = use_signal(|| None::<((f64, f64), (f64, f64))>);
 
     let src = source.clone();
-    use_hook_with_cleanup(move || {
-        let element = HtmlImageElement::new().expect("image");
-        let loaded = element.clone();
-        let onload = Closure::<dyn FnMut()>::new(move || {
-            let size = (
-                f64::from(loaded.natural_width()),
-                f64::from(loaded.natural_height()),
-            );
-            let shown = cover(size, 1.0);
-            natural.set(size);
-            position.set(((STAGE - shown.0) / 2.0, (STAGE - shown.1) / 2.0));
-            image.set(Some(loaded.clone()));
-        });
-        let onerror = Closure::<dyn FnMut()>::new(move || {
-            error.set("That file is not an image this browser can read.".into())
-        });
-        element.set_onload(Some(onload.as_ref().unchecked_ref()));
-        element.set_onerror(Some(onerror.as_ref().unchecked_ref()));
-        element.set_src(&src);
-        std::rc::Rc::new((element, onload, onerror))
-    }, |handlers| {
-        handlers.0.set_onload(None);
-        handlers.0.set_onerror(None);
-    });
+    use_hook_with_cleanup(
+        move || {
+            let element = HtmlImageElement::new().expect("image");
+            let loaded = element.clone();
+            let onload = Closure::<dyn FnMut()>::new(move || {
+                let size = (
+                    f64::from(loaded.natural_width()),
+                    f64::from(loaded.natural_height()),
+                );
+                let shown = cover(size, 1.0);
+                natural.set(size);
+                position.set(((STAGE - shown.0) / 2.0, (STAGE - shown.1) / 2.0));
+                image.set(Some(loaded.clone()));
+            });
+            let onerror = Closure::<dyn FnMut()>::new(move || {
+                error.set("That file is not an image this browser can read.".into())
+            });
+            element.set_onload(Some(onload.as_ref().unchecked_ref()));
+            element.set_onerror(Some(onerror.as_ref().unchecked_ref()));
+            element.set_src(&src);
+            std::rc::Rc::new((element, onload, onerror))
+        },
+        |handlers| {
+            handlers.0.set_onload(None);
+            handlers.0.set_onerror(None);
+        },
+    );
 
     let change_zoom = move |next: f64| {
         if image.peek().is_none() {
@@ -140,23 +159,9 @@ pub fn AvatarCropper(
     let ready = image().is_some();
 
     rsx! {
-        div {
-            class: "modal-backdrop cropper-backdrop",
-            role: "presentation",
-            onmousedown: move |_| if !saving { on_cancel.call(()) },
-            onkeydown: move |e| if e.key() == Key::Escape { e.stop_propagation(); if !saving { on_cancel.call(()) } },
-            onpointermove: move |e| {
-                if let Some((start, from)) = drag() {
-                    let p = e.client_coordinates();
-                    position.set(clamp((from.0 + p.x - start.0, from.1 + p.y - start.1), natural(), zoom()));
-                }
-            },
-            onpointerup: move |_| drag.set(None),
-            div { style: "display:contents", onmousedown: move |e| e.stop_propagation(),
-                section { class: "confirm-modal cropper-modal", role: "dialog", "aria-modal": "true", "aria-labelledby": "cropper-title",
-                    span { class: "eyebrow", "PROFILE PICTURE" }
+        Modal { class: "small", on_close: move |_| if !saving { on_cancel.call(()) },
+            section { class: "dialog cropper", "aria-labelledby": "cropper-title",
                     h2 { id: "cropper-title", "Adjust your picture" }
-                    p { "Drag to move it, and zoom to choose how much fits in the circle." }
                     div {
                         class: if drag().is_some() { "crop-stage dragging" } else { "crop-stage" },
                         tabindex: "0",
@@ -165,8 +170,17 @@ pub fn AvatarCropper(
                             if ready {
                                 let p = e.client_coordinates();
                                 drag.set(Some(((p.x, p.y), position())));
+                                keep_pointer(&e);
                             }
                         },
+                        onpointermove: move |e| {
+                            if let Some((start, from)) = drag() {
+                                let p = e.client_coordinates();
+                                position.set(clamp((from.0 + p.x - start.0, from.1 + p.y - start.1), natural(), zoom()));
+                            }
+                        },
+                        onpointerup: move |_| drag.set(None),
+                        onpointercancel: move |_| drag.set(None),
                         onwheel: move |e| {
                             let dy = e.delta().strip_units().y;
                             change_zoom(zoom() * if dy < 0.0 { 1.08 } else { 1.0 / 1.08 });
@@ -200,11 +214,10 @@ pub fn AvatarCropper(
                         svg { view_box: "0 0 24 24", "aria-hidden": "true", dangerous_inner_html: "<circle cx=\"12\" cy=\"12\" r=\"8\"/>" }
                     }
                     if !message.is_empty() { div { class: "error-box", role: "alert", span { "{message}" } } }
-                    div { class: "modal-actions",
-                        button { class: "cancel-button", r#type: "button", onclick: move |_| on_cancel.call(()), disabled: saving, "Cancel" }
-                        button { class: "send-button", r#type: "button", onclick: save, disabled: !ready || saving, if saving { "Saving…" } else { "Save picture" } }
+                    div { class: "dialog-actions",
+                        button { class: "button", r#type: "button", onclick: move |_| on_cancel.call(()), disabled: saving, "Cancel" }
+                        button { class: "button primary", r#type: "button", onclick: save, disabled: !ready || saving, if saving { "Saving…" } else { "Save picture" } }
                     }
-                }
             }
         }
     }

@@ -4,6 +4,8 @@ use dioxus::prelude::*;
 use serde_json::{json, Value};
 
 use crate::api;
+use crate::common::Icon;
+use crate::icons;
 use crate::request_log::text_of;
 use crate::util::random_hex;
 use crate::widgets::{ErrorBox, NumberStepper, Probe, Status};
@@ -215,22 +217,22 @@ fn ConnectionFields(
             label { "Model"
                 span { class: "field-row",
                     input { value: "{d.model}", list: "{list_id}", oninput: move |e| { let v = e.value(); set.call(Box::new(move |x| x.model = v.clone())) }, placeholder: "Type or load the model name", spellcheck: "false" }
-                    button { r#type: "button", class: "cancel-button", onclick: move |_| on_probe.call("list"), disabled: !can_list, "Load models" }
+                    button { r#type: "button", class: "button", onclick: move |_| on_probe.call("list"), disabled: !can_list, "Load models" }
                 }
                 datalist { id: "{list_id}", for model in models.iter() { option { key: "{model}", value: "{model}" } } }
             }
-            label { "Alias " small { "Shown instead of the model name (optional)" }
+            label { "Alias " small { "optional" }
                 input { value: "{d.alias}", oninput: move |e| { let v = e.value(); set.call(Box::new(move |x| x.alias = v.clone())) }, placeholder: "{model_placeholder}" }
             }
             if is_main && !is_cloud {
-                label { "Analysis model " small { "A smaller model here makes routing faster (optional; the model above is used otherwise)" }
+                label { "Analysis model " small { "optional, a smaller one is faster" }
                     input { value: "{d.analysis_model}", list: "{list_id}", oninput: move |e| { let v = e.value(); set.call(Box::new(move |x| x.analysis_model = v.clone())) }, placeholder: "{analysis_placeholder}", spellcheck: "false" }
                 }
-                label { "Embedding model " small { "Serves /v1/embeddings, always on this machine (optional)" }
+                label { "Embedding model " small { "optional, for /v1/embeddings" }
                     input { value: "{d.embedding_model}", list: "{list_id}", oninput: move |e| { let v = e.value(); set.call(Box::new(move |x| x.embedding_model = v.clone())) }, placeholder: "e.g. nomic-embed-text", spellcheck: "false" }
                 }
             }
-            label { "Thinking " small { "For models that think before they answer (Qwen3, DeepSeek-R1, GPT-5 …). Default leaves it to the model." }
+            label { "Thinking"
                 select { value: "{d.think_level}", onchange: move |e| { let v = e.value(); set.call(Box::new(move |x| x.think_level = v.clone())) },
                     for (value, label) in [("default", "Default"), ("off", "Off"), ("low", "Low"), ("medium", "Medium"), ("high", "High")] {
                         option { key: "{value}", value, selected: d.think_level == value, "{label}" }
@@ -248,7 +250,7 @@ fn ConnectionFields(
                 }
             }
             div { class: "probe-row",
-                button { r#type: "button", class: "cancel-button", onclick: move |_| on_probe.call("test"), disabled: !can_test, if probe.working { "Testing…" } else { "Test connection" } }
+                button { r#type: "button", class: "button", onclick: move |_| on_probe.call("test"), disabled: !can_test, if probe.working { "Testing…" } else { "Test connection" } }
                 if probe.ok == Some(true) { span { class: "probe ok", "✓ {probe.message}" } }
                 if probe.ok == Some(false) { span { class: "probe error", "{probe.message}" } }
             }
@@ -403,7 +405,7 @@ pub fn ModelsPage(on_saved: EventHandler<()>) -> Element {
             match api::call_json::<Value>("PUT", "/v1/veilgate/models", Some(body)).await {
                 Ok(response) => {
                     apply(&mut form.write(), &response);
-                    save_state.set(Status::ok("Saved. New requests use these models."));
+                    save_state.set(Status::ok("Saved"));
                     on_saved.call(());
                 }
                 Err(e) => save_state.set(Status::err(e)),
@@ -414,9 +416,9 @@ pub fn ModelsPage(on_saved: EventHandler<()>) -> Element {
 
     let note = if current.source == "env" {
         Some(if current.local.model.is_empty() {
-            "No models are set up yet. Enter the local model server’s base URL and model, then save.".to_string()
+            "Start with the address and the model of your local model server.".to_string()
         } else {
-            "These values come from .env. Once you save here, these settings are used and the model settings in .env are ignored.".to_string()
+            "Read from .env until you save here.".to_string()
         })
     } else {
         None
@@ -424,7 +426,7 @@ pub fn ModelsPage(on_saved: EventHandler<()>) -> Element {
     rsx! {
         fieldset { class: "models-page", disabled: read_only,
             if let Some(note) = note { p { class: "models-note", "{note}" } }
-            if read_only { p { class: "models-note", "Models come from the ROUTING_CONFIG file, so they can only be changed there." } }
+            if read_only { p { class: "models-note", "Set in the ROUTING_CONFIG file." } }
             div { class: "settings-section first",
                 h3 { "Models" }
                 div { class: "rule-list",
@@ -459,7 +461,7 @@ pub fn ModelsPage(on_saved: EventHandler<()>) -> Element {
                                             b { "{title}" }
                                             span { class: "model-badge {locality}", if locality == "local" { "Local" } else { "Cloud" } }
                                             small { "{subtitle}" }
-                                            span { class: "chevron", "aria-hidden": "true", if expanded { "▾" } else { "▸" } }
+                                            Icon { d: icons::CHEVRON }
                                         }
                                         if id == "cloud" {
                                             label { class: "switch",
@@ -481,7 +483,7 @@ pub fn ModelsPage(on_saved: EventHandler<()>) -> Element {
                                                             if value == "local" { "Local" } else { "Cloud" } }
                                                     }
                                                 }
-                                                button { r#type: "button", class: "text-action danger",
+                                                button { r#type: "button", class: "text-action",
                                                     onclick: { let id = extra.id.clone(); move |_| { let mut f = form.write(); f.extras.retain(|x| x.id != id); } }, "Remove" }
                                             }
                                         }
@@ -507,7 +509,7 @@ pub fn ModelsPage(on_saved: EventHandler<()>) -> Element {
                         }
                     }
                 }
-                button { r#type: "button", class: "cancel-button add-rule", onclick: move |_| {
+                button { r#type: "button", class: "button add-rule", onclick: move |_| {
                     let id = format!("m{}", random_hex(4));
                     let mut f = form.write();
                     f.extras.push(Extra { id: id.clone(), name: String::new(), locality: "cloud".into(), draft: Draft { think_level: "default".into(), ..Default::default() } });
@@ -521,18 +523,18 @@ pub fn ModelsPage(on_saved: EventHandler<()>) -> Element {
                 div { class: "mode-options", role: "radiogroup", "aria-label": "How requests are analyzed",
                     label { class: if current.analysis_mode == "hybrid" { "selected" } else { "" },
                         input { r#type: "radio", name: "analysis-mode", checked: current.analysis_mode == "hybrid", onchange: move |_| form.write().analysis_mode = "hybrid".into() }
-                        span { b { "Fast" } small { "Uses built-in privacy rules for local-only requests when Auto has no measured profiles." } }
+                        span { b { "Fast" } small { "Built-in rules, when the cloud is out of the question" } }
                     }
                     label { class: if current.analysis_mode == "llm" { "selected" } else { "" },
                         input { r#type: "radio", name: "analysis-mode", checked: current.analysis_mode == "llm", onchange: move |_| form.write().analysis_mode = "llm".into() }
-                        span { b { "Thorough" } small { "Uses the local analysis model to check every request for personal data." } }
+                        span { b { "Thorough" } small { "The local model checks every message" } }
                     }
                 }
             }
             if !read_only {
                 div { class: "models-save",
                     Probe { status: save_state() }
-                    button { r#type: "button", class: "send-button", onclick: save, disabled: saving(), if saving() { "Saving…" } else { "Save models" } }
+                    button { r#type: "button", class: "button primary", onclick: save, disabled: saving(), if saving() { "Saving…" } else { "Save models" } }
                 }
             }
         }

@@ -582,7 +582,7 @@ pub fn classify(request: &ChatRequest) -> RequestClassification {
         && operation(&first, Intent::Unknown, None).is_none()
         && !contains_any(&first, ATTACHMENT_REFERENCES)
     {
-        lines.last().map(str::to_lowercase)
+        lines.next_back().map(str::to_lowercase)
             .filter(|line| line.trim_start().len() != strip_polite(line).len())
             .map(|line| unquoted_instruction(&line))
             .filter(|line| intent(line) != Intent::Unknown)

@@ -57,10 +57,8 @@ impl Drop for BackgroundListeners {
         let refresh = self.refresh.as_ref().unchecked_ref();
         let _ = window().remove_event_listener_with_callback("focus", refresh);
         let _ = document().remove_event_listener_with_callback("visibilitychange", refresh);
-        let _ = window().remove_event_listener_with_callback(
-            "pagehide",
-            self.leave.as_ref().unchecked_ref(),
-        );
+        let _ = window()
+            .remove_event_listener_with_callback("pagehide", self.leave.as_ref().unchecked_ref());
     }
 }
 
@@ -186,6 +184,28 @@ impl Store {
         (save, remove)
     }
 
+    /// Shared chats are merged by the gateway, so it has to be told which
+    /// exchanges were deleted here rather than never seen.
+    fn sync_body(&self, save: &[Conversation], remove: &[String]) -> serde_json::Value {
+        let inner = self.inner.borrow();
+        let mut removed_turns = serde_json::Map::new();
+        for item in save.iter().filter(|c| c.shared.is_some()) {
+            let Some(base) = inner.synced.get(&item.id) else {
+                continue;
+            };
+            let gone: Vec<&String> = base
+                .turns
+                .iter()
+                .filter(|t| !item.turns.iter().any(|k| k.id == t.id))
+                .map(|t| &t.id)
+                .collect();
+            if !gone.is_empty() {
+                removed_turns.insert(item.id.clone(), json!(gone));
+            }
+        }
+        json!({"save": save, "delete": remove, "removed_turns": removed_turns})
+    }
+
     pub async fn pull(&self) {
         if !self.account || self.inner.borrow().saving {
             return;
@@ -272,28 +292,10 @@ impl Store {
         if save.is_empty() && remove.is_empty() {
             return;
         }
-        let mut removed_turns = serde_json::Map::new();
-        {
-            let inner = self.inner.borrow();
-            for item in save.iter().filter(|c| c.shared.is_some()) {
-                let Some(base) = inner.synced.get(&item.id) else {
-                    continue;
-                };
-                let gone: Vec<&String> = base
-                    .turns
-                    .iter()
-                    .filter(|t| !item.turns.iter().any(|k| k.id == t.id))
-                    .map(|t| &t.id)
-                    .collect();
-                if !gone.is_empty() {
-                    removed_turns.insert(item.id.clone(), json!(gone));
-                }
-            }
-        }
         self.inner.borrow_mut().saving = true;
         let mut status = self.status;
         status.set(SyncStatus::Saving);
-        let body = json!({"save": save, "delete": remove, "removed_turns": removed_turns});
+        let body = self.sync_body(&save, &remove);
         let result = match api::post("/v1/veilgate/conversations/sync", &body).await {
             Ok(r) if r.ok() => Ok(()),
             Ok(r) => Err(r.error()),
@@ -398,7 +400,7 @@ impl Store {
             if save.is_empty() && remove.is_empty() {
                 return;
             }
-            let body = json!({"save": save, "delete": remove}).to_string();
+            let body = on_leave.sync_body(&save, &remove).to_string();
             if let Ok((request, _)) = api::build_request(
                 "POST",
                 "/v1/veilgate/conversations/sync",

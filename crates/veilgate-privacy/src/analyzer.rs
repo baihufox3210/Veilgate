@@ -69,7 +69,6 @@ pub fn parse_analysis(
         personal_data_values: reported_values,
         semantic_intent,
         usage,
-        ..analysis
     })
 }
 
