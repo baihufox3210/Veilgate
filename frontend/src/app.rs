@@ -473,6 +473,10 @@ pub fn App(
                 on_delete: move |ids| deletion.set(Some(Deletion::Conversations(ids))),
                 on_close: move |_| if phone { drawer_open.set(false) } else { sidebar_open.set(false) },
                 on_open_settings: move |_| { settings_page.set(Some(SettingsPage::General)); drawer_open.set(false); },
+                on_open_admin: is_admin.then(|| {
+                    let first = if user.is_some() { SettingsPage::Users } else { SettingsPage::Prompt };
+                    EventHandler::new(move |_| { settings_page.set(Some(first)); drawer_open.set(false); })
+                }),
             }
             div { class: "drawer-scrim", onclick: move |_| drawer_open.set(false), "aria-hidden": "true" }
 

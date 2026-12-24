@@ -57,7 +57,6 @@ fn day(seconds: Option<f64>) -> String {
 #[component]
 pub fn UsersPage(current_user_id: Option<String>) -> Element {
     let mut accounts = use_signal(|| None::<Vec<Account>>);
-    let mut allow_sign_up = use_signal(|| None::<bool>);
     let mut error = use_signal(String::new);
     let mut budgets = use_signal(std::collections::HashMap::<String, String>::new);
     let mut reset_for = use_signal(|| None::<(String, String, bool)>);
@@ -81,9 +80,6 @@ pub fn UsersPage(current_user_id: Option<String>) -> Element {
                             .collect(),
                     );
                     accounts.set(Some(list.data));
-                    if let Ok(s) = api::load::<Settings>("/v1/veilgate/settings").await {
-                        allow_sign_up.set(Some(s.allow_registration));
-                    }
                 }
                 Err(e) => error.set(e),
             }
@@ -114,40 +110,8 @@ pub fn UsersPage(current_user_id: Option<String>) -> Element {
         },
     );
 
-    let mut toggle_sign_up = move |allow: bool| {
-        allow_sign_up.set(Some(allow));
-        working.set("settings".into());
-        spawn(async move {
-            if let Err(e) = api::call(
-                "PUT",
-                "/v1/veilgate/settings",
-                Some(json!({"allow_registration": allow})),
-            )
-            .await
-            {
-                error.set(e);
-                allow_sign_up.set(Some(!allow));
-            }
-            working.set(String::new());
-        });
-    };
-
     rsx! {
         div { class: "settings-section first",
-            div { class: "section-head",
-                h3 { "Sign-up" }
-                if let Some(allow) = allow_sign_up() {
-                    label { class: "switch",
-                        input { r#type: "checkbox", checked: allow, disabled: working() == "settings", onchange: move |e| toggle_sign_up(e.checked()) }
-                        span { "aria-hidden": "true" }
-                        if allow { "Open" } else { "Closed" }
-                    }
-                }
-            }
-        }
-        SsoSection {}
-        div { class: "settings-section",
-            h3 { "Accounts" }
             p { "Past their monthly budget, a person only gets the local model." }
             if let Some((name, password, copied)) = reset_for() {
                 div { class: "created-key", role: "status",
@@ -276,6 +240,53 @@ fn to_form(sso: &Sso) -> SsoForm {
     }
 }
 
+/// Who can get in, and how.
+#[component]
+pub fn SignInPage() -> Element {
+    let mut allow_sign_up = use_signal(|| None::<bool>);
+    let mut error = use_signal(String::new);
+    let mut working = use_signal(|| false);
+
+    use_hook(move || {
+        spawn(async move {
+            match api::load::<Settings>("/v1/veilgate/settings").await {
+                Ok(s) => allow_sign_up.set(Some(s.allow_registration)),
+                Err(e) => error.set(e),
+            }
+        });
+    });
+    let mut toggle = move |allow: bool| {
+        allow_sign_up.set(Some(allow));
+        working.set(true);
+        error.set(String::new());
+        spawn(async move {
+            let body = json!({"allow_registration": allow});
+            if let Err(e) = api::call("PUT", "/v1/veilgate/settings", Some(body)).await {
+                error.set(e);
+                allow_sign_up.set(Some(!allow));
+            }
+            working.set(false);
+        });
+    };
+
+    rsx! {
+        div { class: "settings-section first",
+            div { class: "section-head",
+                h3 { "New accounts" }
+                if let Some(allow) = allow_sign_up() {
+                    label { class: "switch",
+                        input { r#type: "checkbox", checked: allow, disabled: working(), onchange: move |e| toggle(e.checked()) }
+                        span { "aria-hidden": "true" }
+                        if allow { "Anyone can sign up" } else { "Closed" }
+                    }
+                }
+            }
+            ErrorBox { message: error() }
+        }
+        SsoSection {}
+    }
+}
+
 #[component]
 fn SsoSection() -> Element {
     let mut saved = use_signal(|| None::<Sso>);
@@ -298,7 +309,7 @@ fn SsoSection() -> Element {
     });
 
     if !error().is_empty() {
-        return rsx! { div { class: "settings-section", h3 { "Single sign-on" } ErrorBox { message: error() } } };
+        return rsx! { div { class: "settings-section", h3 { "Single sign-on (OAuth)" } ErrorBox { message: error() } } };
     }
     let Some(current) = saved() else {
         return rsx! {};
@@ -377,7 +388,7 @@ fn SsoSection() -> Element {
     rsx! {
         div { class: "settings-section sso-section",
             div { class: "section-head",
-                h3 { "Single sign-on" }
+                h3 { "Single sign-on (OAuth)" }
                 label { class: "switch",
                     input { r#type: "checkbox", checked: f.enabled, onchange: move |e| { form.write().enabled = e.checked(); status.set(None); } }
                     span { "aria-hidden": "true" }

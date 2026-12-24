@@ -77,6 +77,8 @@ pub fn Sidebar(
     on_delete: EventHandler<Vec<String>>,
     on_close: EventHandler<()>,
     on_open_settings: EventHandler<()>,
+    /// Only for administrators.
+    on_open_admin: Option<EventHandler<()>>,
 ) -> Element {
     let store = use_context::<Store>();
     let phone = use_phone();
@@ -169,6 +171,9 @@ pub fn Sidebar(
                 button { r#type: "button", onclick: move |_| on_new.call(()), disabled: busy, title: "Ctrl or ⌘ + K", Icon { d: icons::NEW_CHAT } "New chat" }
                 if !phone {
                     button { r#type: "button", class: if in_overview { "active" }, "aria-current": if in_overview { "page" }, onclick: move |_| on_overview.call(()), Icon { d: icons::CHART } "Overview" }
+                }
+                if let Some(open) = on_open_admin {
+                    button { r#type: "button", onclick: move |_| open.call(()), Icon { d: icons::SERVER } "Admin" }
                 }
             }
             if !conversations.is_empty() {

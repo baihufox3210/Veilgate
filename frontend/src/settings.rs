@@ -13,7 +13,7 @@ use crate::privacy_page::PrivacyPage;
 use crate::theme::{self, Theme};
 use crate::tools_page::ToolsPage;
 use crate::types::SettingsPage;
-use crate::users_page::UsersPage;
+use crate::users_page::{SignInPage, UsersPage};
 use crate::util::{
     click_element, confirm, copy_text, download, format_with, object_url, revoke_object_url,
 };
@@ -548,6 +548,8 @@ fn page_icon(page: SettingsPage) -> &'static str {
         SettingsPage::General => icons::GEAR,
         SettingsPage::Account => icons::USER,
         SettingsPage::Users => icons::PEOPLE,
+        SettingsPage::SignIn => icons::SIGN_IN,
+        SettingsPage::Prompt => icons::EDIT,
         SettingsPage::Tools => icons::TOOL,
         SettingsPage::Models => icons::MODEL,
         SettingsPage::Privacy => icons::SHIELD,
@@ -576,43 +578,46 @@ pub fn Settings(
     let can_manage = user.as_ref().is_none_or(|u| u.is_admin);
 
     let phone = use_phone();
-    let mut pages = vec![SettingsPage::General];
+    let mut own = vec![SettingsPage::General];
     if user.is_some() {
-        pages.push(SettingsPage::Account);
+        own.push(SettingsPage::Account);
     }
-    // Running the gateway needs a computer screen.
-    if !phone {
-        pages.push(SettingsPage::Tools);
-        if can_manage {
-            if user.is_some() {
-                pages.push(SettingsPage::Users);
-            }
-            pages.extend([
-                SettingsPage::Models,
-                SettingsPage::Privacy,
-                SettingsPage::Keys,
-            ]);
+    own.push(SettingsPage::Tools);
+    let mut groups = vec![("Settings", own)];
+    if can_manage {
+        let mut admin = Vec::new();
+        if user.is_some() {
+            admin.extend([SettingsPage::Users, SettingsPage::SignIn]);
         }
+        admin.extend([
+            SettingsPage::Prompt,
+            SettingsPage::Models,
+            SettingsPage::Privacy,
+            SettingsPage::Keys,
+        ]);
+        groups.push(("Admin", admin));
     }
-    let current = if pages.contains(&page) {
+    let every: Vec<SettingsPage> = groups.iter().flat_map(|(_, pages)| pages.clone()).collect();
+    let current = if every.contains(&page) {
         page
     } else {
-        pages[0]
-    };
-
-    let pages = rsx! {
-        nav { class: "settings-nav", "aria-label": "Settings pages",
-            for item in pages {
-                button { r#type: "button", key: "{item.label()}", class: if current == item { "active" }, "aria-current": if current == item { "page" }, onclick: move |_| on_page_change.call(item), Icon { d: page_icon(item) } "{item.label()}" }
-            }
-        }
+        SettingsPage::General
     };
 
     rsx! {
         if !phone {
             aside { class: "sidebar settings-side",
                 button { r#type: "button", class: "settings-back", onclick: move |_| on_close.call(()), Icon { d: icons::BACK } "Back to chats" }
-                {pages.clone()}
+                nav { class: "settings-nav", "aria-label": "Settings pages",
+                    for (group, pages) in groups.clone() {
+                        section { key: "{group}", "aria-label": "{group}",
+                            h2 { "{group}" }
+                            for item in pages {
+                                button { r#type: "button", key: "{item.label()}", class: if current == item { "active" }, "aria-current": if current == item { "page" }, onclick: move |_| on_page_change.call(item), Icon { d: page_icon(item) } "{item.label()}" }
+                            }
+                        }
+                    }
+                }
             }
         }
         main { class: "main settings",
@@ -621,7 +626,14 @@ pub fn Settings(
                     h1 { class: "topbar-title", "Settings" }
                     button { r#type: "button", class: "icon-button", onclick: move |_| on_close.call(()), "aria-label": "Close settings", Icon { d: icons::CLOSE } }
                 }
-                {pages}
+                select { class: "settings-select", "aria-label": "Settings page",
+                    onchange: move |event| if let Some(item) = every.iter().find(|p| p.label() == event.value()) { on_page_change.call(*item); },
+                    for (group, pages) in groups {
+                        optgroup { key: "{group}", label: "{group}",
+                            for item in pages { option { key: "{item.label()}", value: item.label(), selected: current == item, "{item.label()}" } }
+                        }
+                    }
+                }
             }
             div { class: "settings-page", key: "{current.label()}",
                         if !phone { h1 { "{current.label()}" } }
@@ -636,8 +648,12 @@ pub fn Settings(
                             (SettingsPage::Account, Some(account)) => rsx! { AccountPage { user: account, cropping, saving, avatar_error, on_user_change, on_sign_out, on_delete_account, deleting_account, delete_error: delete_error.clone() } },
                             (SettingsPage::Tools, _) => rsx! { ToolsPage { can_share: can_manage } },
                             (SettingsPage::Users, _) => rsx! { UsersPage { current_user_id: user.as_ref().map(|u| u.id.clone()) } },
+                            (SettingsPage::SignIn, _) => rsx! { SignInPage {} },
+                            (SettingsPage::Prompt, _) => rsx! {
+                                PromptEditor { first: true, title: "For every chat", path: "/v1/veilgate/system-prompt", max_length: 8000, placeholder: "For example: You are the assistant of Acme Clinic. Answer in Traditional Chinese and never give a diagnosis." }
+                            },
+                            (SettingsPage::Models, _) if phone => rsx! { p { class: "settings-note", "Models are set up on a wider screen. Open this page on a computer, or make the window wider." } },
                             (SettingsPage::Models, _) => rsx! {
-                                PromptEditor { first: true, title: "System prompt", path: "/v1/veilgate/system-prompt", max_length: 8000, placeholder: "For example: You are the assistant of Acme Clinic. Answer in Traditional Chinese and never give a diagnosis." }
                                 ModelsPage { on_saved: move |_| on_models_saved.call(()) }
                                 PricingPage {}
                             },
