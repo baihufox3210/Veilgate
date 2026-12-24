@@ -127,10 +127,7 @@ fn unredactable_personal_data_is_refused_without_a_local_model() {
 
         let mut request = user("Explain the ticket.");
         request.provider_selection = veilgate_routing::Selection::Cloud;
-        let err = service
-            .chat(request, None, None)
-            .await
-            .unwrap_err();
+        let err = service.chat(request, None, None).await.unwrap_err();
 
         assert!(
             err.to_string().contains("could not be safely redacted"),

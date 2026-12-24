@@ -84,13 +84,9 @@ fn unavailable_providers_are_skipped() {
 #[test]
 fn conditions_and_labels() {
     let engine = RuleEngine::new(config());
-    let local = engine
-        .decide(&analysis(), Selection::Local, None)
-        .unwrap();
+    let local = engine.decide(&analysis(), Selection::Local, None).unwrap();
     assert_eq!(local.reason, "Local model selected manually.");
-    let cloud = engine
-        .decide(&analysis(), Selection::Cloud, None)
-        .unwrap();
+    let cloud = engine.decide(&analysis(), Selection::Cloud, None).unwrap();
     assert_eq!(cloud.reason, "Cloud model selected manually.");
     assert_eq!(
         engine

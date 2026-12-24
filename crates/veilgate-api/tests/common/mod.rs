@@ -153,9 +153,7 @@ impl FakeAnalyzer {
     }
 
     pub fn simple() -> Arc<Self> {
-        Self::new(RequestAnalysis {
-            ..analysis(false)
-        })
+        Self::new(RequestAnalysis { ..analysis(false) })
     }
 
     pub fn inputs(&self) -> Vec<String> {
@@ -245,11 +243,17 @@ pub async fn make_service(options: Options) -> Rig {
         use veilgate_config::routing::{MeasuredAuto, MeasuredRoute, config_from_settings};
         let mut routing = config_from_settings(&settings, cloud_provider.is_some());
         routing.measured_auto = Some(MeasuredAuto {
-            min_samples: 1, min_quality: 0.9, max_first_text_p95_ms: 500.0,
+            min_samples: 1,
+            min_quality: 0.9,
+            max_first_text_p95_ms: 500.0,
             profiles: vec![MeasuredRoute {
-                provider: "cloud".into(), model: settings.cloud_model.clone(),
-                intent: intent.into(), samples: 10, quality: 1.0,
-                generation_cost_usd: 0.01, first_text_p95_ms: 100.0,
+                provider: "cloud".into(),
+                model: settings.cloud_model.clone(),
+                intent: intent.into(),
+                samples: 10,
+                quality: 1.0,
+                generation_cost_usd: 0.01,
+                first_text_p95_ms: 100.0,
                 max_context_chars: 10_000,
             }],
         });

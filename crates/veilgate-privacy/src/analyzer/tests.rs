@@ -2,7 +2,8 @@ use serde_json::json;
 
 use super::*;
 
-const ANALYSIS: &str = r#"{"contains_personal_data": false, "personal_data_types": [], "personal_data_values": []}"#;
+const ANALYSIS: &str =
+    r#"{"contains_personal_data": false, "personal_data_types": [], "personal_data_values": []}"#;
 
 #[test]
 fn analyzer_marks_regex_detected_pii_even_when_model_misses_it() {

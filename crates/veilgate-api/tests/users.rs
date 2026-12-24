@@ -222,13 +222,20 @@ fn a_users_cloud_budget_keeps_them_local_once_spent() {
         let t = UsersEnv::new().await;
         t.patch(&t.bob_id, json!({"monthly_budget_usd": 0}), None)
             .await;
-        let response = t.env.chat(Some(&t.member), json!({"provider_selection": "cloud"})).await.json();
+        let response = t
+            .env
+            .chat(Some(&t.member), json!({"provider_selection": "cloud"}))
+            .await
+            .json();
         assert_eq!(response["provider"], "local");
         assert_eq!(response["routing"]["rule"], "user.budget");
         t.patch(&t.bob_id, json!({"monthly_budget_usd": null}), None)
             .await;
         assert_eq!(
-            t.env.chat(Some(&t.member), json!({"provider_selection": "cloud"})).await.json()["provider"],
+            t.env
+                .chat(Some(&t.member), json!({"provider_selection": "cloud"}))
+                .await
+                .json()["provider"],
             "cloud"
         );
     });

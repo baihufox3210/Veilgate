@@ -100,9 +100,12 @@ pub struct RequestClassification {
 
 impl RequestClassification {
     pub(super) fn apply_model_intent(&mut self, label: Option<&str>) {
-        self.model_intent = label
-            .and_then(|label| serde_json::from_value(Value::String(label.to_owned())).ok());
-        let Some(intent) = self.model_intent.filter(|intent| *intent != Intent::Unknown) else {
+        self.model_intent =
+            label.and_then(|label| serde_json::from_value(Value::String(label.to_owned())).ok());
+        let Some(intent) = self
+            .model_intent
+            .filter(|intent| *intent != Intent::Unknown)
+        else {
             return;
         };
         if self.intent != Intent::Unknown || self.context == Context::MissingReference {
@@ -120,7 +123,19 @@ impl RequestClassification {
 }
 
 const CONNECTORS: &[&str] = &[
-    "並且", "並", "然後", "接著", "再", "後", "，", "、", "；", " and then ", " then ", " and ", ", ",
+    "並且",
+    "並",
+    "然後",
+    "接著",
+    "再",
+    "後",
+    "，",
+    "、",
+    "；",
+    " and then ",
+    " then ",
+    " and ",
+    ", ",
     "; ",
 ];
 const EXPLICIT_CONNECTORS: &[&str] = &["；", "; "];
@@ -233,7 +248,15 @@ const READ_ONLY_ENGLISH: &[&str] = &[
 ];
 
 const READ_ONLY_CHINESE: &[&str] = &[
-    "查詢", "查看", "查一下", "上網查", "搜尋", "列出", "顯示", "找出", "檢查",
+    "查詢",
+    "查看",
+    "查一下",
+    "上網查",
+    "搜尋",
+    "列出",
+    "顯示",
+    "找出",
+    "檢查",
 ];
 
 const MUTATION_ENGLISH: &[&str] = &[
@@ -258,19 +281,40 @@ fn contains_any(text: &str, phrases: &[&str]) -> bool {
 
 fn strip_polite(mut text: &str) -> &str {
     loop {
-        text = text.trim_start_matches(|ch: char| ch.is_whitespace() || matches!(ch, '¿' | ',' | '，'));
-        let remainder = ["please", "could you", "can you", "would you", "por favor", "puedes"]
-            .iter()
-            .find_map(|prefix| {
-                text.strip_prefix(prefix).filter(|rest| {
-                    rest.starts_with(|ch: char| ch.is_whitespace() || matches!(ch, ',' | '，'))
-                })
+        text = text
+            .trim_start_matches(|ch: char| ch.is_whitespace() || matches!(ch, '¿' | ',' | '，'));
+        let remainder = [
+            "please",
+            "could you",
+            "can you",
+            "would you",
+            "por favor",
+            "puedes",
+        ]
+        .iter()
+        .find_map(|prefix| {
+            text.strip_prefix(prefix).filter(|rest| {
+                rest.starts_with(|ch: char| ch.is_whitespace() || matches!(ch, ',' | '，'))
             })
-            .or_else(|| {
-                ["你可以幫我", "能不能幫我", "可以幫我", "請幫我", "你可以", "能不能", "幫我", "請問", "请帮我", "请问", "請", "请"]
-                    .iter()
-                    .find_map(|prefix| text.strip_prefix(prefix))
-            });
+        })
+        .or_else(|| {
+            [
+                "你可以幫我",
+                "能不能幫我",
+                "可以幫我",
+                "請幫我",
+                "你可以",
+                "能不能",
+                "幫我",
+                "請問",
+                "请帮我",
+                "请问",
+                "請",
+                "请",
+            ]
+            .iter()
+            .find_map(|prefix| text.strip_prefix(prefix))
+        });
         match remainder {
             Some(rest) => text = rest,
             None => return text,
@@ -313,16 +357,26 @@ fn intent(text: &str) -> Intent {
         return Intent::Explain;
     }
     let text = strip_polite(text);
-    if text.starts_with(['把', '將', '将']) && contains_any(text, &["整理成", "整理為", "整理为"]) {
+    if text.starts_with(['把', '將', '将']) && contains_any(text, &["整理成", "整理為", "整理为"])
+    {
         return Intent::Summarize;
     }
     for (kind, english, chinese) in [
         (
             Intent::Summarize,
-            &["summarize", "summarise", "write a summary", "haz un resumen"][..],
+            &[
+                "summarize",
+                "summarise",
+                "write a summary",
+                "haz un resumen",
+            ][..],
             &["摘要", "總結", "总结", "整理重點", "整理重点", "整理成"][..],
         ),
-        (Intent::Translate, &["translate", "traduce", "traducir"][..], &["翻譯", "翻译", "譯成", "翻成"][..]),
+        (
+            Intent::Translate,
+            &["translate", "traduce", "traducir"][..],
+            &["翻譯", "翻译", "譯成", "翻成"][..],
+        ),
         (
             Intent::Rewrite,
             &["rewrite", "rephrase", "proofread"][..],
@@ -340,19 +394,50 @@ fn intent(text: &str) -> Intent {
         ),
         (
             Intent::Compare,
-            &["compare", "what is the difference between", "compara", "cuál es la diferencia"][..],
+            &[
+                "compare",
+                "what is the difference between",
+                "compara",
+                "cuál es la diferencia",
+            ][..],
             &["比較", "比较", "對比", "对比"][..],
         ),
         (
             Intent::Explain,
-            &["explain", "what is", "what are", "why", "how does", "how do", "explica",
-              "explícame", "qué es", "qué son", "por qué", "cómo funciona"][..],
-            &["解釋", "解释", "說明", "说明", "什麼是", "什么是", "甚麼是", "何謂", "為什麼", "为什么", "為何"][..],
+            &[
+                "explain",
+                "what is",
+                "what are",
+                "why",
+                "how does",
+                "how do",
+                "explica",
+                "explícame",
+                "qué es",
+                "qué son",
+                "por qué",
+                "cómo funciona",
+            ][..],
+            &[
+                "解釋",
+                "解释",
+                "說明",
+                "说明",
+                "什麼是",
+                "什么是",
+                "甚麼是",
+                "何謂",
+                "為什麼",
+                "为什么",
+                "為何",
+            ][..],
         ),
         (
             Intent::Create,
-            &["write", "draft", "design", "compose", "generate", "escribe", "redacta",
-              "diseña", "genera"][..],
+            &[
+                "write", "draft", "design", "compose", "generate", "escribe", "redacta", "diseña",
+                "genera",
+            ][..],
             &["撰寫", "草擬", "設計", "生成", "寫一"][..],
         ),
     ] {
@@ -397,9 +482,10 @@ fn operation(instruction: &str, intent: Intent, anchor: Option<Anchor>) -> Optio
 fn unquoted_instruction(text: &str) -> String {
     let mut result = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some((start, open)) = rest.char_indices().find(|(_, ch)| {
-        matches!(ch, '"' | '`' | '「' | '『' | '“')
-    }) {
+    while let Some((start, open)) = rest
+        .char_indices()
+        .find(|(_, ch)| matches!(ch, '"' | '`' | '「' | '『' | '“'))
+    {
         let close = match open {
             '「' => '」',
             '『' => '』',
@@ -426,15 +512,21 @@ fn attachment_reference(
     if !contains_any(instruction, ATTACHMENT_REFERENCES) {
         return None;
     }
-    let inline = text.lines().filter(|line| !line.trim().is_empty()).nth(1).is_some()
-        || instruction.match_indices([':', '：']).any(|(index, separator)| {
-            let before = &instruction[..index];
-            let after = &instruction[index + separator.len()..];
-            let numeric = separator == ":"
-                && before.as_bytes().last().is_some_and(u8::is_ascii_digit)
-                && after.as_bytes().first().is_some_and(u8::is_ascii_digit);
-            !numeric && !after.trim().is_empty()
-        });
+    let inline = text
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .nth(1)
+        .is_some()
+        || instruction
+            .match_indices([':', '：'])
+            .any(|(index, separator)| {
+                let before = &instruction[..index];
+                let after = &instruction[index + separator.len()..];
+                let numeric = separator == ":"
+                    && before.as_bytes().last().is_some_and(u8::is_ascii_digit)
+                    && after.as_bytes().first().is_some_and(u8::is_ascii_digit);
+                !numeric && !after.trim().is_empty()
+            });
     Some(if attached {
         AttachmentReference::Attached
     } else if inline {
@@ -486,7 +578,8 @@ fn is_continuation(text: &str) -> bool {
 fn anchor(instruction: &str) -> Option<Anchor> {
     if is_continuation(instruction) {
         Some(Anchor::Continuation)
-    } else if contains_any(instruction, ANSWER_REFERENCES) || numbered_answer_revision(instruction) {
+    } else if contains_any(instruction, ANSWER_REFERENCES) || numbered_answer_revision(instruction)
+    {
         Some(Anchor::Answer)
     } else if contains_any(instruction, USER_REFERENCES) {
         Some(Anchor::UserMessage)
@@ -501,14 +594,28 @@ fn anchor(instruction: &str) -> Option<Anchor> {
 }
 
 fn numbered_answer_revision(instruction: &str) -> bool {
-    strip_polite(instruction).strip_prefix('第').is_some_and(|tail| {
-        let item = tail.trim_start_matches(|ch: char| {
-            ch.is_ascii_digit() || "一二三四五六七八九十".contains(ch)
-        });
-        item.len() < tail.len()
-            && item.starts_with(['點', '点', '項', '项', '段', '步'])
-            && contains_any(item, &["再講", "再讲", "再說", "再说", "再解釋", "再解释", "詳細一點", "详细一点"])
-    })
+    strip_polite(instruction)
+        .strip_prefix('第')
+        .is_some_and(|tail| {
+            let item = tail.trim_start_matches(|ch: char| {
+                ch.is_ascii_digit() || "一二三四五六七八九十".contains(ch)
+            });
+            item.len() < tail.len()
+                && item.starts_with(['點', '点', '項', '项', '段', '步'])
+                && contains_any(
+                    item,
+                    &[
+                        "再講",
+                        "再讲",
+                        "再說",
+                        "再说",
+                        "再解釋",
+                        "再解释",
+                        "詳細一點",
+                        "详细一点",
+                    ],
+                )
+        })
 }
 
 fn context(
@@ -582,7 +689,9 @@ pub fn classify(request: &ChatRequest) -> RequestClassification {
         && operation(&first, Intent::Unknown, None).is_none()
         && !contains_any(&first, ATTACHMENT_REFERENCES)
     {
-        lines.next_back().map(str::to_lowercase)
+        lines
+            .next_back()
+            .map(str::to_lowercase)
             .filter(|line| line.trim_start().len() != strip_polite(line).len())
             .map(|line| unquoted_instruction(&line))
             .filter(|line| intent(line) != Intent::Unknown)
@@ -592,8 +701,8 @@ pub fn classify(request: &ChatRequest) -> RequestClassification {
     };
     let intent = intent(&instruction);
     let secondary_intents = secondary_intents(&instruction, intent);
-    let anchor = anchor(&instruction)
-        .or(first_anchor.filter(|anchor| *anchor == Anchor::WholeConversation));
+    let anchor =
+        anchor(&instruction).or(first_anchor.filter(|anchor| *anchor == Anchor::WholeConversation));
     let (mut context, reference_turn_index) = context(anchor, history, request.trusted_messages);
     let operation = operation(&instruction, intent, anchor);
     let mut requirements = Vec::new();
@@ -880,14 +989,18 @@ mod tests {
             ChatMessage::text("user", "Example input from the server."),
             ChatMessage::text("assistant", "Example output from the server."),
             ChatMessage::text("assistant", " "),
-            ChatMessage::text("user", "Summarize the full conversation.\n\nUser: Billing was resolved."),
+            ChatMessage::text(
+                "user",
+                "Summarize the full conversation.\n\nUser: Billing was resolved.",
+            ),
         ]);
         request.trusted_messages = 2;
         let classification = classify(&request);
         assert_eq!(classification.context, Context::Standalone);
         assert_eq!(classification.reference_turn_index, None);
 
-        request.messages[2] = ChatMessage::text("assistant", "The customer's billing issue is resolved.");
+        request.messages[2] =
+            ChatMessage::text("assistant", "The customer's billing issue is resolved.");
         let classification = classify(&request);
         assert_eq!(classification.context, Context::PriorConversation);
         assert_eq!(classification.reference_turn_index, Some(2));

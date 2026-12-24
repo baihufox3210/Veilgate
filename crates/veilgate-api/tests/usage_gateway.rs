@@ -60,14 +60,14 @@ fn local_answers_save_against_the_cloud_baseline() {
             "usage": {"prompt_tokens": 0, "completion_tokens": 1_000_000, "total_tokens": 0},
         }));
         let routing = RoutingConfig::from_value(json!({
-            "providers": [
-                {"name": "ollama", "locality": "local", "models": [{"id": "qwen"}]},
-                {"name": "gemini", "locality": "cloud", "api_key": "k",
-                 "models": [{"id": "flash", "output_cost_per_million": 2.5}, {"id": "pro"}]},
-            ],
-            "defaults": {"local": {"provider": "ollama"}, "cloud": {"provider": "gemini"}},
-            "analysis": {"provider": "ollama"},
-            }))
+        "providers": [
+            {"name": "ollama", "locality": "local", "models": [{"id": "qwen"}]},
+            {"name": "gemini", "locality": "cloud", "api_key": "k",
+             "models": [{"id": "flash", "output_cost_per_million": 2.5}, {"id": "pro"}]},
+        ],
+        "defaults": {"local": {"provider": "ollama"}, "cloud": {"provider": "gemini"}},
+        "analysis": {"provider": "ollama"},
+        }))
         .unwrap();
         let mut providers: HashMap<String, Arc<dyn Provider>> = HashMap::new();
         providers.insert("ollama".into(), local.clone());
@@ -151,12 +151,17 @@ fn cost_export_marks_unknown_prices_as_incomparable() {
         let chat = env.chat(None, json!({})).await.json();
         let export = env.get("/v1/veilgate/requests?limit=5&format=csv").await;
         assert_eq!(export.code(), 200);
-        assert_eq!(export.header("content-type"), Some("text/csv; charset=utf-8"));
+        assert_eq!(
+            export.header("content-type"),
+            Some("text/csv; charset=utf-8")
+        );
         let csv = export.text();
         let mut lines = csv.lines();
         assert_eq!(
             lines.next(),
-            Some("id,status,provider,model,prompt_tokens,completion_tokens,cost_usd,price_source,baseline_cost_usd,baseline_model,baseline_source,comparable")
+            Some(
+                "id,status,provider,model,prompt_tokens,completion_tokens,cost_usd,price_source,baseline_cost_usd,baseline_model,baseline_source,comparable"
+            )
         );
         let row = lines.next().unwrap();
         assert!(row.starts_with(chat["id"].as_str().unwrap()), "{row}");

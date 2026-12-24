@@ -8,11 +8,14 @@ use veilgate_core::usage::TokenUsage;
 use veilgate_privacy::rules::rule_analysis;
 use veilgate_privacy::schemas::RequestAnalysis;
 
-use crate::analyzer::IntentInput;
 use super::helpers::{
-    ANALYSIS_BATCH_SEPARATOR, analysis_texts, dedup, merge, message_texts, share_of_batch, user_texts,
+    ANALYSIS_BATCH_SEPARATOR, analysis_texts, dedup, merge, message_texts, share_of_batch,
+    user_texts,
 };
-use super::{ChatRequest, Context, GatewayService, Intent, RequestClassification, classify, locked};
+use super::{
+    ChatRequest, Context, GatewayService, Intent, RequestClassification, classify, locked,
+};
+use crate::analyzer::IntentInput;
 
 const OPTIONAL_INTENT_TIMEOUT: Duration = Duration::from_secs(5);
 const HISTORY_TURNS: usize = 4;
@@ -32,24 +35,40 @@ fn bounded_text(text: String, limit: usize) -> String {
 }
 
 fn intent_input(request: &ChatRequest, classification: &RequestClassification) -> IntentInput {
-    let turns: Vec<_> = request.messages.iter().enumerate()
+    let turns: Vec<_> = request
+        .messages
+        .iter()
+        .enumerate()
         .filter(|(_, message)| matches!(message.role.as_str(), "user" | "assistant"))
         .collect();
-    let Some(latest) = turns.iter().rposition(|(_, message)| message.role == "user") else {
-        return IntentInput { current: String::new(), history: Vec::new() };
+    let Some(latest) = turns
+        .iter()
+        .rposition(|(_, message)| message.role == "user")
+    else {
+        return IntentInput {
+            current: String::new(),
+            history: Vec::new(),
+        };
     };
-    let mut history: Vec<_> = turns[..latest].iter().enumerate()
+    let mut history: Vec<_> = turns[..latest]
+        .iter()
+        .enumerate()
         .filter(|(_, (index, _))| *index >= request.trusted_messages)
         .rev()
         .filter_map(|(turn, (_, message))| {
             let text = message_texts(std::slice::from_ref(*message)).join("\n");
             (!text.trim().is_empty()).then(|| {
-                (turn, ChatMessage::text(&message.role, &bounded_text(text, HISTORY_TURN_CHARS)))
+                (
+                    turn,
+                    ChatMessage::text(&message.role, &bounded_text(text, HISTORY_TURN_CHARS)),
+                )
             })
         })
         .take(HISTORY_TURNS)
         .collect();
-    if let Some(reference) = classification.reference_turn_index.filter(|turn| *turn < latest)
+    if let Some(reference) = classification
+        .reference_turn_index
+        .filter(|turn| *turn < latest)
         && !history.iter().any(|(turn, _)| *turn == reference)
     {
         let (index, message) = turns[reference];
@@ -58,14 +77,18 @@ fn intent_input(request: &ChatRequest, classification: &RequestClassification) -
             if history.len() == HISTORY_TURNS {
                 history.pop();
             }
-            history.push((reference, ChatMessage::text(
-                &message.role, &bounded_text(text, HISTORY_TURN_CHARS),
-            )));
+            history.push((
+                reference,
+                ChatMessage::text(&message.role, &bounded_text(text, HISTORY_TURN_CHARS)),
+            ));
         }
     }
     history.reverse();
     IntentInput {
-        current: bounded_text(message_texts(std::slice::from_ref(turns[latest].1)).join("\n"), CURRENT_TURN_CHARS),
+        current: bounded_text(
+            message_texts(std::slice::from_ref(turns[latest].1)).join("\n"),
+            CURRENT_TURN_CHARS,
+        ),
         history: history.into_iter().map(|(_, message)| message).collect(),
     }
 }
@@ -96,7 +119,8 @@ impl GatewayService {
         request: &ChatRequest,
         _user_input: &str,
     ) -> Result<(RequestAnalysis, f64, &'static str), GatewayError> {
-        self.analyze_classified(request, &classify::classify(request)).await
+        self.analyze_classified(request, &classify::classify(request))
+            .await
     }
 
     pub(super) async fn analyze_classified(
@@ -119,11 +143,13 @@ impl GatewayService {
             && classification.context != Context::MissingReference
             && (classification.intent == Intent::Unknown || mode == AnalysisMode::Llm))
             .then(|| intent_input(request, classification));
-        let semantic_cache_key = semantic_input.as_ref().map(|input| {
-            format!("semantic-intent:v2\0{}", serde_json::json!([latest, input]))
-        });
+        let semantic_cache_key = semantic_input
+            .as_ref()
+            .map(|input| format!("semantic-intent:v2\0{}", serde_json::json!([latest, input])));
         let rules_only = mode == AnalysisMode::Rules
-            || (mode == AnalysisMode::Hybrid && !use_evidence && request.model.is_none()
+            || (mode == AnalysisMode::Hybrid
+                && !use_evidence
+                && request.model.is_none()
                 && (engine.defaults.cloud.is_none()
                     || request.provider_selection == veilgate_routing::Selection::Local));
         if rules_only {
@@ -135,8 +161,12 @@ impl GatewayService {
                     (Some(cached), "cache")
                 } else {
                     let observed = tokio::time::timeout(
-                        OPTIONAL_INTENT_TIMEOUT, self.analyzer.analyze_with_intent(&latest, input),
-                    ).await.ok().and_then(Result::ok);
+                        OPTIONAL_INTENT_TIMEOUT,
+                        self.analyzer.analyze_with_intent(&latest, input),
+                    )
+                    .await
+                    .ok()
+                    .and_then(Result::ok);
                     if let Some(observed) = &observed {
                         self.cache_latest_analysis(&latest, Some(key), observed);
                     }
@@ -238,7 +268,12 @@ impl GatewayService {
         Ok((analysis, ms(started), source))
     }
 
-    fn cache_latest_analysis(&self, latest: &str, semantic_key: Option<&str>, analysis: &RequestAnalysis) {
+    fn cache_latest_analysis(
+        &self,
+        latest: &str,
+        semantic_key: Option<&str>,
+        analysis: &RequestAnalysis,
+    ) {
         let mut cache = locked(&self.analysis_cache);
         cache.put(semantic_key.unwrap_or(latest), analysis.clone());
         if semantic_key.is_some()

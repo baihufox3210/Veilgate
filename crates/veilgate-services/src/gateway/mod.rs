@@ -41,8 +41,8 @@ use crate::analyzer::Analyzer;
 use crate::pricing::{Price, PriceBook};
 
 pub use classify::{
-    AttachmentReference, CandidateAssessment, CandidateStatus, Context, Disposition, Intent, IntentSource, Operation, RequestClassification,
-    Requirement, classify as classify_request,
+    AttachmentReference, CandidateAssessment, CandidateStatus, Context, Disposition, Intent,
+    IntentSource, Operation, RequestClassification, Requirement, classify as classify_request,
 };
 pub use helpers::{ANALYSIS_BATCH_SEPARATOR, message_texts, user_texts};
 pub use types::{
@@ -240,10 +240,7 @@ impl GatewayService {
         let (routing, providers) = match routing {
             Some(routing) => (routing, providers.unwrap_or_default()),
             None => {
-                let routing = config_from_settings(
-                    &settings,
-                    cloud_provider.is_some(),
-                );
+                let routing = config_from_settings(&settings, cloud_provider.is_some());
                 let mut map: HashMap<String, Arc<dyn Provider>> = HashMap::new();
                 map.insert("local".into(), local_provider);
                 if let Some(cloud) = cloud_provider {
@@ -1057,7 +1054,11 @@ impl GatewayService {
             };
         }
         let route = measured::select(
-            &self.engine, request, classification, route, self.cloud_allowed(analysis),
+            &self.engine,
+            request,
+            classification,
+            route,
+            self.cloud_allowed(analysis),
         );
         let provider = self.provider_for(&route)?;
         let mut vault = RedactionVault::new(
@@ -1077,7 +1078,12 @@ impl GatewayService {
 
     fn cloud_allowed(&self, analysis: &RequestAnalysis) -> bool {
         redactable(analysis)
-            && !self.engine.config().privacy.never_cloud.iter()
+            && !self
+                .engine
+                .config()
+                .privacy
+                .never_cloud
+                .iter()
                 .any(|kind| analysis.personal_data_types.contains(kind))
     }
 

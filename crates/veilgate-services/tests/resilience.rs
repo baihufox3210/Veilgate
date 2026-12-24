@@ -87,12 +87,14 @@ fn fallback_is_reported_as_an_event() {
             ..Options::default()
         })
         .await;
-        let events: Vec<GatewayEvent> =
-            collect(&rig.service, selected_request(Selection::Auto, "Explain this."))
-                .await
-                .into_iter()
-                .map(|e| e.unwrap())
-                .collect();
+        let events: Vec<GatewayEvent> = collect(
+            &rig.service,
+            selected_request(Selection::Auto, "Explain this."),
+        )
+        .await
+        .into_iter()
+        .map(|e| e.unwrap())
+        .collect();
         let types: Vec<&str> = events.iter().map(|e| e.kind.as_str()).collect();
         let fallback = types.iter().position(|t| *t == "fallback").unwrap();
         assert!(fallback < types.iter().position(|t| *t == "delta").unwrap());
@@ -134,7 +136,11 @@ fn rejected_requests_do_not_fall_back() {
         .await;
         let error = rig
             .service
-            .chat(selected_request(Selection::Auto, "Explain this."), None, None)
+            .chat(
+                selected_request(Selection::Auto, "Explain this."),
+                None,
+                None,
+            )
             .await
             .unwrap_err();
         assert!(
@@ -156,7 +162,11 @@ fn fallback_to_local_can_be_disabled() {
         .await;
         let error = rig
             .service
-            .chat(selected_request(Selection::Auto, "Explain this."), None, None)
+            .chat(
+                selected_request(Selection::Auto, "Explain this."),
+                None,
+                None,
+            )
             .await
             .unwrap_err();
         assert!(matches!(error, GatewayError::ProviderOutage { .. }));
@@ -171,9 +181,13 @@ fn unmatched_local_failure_does_not_send_the_request_to_cloud() {
             local: Some(FakeProvider::failing(connection_error())),
             measured_intent: Some("explain"),
             ..Options::default()
-        }).await;
-        let error = rig.service.chat(selected_request(Selection::Auto, "hello"), None, None)
-            .await.unwrap_err();
+        })
+        .await;
+        let error = rig
+            .service
+            .chat(selected_request(Selection::Auto, "hello"), None, None)
+            .await
+            .unwrap_err();
         assert!(matches!(error, GatewayError::ProviderOutage { .. }));
         assert!(rig.cloud.calls().is_empty());
     });
@@ -191,7 +205,11 @@ fn open_circuit_skips_the_provider_entirely() {
         .await;
         for _ in 0..3 {
             rig.service
-                .chat(selected_request(Selection::Auto, "Explain this."), None, None)
+                .chat(
+                    selected_request(Selection::Auto, "Explain this."),
+                    None,
+                    None,
+                )
                 .await
                 .unwrap();
         }
@@ -247,7 +265,11 @@ fn no_fallback_after_text_reached_the_client() {
             ..Options::default()
         })
         .await;
-        let items = collect(&rig.service, selected_request(Selection::Auto, "Explain this.")).await;
+        let items = collect(
+            &rig.service,
+            selected_request(Selection::Auto, "Explain this."),
+        )
+        .await;
         let error = items.into_iter().find_map(|i| i.err()).expect("an error");
         assert!(matches!(error, GatewayError::ProviderOutage { .. }));
         assert!(rig.local.calls().is_empty());
@@ -271,12 +293,14 @@ fn text_held_back_by_the_output_guard_is_dropped_on_fallback() {
             ..Options::default()
         })
         .await;
-        let events: Vec<GatewayEvent> =
-            collect(&rig.service, selected_request(Selection::Auto, "Explain this."))
-                .await
-                .into_iter()
-                .map(|e| e.unwrap())
-                .collect();
+        let events: Vec<GatewayEvent> = collect(
+            &rig.service,
+            selected_request(Selection::Auto, "Explain this."),
+        )
+        .await
+        .into_iter()
+        .map(|e| e.unwrap())
+        .collect();
         let deltas: String = events
             .iter()
             .filter(|e| e.kind == "delta")

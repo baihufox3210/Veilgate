@@ -50,7 +50,12 @@ fn the_default_system_prompt_names_the_assistant_kiri() {
         let env = Env::new().await;
         let alice = env.token("alice").await;
 
-        assert_eq!(env.chat(Some(&alice), json!({"provider_selection": "cloud"})).await.code(), 200);
+        assert_eq!(
+            env.chat(Some(&alice), json!({"provider_selection": "cloud"}))
+                .await
+                .code(),
+            200
+        );
         assert_eq!(
             last_cloud_messages(&env),
             json!([{"role": "system", "content": DEFAULT_SYSTEM_PROMPT}, question()])
@@ -66,7 +71,12 @@ fn the_default_system_prompt_names_the_assistant_kiri() {
 
         env.user_put("/v1/veilgate/system-prompt", &alice, json!({"text": ""}))
             .await;
-        assert_eq!(env.chat(Some(&alice), json!({"provider_selection": "cloud"})).await.code(), 200);
+        assert_eq!(
+            env.chat(Some(&alice), json!({"provider_selection": "cloud"}))
+                .await
+                .code(),
+            200
+        );
         assert_eq!(last_cloud_messages(&env), json!([question()]));
     });
 }
@@ -102,7 +112,12 @@ fn prompts_stack_in_order_as_one_system_message() {
             ])
         );
 
-        assert_eq!(env.chat(Some(&bob), json!({"provider_selection": "cloud"})).await.code(), 200);
+        assert_eq!(
+            env.chat(Some(&bob), json!({"provider_selection": "cloud"}))
+                .await
+                .code(),
+            200
+        );
         assert_eq!(
             last_cloud_messages(&env),
             json!([{"role": "system", "content": SYSTEM_PROMPT}, question()])
@@ -152,7 +167,12 @@ fn personal_data_in_instructions_is_redacted_like_any_text() {
         )
         .await;
 
-        assert_eq!(env.chat(Some(&alice), json!({"provider_selection": "cloud"})).await.code(), 200);
+        assert_eq!(
+            env.chat(Some(&alice), json!({"provider_selection": "cloud"}))
+                .await
+                .code(),
+            200
+        );
         let sent = system(&env);
         assert!(
             !sent.contains("alex@example.com") && sent.contains("[EMAIL_1]"),
@@ -303,9 +323,12 @@ fn words_the_system_prompt_uses_are_not_taken_for_names_in_history() {
         ]);
 
         assert_eq!(
-            env.chat(Some(&alice), json!({"provider_selection": "cloud", "messages": history}))
-                .await
-                .code(),
+            env.chat(
+                Some(&alice),
+                json!({"provider_selection": "cloud", "messages": history})
+            )
+            .await
+            .code(),
             200
         );
 

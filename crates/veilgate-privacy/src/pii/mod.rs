@@ -236,7 +236,8 @@ pub fn matched_custom_types<'a>(
     let Some(finder) = finder else {
         return HashSet::new();
     };
-    texts.into_iter()
+    texts
+        .into_iter()
         .flat_map(|text| finder(text))
         .filter_map(|matched| selected.contains(&matched.kind).then_some(matched.kind))
         .collect()

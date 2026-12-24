@@ -38,11 +38,14 @@ pub fn parse_analysis(
         status_code: None,
     };
     let mut payload = payload.ok_or_else(invalid)?;
-    let semantic_intent = payload.remove("semantic_intent")
-        .and_then(|value| value.as_str().filter(|label| label.len() <= 16).map(str::to_owned));
+    let semantic_intent = payload.remove("semantic_intent").and_then(|value| {
+        value
+            .as_str()
+            .filter(|label| label.len() <= 16)
+            .map(str::to_owned)
+    });
     let analysis: RequestAnalysis =
-        serde_json::from_value(Value::Object(payload))
-            .map_err(|_| invalid())?;
+        serde_json::from_value(Value::Object(payload)).map_err(|_| invalid())?;
 
     let detected_types = detect_personal_data(user_input);
     let mut reported_values: Vec<String> = Vec::new();

@@ -139,7 +139,16 @@ impl Validate for ModelsUpdate {
             Some(_) => checks.fail("extra", "Input should be a valid list"),
         }
         for name in map.keys() {
-            if !matches!(name.as_str(), "local" | "cloud" | "cloud_enabled" | "analysis_mode" | "show_thinking" | "extra" | "order") {
+            if !matches!(
+                name.as_str(),
+                "local"
+                    | "cloud"
+                    | "cloud_enabled"
+                    | "analysis_mode"
+                    | "show_thinking"
+                    | "extra"
+                    | "order"
+            ) {
                 checks.fail(name, "Unknown model setting");
             }
         }

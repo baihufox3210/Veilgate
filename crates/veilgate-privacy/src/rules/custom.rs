@@ -177,7 +177,9 @@ pub fn rules_finder(rules: &[CustomRule]) -> Result<Finder, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pii::{FindOptions, find_personal_data, matched_custom_types, set_custom_finder, testing};
+    use crate::pii::{
+        FindOptions, find_personal_data, matched_custom_types, set_custom_finder, testing,
+    };
 
     fn rule(name: &str, kind: RuleKind, pattern: &str) -> CustomRule {
         CustomRule {
@@ -210,7 +212,11 @@ mod tests {
     #[test]
     fn routing_preserves_custom_types_that_overlap_builtin_masking_spans() {
         let _guard = testing::lock();
-        let mut selected = rule("Restricted Contact", RuleKind::Keyword, "support@example.com");
+        let mut selected = rule(
+            "Restricted Contact",
+            RuleKind::Keyword,
+            "support@example.com",
+        );
         selected.keep_local = true;
         let kind = selected.kind_name();
         let finder = rules_finder(&[selected.validated().unwrap()]).unwrap();
