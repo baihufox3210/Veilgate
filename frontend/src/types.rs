@@ -39,6 +39,13 @@ impl Provider {
             Provider::Cloud => "cloud",
         }
     }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Provider::Local => "Local",
+            Provider::Cloud => "Cloud",
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
@@ -69,6 +76,41 @@ pub struct PrivacyView {
     pub masked: Vec<Redaction>,
 }
 
+/// A model that was asked and did not answer.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+pub struct FailedModel {
+    #[serde(default)]
+    pub provider: String,
+    #[serde(default)]
+    pub model: String,
+}
+
+impl FailedModel {
+    pub fn side(&self) -> Provider {
+        Provider::from_name(&self.provider)
+    }
+
+    /// Answers from before there were several models only say which side.
+    pub fn name(&self) -> &str {
+        if self.model.is_empty() {
+            self.side().label()
+        } else {
+            &self.model
+        }
+    }
+}
+
+/// `flash could not answer`, `flash and pro could not answer`.
+pub fn no_response(failed: &[FailedModel]) -> Option<String> {
+    let names: Vec<&str> = failed.iter().map(FailedModel::name).collect();
+    let (last, others) = names.split_last()?;
+    Some(if others.is_empty() {
+        format!("{last} could not answer")
+    } else {
+        format!("{} and {last} could not answer", others.join(", "))
+    })
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct Routing {
     #[serde(default)]
@@ -83,6 +125,8 @@ pub struct Routing {
     pub analysis_source: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fallback_from: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failed_models: Vec<FailedModel>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -93,6 +137,18 @@ pub struct Routing {
     pub output_findings: Option<Vec<String>>,
     #[serde(default, skip_serializing)]
     pub redactions: Option<Vec<Redaction>>,
+}
+
+impl Routing {
+    pub fn failed(&self) -> Vec<FailedModel> {
+        match &self.fallback_from {
+            Some(side) if self.failed_models.is_empty() => vec![FailedModel {
+                provider: side.clone(),
+                model: String::new(),
+            }],
+            _ => self.failed_models.clone(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
@@ -371,7 +427,8 @@ pub struct RouteInfo {
     pub reason: String,
     pub pii: Option<PiiState>,
     pub analysis_source: Option<String>,
-    pub fallback_from: Option<Provider>,
+    /// The models that were asked before, in that order.
+    pub failed: Vec<FailedModel>,
     pub injection_signals: Vec<String>,
 }
 
@@ -384,7 +441,7 @@ impl RouteInfo {
             reason: routing.reason.clone(),
             pii: Some(PiiState::from_result(result)),
             analysis_source: routing.analysis_source.clone(),
-            fallback_from: routing.fallback_from.as_deref().map(Provider::from_name),
+            failed: routing.failed(),
             injection_signals: routing.injection_signals.clone().unwrap_or_default(),
         }
     }
@@ -474,6 +531,25 @@ mod tests {
         let after = before.without_turns(&["b".into(), "e".into()]);
         assert_eq!(left(&after), ["a", "c", "d"]);
         assert_eq!(after.memory, None);
+    }
+
+    #[test]
+    fn models_that_did_not_respond_are_named() {
+        let routing = |value| serde_json::from_value::<Routing>(value).unwrap();
+        let new = routing(
+            serde_json::json!({"fallback_from": "cloud", "failed_models": [
+                {"provider": "cloud", "provider_name": "a", "model": "flash"},
+                {"provider": "cloud", "provider_name": "b", "model": "pro"},
+            ]}),
+        );
+        let text = |routing: &Routing| no_response(&routing.failed());
+        assert_eq!(
+            text(&new).as_deref(),
+            Some("flash and pro could not answer")
+        );
+        let old = routing(serde_json::json!({"fallback_from": "cloud"}));
+        assert_eq!(text(&old).as_deref(), Some("Cloud could not answer"));
+        assert_eq!(text(&Routing::default()), None);
     }
 
     #[test]

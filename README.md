@@ -21,8 +21,11 @@ docker compose up -d --build
 ```
 
 Open <http://localhost:7126>. The first account becomes the administrator.
-Set up models under **Admin → Models** in the dashboard. Sign-in with Google or
-another OpenID provider is under **Admin → Sign-in**. Data lives in the
+Set up models under **Admin → Models** in the dashboard: any number of local and
+cloud ones. The first model of a side is its default, and the next one steps in
+as soon as it cannot answer. What is kept on your server is never sent to a cloud
+model instead. Sign-in with Google or another OpenID provider is under
+**Admin → Sign-in**. Data lives in the
 `veilgate-data` volume (`veilgate.db` and `secret.key`; back them up together).
 
 ### From source
@@ -55,7 +58,12 @@ veilgate evaluate [--iterations N]
 All settings are environment variables; see `.env.example` for the common ones
 (Docker compose passes `.env` in). Configure provider defaults and measured Auto
 profiles with `ROUTING_CONFIG=routing.yaml` (see `routing.example.yaml`).
-Auto uses the local default when no measured profile qualifies. Provider selection
+Auto uses the local default when no measured profile qualifies. With
+"Learn from answers" on the Models page (`measured_auto.learn` in a routing file)
+the profiles are measured from the chats themselves: ratings, answers that were
+asked for again, broke off or were kept, by model and kind of task. Auto may then use
+the cloud, with masked text, for tasks the local models did badly at. Ratings count in
+full for whoever gave them; nobody decides alone for the others. Provider selection
 and privacy settings apply to manual and automatic requests. See
 [the benchmark and profile format](benchmarks/README.md).
 

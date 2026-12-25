@@ -9,6 +9,7 @@ use wasm_bindgen_futures::JsFuture;
 use web_sys::{AbortController, ReadableStreamDefaultReader};
 
 use crate::api::{self, User};
+use crate::choice::Choice;
 use crate::memory::{request_messages, size, turn_messages, turns_to_remember, FOLD_CHUNK};
 use crate::request_log::{
     apply_event, fail_entry, finish_entry, new_entry, text_of, LogEntry, MAX_LOG_ENTRIES,
@@ -16,12 +17,12 @@ use crate::request_log::{
 use crate::selection::Selection;
 use crate::store::Store;
 use crate::types::{
-    ChatResult, Conversation, ConversationMemory, ConversationTurn, Phase, PiiState, Preview,
-    PrivacyView, Provider, RouteInfo, Routing, ToolCall,
+    ChatResult, Conversation, ConversationMemory, ConversationTurn, FailedModel, Phase, PiiState,
+    Preview, PrivacyView, Provider, RouteInfo, Routing, ToolCall,
 };
 use crate::util::{local_get, now_ms, random_hex, sleep};
 
-pub const PROVIDER_SELECTION_KEY: &str = "veilgate-provider-selection";
+pub const CHOICE_KEY: &str = "veilgate-provider-selection";
 pub const THINKING_KEY: &str = "veilgate-thinking";
 pub const AGENT_KEY: &str = "veilgate-agent";
 const STREAM_FRAME_MS: u32 = 50;
@@ -60,7 +61,7 @@ pub struct Chat {
     /// The exchanges picked for deletion, while picking.
     pub picked: Signal<Option<Selection>>,
     pub error: Signal<String>,
-    pub provider_selection: Signal<String>,
+    pub choice: Signal<Choice>,
     pub thinking: Signal<String>,
     pub agent: Signal<String>,
     pub agents: Signal<Vec<(String, String)>>,
@@ -85,11 +86,7 @@ pub fn use_chat() -> Chat {
         inspected: use_signal(|| None),
         picked: use_signal(|| None),
         error: use_signal(String::new),
-        provider_selection: use_signal(|| {
-            local_get(PROVIDER_SELECTION_KEY)
-                .filter(|v| v == "local" || v == "cloud")
-                .unwrap_or_else(|| "auto".into())
-        }),
+        choice: use_signal(|| Choice::read(&local_get(CHOICE_KEY).unwrap_or_default())),
         thinking: use_signal(|| {
             local_get(THINKING_KEY)
                 .filter(|v| matches!(v.as_str(), "off" | "low" | "medium" | "high"))
@@ -222,6 +219,7 @@ fn handle_event(ui: Chat, state: &Rc<RefCell<StreamState>>, event: &Value) {
                 .unwrap_or(0) as u32;
             let mut route = ui.route.write();
             route.provider = Some(s.provider);
+            route.model = event.get("model").map(text_of).unwrap_or_default();
             route.reason = event.get("reason").map(text_of).unwrap_or_default();
             if let Some(p) = route.pii.as_mut() {
                 p.redacted = redacted;
@@ -237,8 +235,12 @@ fn handle_event(ui: Chat, state: &Rc<RefCell<StreamState>>, event: &Value) {
         "fallback" => {
             s.provider = provider_from(event, "to");
             let mut route = ui.route.write();
-            route.fallback_from = Some(provider_from(event, "from"));
+            route.failed.push(FailedModel {
+                provider: event.get("from").map(text_of).unwrap_or_default(),
+                model: event.get("from_model").map(text_of).unwrap_or_default(),
+            });
             route.provider = Some(s.provider);
+            route.model = event.get("to_model").map(text_of).unwrap_or_default();
         }
         "generation_started" => {
             s.provider = provider_from(event, "provider");
@@ -376,9 +378,11 @@ async fn run_stream(
 
     let mut turns = kept.to_vec();
     turns.push(turn.clone());
+    let choice = (ui.choice)();
     let mut body = json!({
         "messages": request_messages(&conversation, &turns),
-        "provider_selection": (ui.provider_selection)(),
+        "provider_selection": choice.selection(),
+        "model": choice.model(),
         "temperature": 0.2,
         "include_upstream_preview": true,
         "conversation_prompt": conversation.prompt.clone().unwrap_or_default(),
@@ -390,6 +394,11 @@ async fn run_stream(
     let agent = (ui.agent)();
     if !agent.is_empty() && (ui.agents)().iter().any(|(id, _)| *id == agent) {
         body["agent"] = json!(agent);
+    }
+    // An edited message asks something else, so only a repeated one says that
+    // the answer was not good enough.
+    if let Some(id) = config.get("replaces").filter(|id| id.is_string()) {
+        body["replaces"] = id.clone();
     }
     let tools = config.get("tools").cloned().unwrap_or(Value::Null);
     if tools.as_array().is_some_and(|t| !t.is_empty()) {
@@ -538,6 +547,10 @@ pub async fn send_turn(
         None => base.turns.clone(),
         Some(i) => base.turns[..i.min(base.turns.len())].to_vec(),
     };
+    let replaces = replace_from
+        .and_then(|i| base.turns.get(i))
+        .filter(|turn| turn.user == user_text)
+        .and_then(|turn| turn.result.as_ref()?.id.clone());
     let memory = base
         .memory
         .clone()
@@ -581,7 +594,7 @@ pub async fn send_turn(
         let mut log = ui.request_log.write();
         log.insert(
             0,
-            new_entry(log_id.clone(), &user_text, &(ui.provider_selection)()),
+            new_entry(log_id.clone(), &user_text, &ui.choice.peek().write()),
         );
         log.truncate(MAX_LOG_ENTRIES);
     }
@@ -614,7 +627,7 @@ pub async fn send_turn(
         }
     });
 
-    let config = json!({"tools": tools});
+    let config = json!({"tools": tools, "replaces": replaces});
     let outcome = run_stream(
         ui,
         &store,

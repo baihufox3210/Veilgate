@@ -48,21 +48,21 @@ fn secret_key_setting_wins_and_a_wrong_key_reads_empty() {
 fn model_configuration_keys_are_sealed() {
     let dir = tempfile::tempdir().unwrap();
     let sealer = SecretBox::for_database(&db_path(&dir), "").unwrap();
+    let long = "k".repeat(480);
+    let model = |locality: &str, key: &str| serde_json::json!({"locality": locality, "model": key, "api_key": key});
     let stored = StoredModels::from_value(serde_json::json!({
-        "cloud": {"api_key": "sk-cloud"},
-        "local": {"api_key": "local-secret-1"},
+        "models": [model("local", "local-secret-1"), model("cloud", "sk-cloud"),
+                   {"locality": "cloud", "model": "long", "api_key": long}],
     }))
     .unwrap();
     let data = sealed(&stored, &sealer);
-    assert!(!data.to_string().contains("sk-cloud"));
-    assert!(
-        !data["local"]["api_key"]
-            .as_str()
-            .unwrap()
-            .contains("local-secret-1")
-    );
-    assert_eq!(
-        unsealed(data, &sealer).unwrap().cloud.base.api_key,
-        "sk-cloud"
-    );
+    for (n, model) in stored.models.iter().enumerate() {
+        let saved = data["models"][n]["api_key"].as_str().unwrap();
+        assert!(!saved.contains(&model.api_key));
+    }
+    assert_eq!(unsealed(data, &sealer).unwrap(), stored);
+
+    let old = serde_json::json!({"cloud": {"api_key": sealer.seal("sk-cloud"), "model": "big"}});
+    let upgraded = unsealed(old, &sealer).unwrap();
+    assert_eq!(upgraded.models[0].api_key, "sk-cloud");
 }

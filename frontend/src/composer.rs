@@ -4,10 +4,11 @@ use dioxus::prelude::*;
 
 use crate::app::PROMPT_ID;
 use crate::chat::Chat;
+use crate::choice::{Choice, ModelOption};
 use crate::common::{Icon, Modal, Popover, RouteMark};
 use crate::device::use_phone;
 use crate::icons;
-use crate::types::ToolOption;
+use crate::types::{Provider, ToolOption};
 use crate::util::{element_by_id, window};
 
 const MAX_CHARS: usize = 32_000;
@@ -38,7 +39,6 @@ const THINKING: [(&str, &str); 5] = [
     ("medium", "Medium"),
     ("high", "High"),
 ];
-const ROUTES: [(&str, &str); 3] = [("auto", "Auto"), ("local", "Local"), ("cloud", "Cloud")];
 const TOOL_GROUPS: [(&str, &str); 3] = [
     ("builtin", "Built in"),
     ("tool", "Your tools"),
@@ -56,15 +56,62 @@ fn fit_height() {
     let _ = style.set_property("height", &format!("{height}px"));
 }
 
+/// What can be chosen, in the order it is shown in. A side with several models
+/// is any of them, and they are listed beneath it.
+fn choices(models: &[ModelOption]) -> Vec<Choice> {
+    let mut choices = vec![Choice::Auto];
+    for side in [Provider::Local, Provider::Cloud] {
+        choices.push(Choice::Side(side));
+        let own: Vec<_> = models.iter().filter(|m| m.side == side).collect();
+        if own.len() > 1 {
+            choices.extend(own.iter().map(|m| Choice::Model(side, m.name.clone())));
+        }
+    }
+    choices
+}
+
+/// `models` is unknown until the gateway has said which ones there are.
 #[component]
-fn RoutePicker(chat: Chat, busy: bool, cloud_available: bool) -> Element {
+fn RoutePicker(chat: Chat, busy: bool, models: Option<Vec<ModelOption>>) -> Element {
     let mut chat = chat;
     let mut open = use_signal(|| false);
-    let selected = (chat.provider_selection)();
-    let label = ROUTES
-        .iter()
-        .find(|(value, _)| *value == selected)
-        .map_or("Auto", |(_, label)| label);
+    let selected = (chat.choice)();
+    let label = selected.label();
+    let known = models.is_some();
+    let models = models.unwrap_or_default();
+    let choices = choices(&models).into_iter().map(|choice| {
+        let on = choice == selected;
+        let side = match &choice {
+            Choice::Side(side) => Some(*side),
+            _ => None,
+        };
+        let own: Vec<&str> = models
+            .iter()
+            .filter(|m| Some(m.side) == side)
+            .map(|m| m.name.as_str())
+            .collect();
+        let missing = known && side.is_some() && own.is_empty();
+        let hint = match own[..] {
+            _ if missing => "Not set up",
+            [only] => only,
+            _ => "",
+        };
+        let named = choice.model().is_some();
+        rsx! {
+            button {
+                key: "{choice.write()}",
+                r#type: "button",
+                role: "radio",
+                class: if named { "named" },
+                "aria-checked": "{on}",
+                disabled: missing,
+                onclick: { let choice = choice.clone(); move |_| { chat.choice.set(choice.clone()); open.set(false); } },
+                if !named { RouteMark { route: choice.selection() } }
+                span { class: "menu-copy", "{choice.label()}" if !hint.is_empty() { small { "{hint}" } } }
+                if on { Icon { d: icons::CHECK } }
+            }
+        }
+    });
     rsx! {
         Popover {
             open,
@@ -74,31 +121,17 @@ fn RoutePicker(chat: Chat, busy: bool, cloud_available: bool) -> Element {
                     r#type: "button",
                     class: "button quiet route-button",
                     disabled: busy,
+                    title: "{label}",
                     "aria-label": "Model: {label}",
                     "aria-haspopup": "true",
                     "aria-expanded": "{open()}",
                     onclick: move |_| open.set(!open()),
-                    RouteMark { route: selected.clone() }
-                    "{label}"
+                    RouteMark { route: selected.selection() }
+                    span { class: "route-name", "{label}" }
                     Icon { d: icons::CHEVRON }
                 }
             },
-            div { class: "menu route-menu", role: "radiogroup", "aria-label": "Which model answers",
-                for (value, label) in ROUTES {
-                    button {
-                        key: "{value}",
-                        r#type: "button",
-                        role: "radio",
-                        "aria-checked": "{selected == value}",
-                        disabled: value == "cloud" && !cloud_available,
-                        onclick: move |_| { chat.provider_selection.set(value.to_string()); open.set(false); },
-                        RouteMark { route: value }
-                        span { class: "menu-copy", "{label}" }
-                        if value == "cloud" && !cloud_available { small { "Not set up" } }
-                        if selected == value { Icon { d: icons::CHECK } }
-                    }
-                }
-            }
+            div { class: "menu route-menu", role: "radiogroup", "aria-label": "Which model answers", {choices} }
         }
     }
 }
@@ -142,7 +175,7 @@ fn ToolChoices(
 pub fn Composer(
     chat: Chat,
     busy: bool,
-    cloud_available: bool,
+    models: Option<Vec<ModelOption>>,
     on_submit: EventHandler<()>,
     on_stop: EventHandler<()>,
     prompt_set: bool,
@@ -285,7 +318,7 @@ pub fn Composer(
                         }
                     }
                     if count >= COUNT_FROM { span { class: "char-count", role: "status", "{MAX_CHARS - count.min(MAX_CHARS)} characters left" } }
-                    RoutePicker { chat, busy, cloud_available }
+                    RoutePicker { chat, busy, models }
                     if busy {
                         button { r#type: "button", class: "send stop", onclick: move |_| on_stop.call(()), "aria-label": "Stop answering", title: "Stop answering", Icon { d: icons::STOP } }
                     } else {
@@ -322,5 +355,31 @@ pub fn ConversationPromptDialog(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_side_lists_its_models_only_when_there_is_a_choice() {
+        let model = |name: &str, side| ModelOption {
+            name: name.into(),
+            side,
+        };
+        let mut models = vec![
+            model("qwen", Provider::Local),
+            model("flash", Provider::Cloud),
+        ];
+        let written = |models: &[ModelOption]| -> Vec<String> {
+            choices(models).iter().map(Choice::write).collect()
+        };
+        assert_eq!(written(&models), ["auto", "local", "cloud"]);
+        models.push(model("pro", Provider::Cloud));
+        assert_eq!(
+            written(&models),
+            ["auto", "local", "cloud", "cloud:flash", "cloud:pro"]
+        );
     }
 }

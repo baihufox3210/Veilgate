@@ -1,4 +1,5 @@
 use std::pin::Pin;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use futures_util::Stream;
@@ -39,12 +40,19 @@ impl ProviderError {
             _ => None,
         }
     }
+    /// The model answers nobody right now, so another one may do better.
     pub fn is_outage(&self) -> bool {
         match self {
             Self::Connection(_) | Self::Timeout(_) => true,
-            Self::Status { status, .. } => *status == 429 || *status >= 500,
+            Self::Status { status, .. } => *status == 429 || *status >= 500 || self.is_refusal(),
             Self::Api(_) => false,
         }
+    }
+
+    /// The key, the credit or the model itself is not there: asking again
+    /// changes nothing.
+    pub fn is_refusal(&self) -> bool {
+        matches!(self.status_code(), Some(401..=404))
     }
 }
 #[derive(Debug, Clone, PartialEq)]
@@ -160,6 +168,9 @@ pub struct ChatRequest {
     pub temperature: f64,
     pub thinking: Option<Thinking>,
     pub options: Map<String, Value>,
+    /// Set while another model can take over: it is asked once, and a stream
+    /// has to begin within this time.
+    pub hurry: Option<Duration>,
 }
 
 impl ChatRequest {
@@ -170,6 +181,7 @@ impl ChatRequest {
             temperature: 0.2,
             thinking: None,
             options: Map::new(),
+            hurry: None,
         }
     }
 }

@@ -9,7 +9,9 @@ use crate::icons;
 use crate::markdown::Markdown;
 use crate::motion::use_glide;
 use crate::selection::Selection;
-use crate::types::{ChatResult, ConversationMemory, ConversationTurn, SharedInfo, ToolCall};
+use crate::types::{
+    no_response, ChatResult, ConversationMemory, ConversationTurn, SharedInfo, ToolCall,
+};
 use crate::util::{copy_text, glide_to_bottom, scroll_to_bottom, sleep};
 
 const THREAD_ID: &str = "conversation-thread";
@@ -69,14 +71,6 @@ fn policy_note(rule: &str) -> Option<&'static str> {
         "guard.injection" => "Kept local, it may be a prompt injection",
         _ => return None,
     })
-}
-
-fn side_name(provider: &str) -> &'static str {
-    if provider == "cloud" {
-        "Cloud"
-    } else {
-        "Local"
-    }
 }
 
 #[component]
@@ -185,14 +179,13 @@ fn LiveAnswer(chat: Chat, follow: Signal<bool>) -> Element {
     }
 }
 
-fn waiting_text(chat: Chat) -> &'static str {
-    use crate::types::{Phase, Provider};
+fn waiting_text(chat: Chat) -> String {
+    use crate::types::Phase;
     match (chat.phase)() {
-        Phase::Sending | Phase::Analyzing => "Checking for personal data…",
-        _ => match (chat.route)().provider {
-            Some(Provider::Cloud) => "The cloud model is answering…",
-            Some(Provider::Local) => "The local model is answering…",
-            None => "Choosing a model…",
+        Phase::Sending | Phase::Analyzing => "Checking for personal data…".into(),
+        _ => match (chat.route)().model {
+            model if model.is_empty() => "Choosing a model…".into(),
+            model => format!("{model} is answering…"),
         },
     }
 }
@@ -209,8 +202,8 @@ fn AnswerFoot(
     on_inspect: Option<EventHandler<String>>,
 ) -> Element {
     let id = turn.id.clone();
-    let side = side_name(&result.provider);
-    let route = if side == "Cloud" { "cloud" } else { "local" };
+    let side = result.provider().label();
+    let route = result.provider().name();
     let speed = result.usage.as_ref().and_then(|u| {
         let tokens = u.generation.as_ref()?.completion_tokens;
         let ms = result.performance.as_ref()?.generation_ms;
@@ -240,11 +233,7 @@ fn AnswerFoot(
             if found.len() == 1 { "" } else { "s" }
         ));
     }
-    match result.routing.fallback_from.as_deref() {
-        Some("cloud") => notes.push("The cloud did not respond".into()),
-        Some(_) => notes.push("The local model did not respond".into()),
-        None => {}
-    }
+    notes.extend(no_response(&result.routing.failed()));
     if let Some(note) = result.routing.rule.as_deref().and_then(policy_note) {
         notes.push(note.into());
     }

@@ -71,7 +71,7 @@ pub(super) fn select(
             continue;
         }
         let order = (profile.generation_cost_usd, profile.first_text_p95_ms);
-        let baseline = same_model(&route, &default);
+        let baseline = route.same_model(&default);
         if best
             .as_ref()
             .is_none_or(|(best_order, best_is_default, _)| {
@@ -95,8 +95,4 @@ pub(super) fn select(
         }
         _ => default,
     }
-}
-
-fn same_model(left: &Route, right: &Route) -> bool {
-    left.provider.name == right.provider.name && left.model.id == right.model.id
 }

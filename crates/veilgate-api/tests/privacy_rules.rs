@@ -59,11 +59,10 @@ impl PrivacyEnv {
             .user_put(
                 "/v1/veilgate/models",
                 &admin,
-                json!({
-                    "cloud_enabled": true,
-                    "local": {"base_url": format!("{}/v1", local.uri()), "model": "qwen3:8b"},
-                    "cloud": {"base_url": format!("{}/v1", cloud.uri()), "api_key": "sk-test-1234567890", "model": "big"},
-                }),
+                json!({"models": [
+                    {"locality": "local", "base_url": format!("{}/v1", local.uri()), "model": "qwen3:8b"},
+                    {"locality": "cloud", "base_url": format!("{}/v1", cloud.uri()), "api_key": "sk-test-1234567890", "model": "big"},
+                ]}),
             )
             .await;
         assert_eq!(saved.code(), 200, "{}", saved.text());

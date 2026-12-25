@@ -3,6 +3,7 @@ mod api;
 mod app;
 mod auth;
 mod chat;
+mod choice;
 mod common;
 mod composer;
 mod cropper;

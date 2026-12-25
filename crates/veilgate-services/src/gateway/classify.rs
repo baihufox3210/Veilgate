@@ -5,7 +5,7 @@ use serde_json::Value;
 use veilgate_config::routing::{ModelCapability, ModelConfig};
 use veilgate_core::message::ChatMessage;
 use veilgate_core::model::Locality;
-use veilgate_routing::{RuleEngine, Selection};
+use veilgate_routing::{Route, RuleEngine};
 
 use super::ChatRequest;
 
@@ -824,6 +824,24 @@ impl Requirement {
 }
 
 impl RequestClassification {
+    fn support(&self, model: &ModelConfig, side: Locality) -> CandidateStatus {
+        let mut unverified = false;
+        for requirement in &self.requirements {
+            match requirement.support(model) {
+                CandidateStatus::UnsupportedCapability => {
+                    return CandidateStatus::UnsupportedCapability;
+                }
+                CandidateStatus::UnverifiedCapability => unverified = true,
+                _ => {}
+            }
+        }
+        match side {
+            _ if unverified => CandidateStatus::UnverifiedCapability,
+            Locality::Cloud => CandidateStatus::NeedsEgressCheck,
+            Locality::Local => CandidateStatus::Eligible,
+        }
+    }
+
     pub(super) fn incompatible_payload(&self, model: &ModelConfig) -> Option<Requirement> {
         self.requirements.iter().copied().find(|requirement| {
             // A semantic guess about lookups does not affect transport compatibility.
@@ -833,78 +851,61 @@ impl RequestClassification {
     }
 }
 
+/// Every model that could have answered, and why it may or may not.
 pub(super) fn assess_candidates(
     engine: &RuleEngine,
     request: &ChatRequest,
     classification: &RequestClassification,
     cloud_blocked: bool,
 ) -> Vec<CandidateAssessment> {
-    [Locality::Local, Locality::Cloud]
-        .into_iter()
-        .map(|locality| {
-            let mut candidate = CandidateAssessment {
-                locality,
+    let selection = request.provider_selection;
+    let asked = request
+        .model
+        .as_deref()
+        .and_then(|name| engine.named(name, selection.locality()));
+    let asked_side = asked.as_ref().map(Route::locality).or(selection.locality());
+    // What was meant for the cloud is answered here when nothing may leave.
+    let comes_home = cloud_blocked && asked_side == Some(Locality::Cloud);
+
+    let status = |route: Option<&Route>, side: Locality| {
+        if side == Locality::Cloud && cloud_blocked {
+            return CandidateStatus::ExcludedByPolicy;
+        }
+        let other_side = asked_side.is_some_and(|asked| asked != side);
+        let other_model = asked
+            .as_ref()
+            .is_some_and(|asked| route.is_some_and(|route| !asked.same_model(route)));
+        if (other_side || other_model) && !comes_home {
+            return CandidateStatus::ExcludedBySelection;
+        }
+        route.map_or(CandidateStatus::Unavailable, |route| {
+            classification.support(&route.model, side)
+        })
+    };
+    let mut candidates = Vec::new();
+    for side in [Locality::Local, Locality::Cloud] {
+        let mut routes: Vec<Route> = engine.chain(side).collect();
+        if let Some(asked) = asked.as_ref().filter(|asked| {
+            asked.locality() == side && !routes.iter().any(|route| route.same_model(asked))
+        }) {
+            routes.push(asked.clone());
+        }
+        if routes.is_empty() {
+            candidates.push(CandidateAssessment {
+                locality: side,
                 provider: None,
                 model: None,
-                status: CandidateStatus::Unavailable,
-            };
-            if locality == Locality::Cloud && cloud_blocked {
-                candidate.status = CandidateStatus::ExcludedByPolicy;
-                return candidate;
-            }
-            let route = if let Some(name) = request.model.as_deref() {
-                let Some((provider, model)) = engine.config().find_model(name) else {
-                    return candidate;
-                };
-                if provider.locality == locality {
-                    engine.resolve(&veilgate_config::routing::Target {
-                        provider: provider.name.clone(),
-                        model: Some(model.id.clone()),
-                    })
-                } else if cloud_blocked && locality == Locality::Local {
-                    engine.default_route(locality)
-                } else {
-                    candidate.status = CandidateStatus::ExcludedBySelection;
-                    return candidate;
-                }
-            } else {
-                if matches!(
-                    (request.provider_selection, locality),
-                    (Selection::Local, Locality::Cloud) | (Selection::Cloud, Locality::Local)
-                ) && !(cloud_blocked && locality == Locality::Local)
-                {
-                    candidate.status = CandidateStatus::ExcludedBySelection;
-                    return candidate;
-                }
-                engine.default_route(locality)
-            };
-            let Some(route) = route.filter(|route| engine.is_available(&route.provider.name))
-            else {
-                return candidate;
-            };
-            candidate.provider = Some(route.provider.name);
-            candidate.model = Some(route.model.public_id().to_owned());
-            let mut unverified = false;
-            for requirement in &classification.requirements {
-                match requirement.support(&route.model) {
-                    CandidateStatus::UnsupportedCapability => {
-                        candidate.status = CandidateStatus::UnsupportedCapability;
-                        return candidate;
-                    }
-                    CandidateStatus::UnverifiedCapability => unverified = true,
-                    _ => {}
-                }
-            }
-            candidate.status = if unverified {
-                CandidateStatus::UnverifiedCapability
-            } else if locality == Locality::Cloud {
-                CandidateStatus::NeedsEgressCheck
-            } else {
-                CandidateStatus::Eligible
-            };
-            candidate
-        })
-        .collect()
+                status: status(None, side),
+            });
+        }
+        candidates.extend(routes.iter().map(|route| CandidateAssessment {
+            locality: side,
+            provider: Some(route.provider.name.clone()),
+            model: Some(route.model.public_id().to_owned()),
+            status: status(Some(route), side),
+        }));
+    }
+    candidates
 }
 
 #[cfg(test)]

@@ -126,12 +126,14 @@ pub fn PrivacyPage() -> Element {
                 div { key: "{index}", class: "block",
                     div { class: "field-row",
                         input { value: "{rule.name}", placeholder: "Name", "aria-label": "Rule name", maxlength: "40", oninput: move |e| edit(index, &|r| r.name = e.value()) }
-                        div { class: "segmented", role: "radiogroup", "aria-label": "Rule type",
-                            for (kind, label) in [("keyword", "Words"), ("regex", "Pattern")] {
-                                button { key: "{kind}", r#type: "button", role: "radio", "aria-checked": "{rule.kind == kind}", class: if rule.kind == kind { "selected" }, onclick: move |_| edit(index, &|r| r.kind = kind.into()), "{label}" }
+                        span { class: "row-end",
+                            div { class: "segmented", role: "radiogroup", "aria-label": "Rule type",
+                                for (kind, label) in [("keyword", "Words"), ("regex", "Pattern")] {
+                                    button { key: "{kind}", r#type: "button", role: "radio", "aria-checked": "{rule.kind == kind}", class: if rule.kind == kind { "selected" }, onclick: move |_| edit(index, &|r| r.kind = kind.into()), "{label}" }
+                                }
                             }
+                            button { r#type: "button", class: "icon-button", "aria-label": "Remove {rule.name}", title: "Remove", onclick: move |_| { rules.write().remove(index); save_state.set(None); }, Icon { d: icons::TRASH } }
                         }
-                        button { r#type: "button", class: "icon-button", "aria-label": "Remove {rule.name}", title: "Remove", onclick: move |_| { rules.write().remove(index); save_state.set(None); }, Icon { d: icons::TRASH } }
                     }
                     if rule.kind == "keyword" {
                         TextBox { value: rule.pattern.clone(), label: "Words", rows: 2, placeholder: "Falcon\nBlue Sky", on_input: move |text: String| edit(index, &|r| r.pattern = text.clone()) }

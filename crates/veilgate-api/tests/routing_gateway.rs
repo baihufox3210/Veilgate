@@ -46,11 +46,9 @@ fn gateway_uses_routing_config_with_several_models() {
                 analysis_mode: AnalysisMode::Llm,
                 ..Settings::default()
             },
-            local_provider: ollama.clone(),
-            cloud_provider: None,
-            analyzer: FakeAnalyzer::new(found),
-            routing: Some(config()),
-            providers: Some(providers),
+            analyzer: Some(FakeAnalyzer::new(found)),
+            routing: config(),
+            providers,
             usage_store: None,
         })
         .await;
@@ -116,11 +114,9 @@ fn unredactable_personal_data_is_refused_without_a_local_model() {
                 analysis_mode: AnalysisMode::Llm,
                 ..Settings::default()
             },
-            local_provider: FakeProvider::new(),
-            cloud_provider: None,
-            analyzer: FakeAnalyzer::new(found),
-            routing: Some(config()),
-            providers: Some(providers),
+            analyzer: Some(FakeAnalyzer::new(found)),
+            routing: config(),
+            providers,
             usage_store: None,
         })
         .await;

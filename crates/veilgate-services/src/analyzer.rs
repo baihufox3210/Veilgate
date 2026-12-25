@@ -1,16 +1,20 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use serde::Serialize;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
+use veilgate_config::settings::Settings;
 use veilgate_core::error::GatewayError;
 use veilgate_core::message::ChatMessage;
-use veilgate_core::model::Reasoning;
 use veilgate_privacy::analyzer::{analysis_messages, parse_analysis};
 use veilgate_privacy::pii::redact_personal_data;
 use veilgate_privacy::schemas::RequestAnalysis;
 use veilgate_providers::provider::reasoning_text;
-use veilgate_providers::{ChatRequest, Provider, ProviderError};
+use veilgate_providers::{ChatCompletion, ChatRequest, Provider, ProviderError};
+use veilgate_routing::Route;
+
+use crate::health::{Health, gateway_error};
 
 #[derive(Serialize)]
 pub struct IntentInput {
@@ -31,25 +35,26 @@ pub trait Analyzer: Send + Sync {
     }
 }
 
+/// Asks the first local model, and the next one when it cannot answer.
 pub struct RequestAnalyzer {
-    provider: Arc<dyn Provider>,
-    model: String,
-    reasoning: Reasoning,
+    models: Vec<(Route, Arc<dyn Provider>)>,
     max_tokens: Option<u64>,
+    /// How long a model may take while another one is left.
+    hurry: Duration,
+    health: Arc<Health>,
 }
 
 impl RequestAnalyzer {
     pub fn new(
-        provider: Arc<dyn Provider>,
-        model: impl Into<String>,
-        reasoning: Option<Reasoning>,
-        max_tokens: Option<u64>,
+        models: Vec<(Route, Arc<dyn Provider>)>,
+        settings: &Settings,
+        health: Arc<Health>,
     ) -> Self {
         Self {
-            provider,
-            model: model.into(),
-            reasoning: reasoning.unwrap_or_default(),
-            max_tokens,
+            models,
+            max_tokens: Some(settings.analysis_max_tokens).filter(|max| *max > 0),
+            hurry: Duration::from_secs_f64(settings.fallback_after_seconds),
+            health,
         }
     }
 }
@@ -102,50 +107,76 @@ impl RequestAnalyzer {
             }
             messages[1].content = Value::String(input.to_string());
         }
-        let mut request = ChatRequest::new(self.model.clone(), messages);
-        request.temperature = 0.0;
-        request.thinking = self.reasoning.thinking(None, true);
-        let mut options = Map::new();
-        if let Some(max) = self.max_tokens.filter(|m| *m > 0) {
-            options.insert("max_tokens".into(), Value::from(max));
+        let (ready, resting) = self.health.sorted(&self.models, |(route, _)| route);
+        let others = ready.len();
+        let mut outcome = Err(GatewayError::Configuration(
+            "No analysis model is configured".into(),
+        ));
+        for (n, (route, provider)) in ready.into_iter().chain(resting).enumerate() {
+            let mut request = ChatRequest::new(route.model.id.clone(), messages.clone());
+            request.temperature = 0.0;
+            request.thinking = route.model.reasoning.thinking(None, true);
+            if let Some(max) = self.max_tokens {
+                request.options.insert("max_tokens".into(), max.into());
+            }
+            request.hurry = (n + 1 < others).then_some(self.hurry);
+            let reply = match request.hurry {
+                None => provider.complete(request).await,
+                Some(limit) => tokio::time::timeout(limit, provider.complete(request))
+                    .await
+                    .unwrap_or_else(|_| Err(ProviderError::Timeout("no analysis came".into()))),
+            };
+            outcome = match reply {
+                Ok(completion) => {
+                    self.health.worked(route);
+                    read(&completion, user_input)
+                }
+                Err(error) => {
+                    let failure = gateway_error(error.to_string(), &error);
+                    if error.is_outage() {
+                        self.health.failed(route, &failure);
+                    }
+                    Err(failure)
+                }
+            };
+            if outcome.is_ok() {
+                break;
+            }
         }
-        request.options = options;
-        let completion = self.provider.complete(request).await.map_err(|e| match e {
-            ProviderError::Timeout(_) => GatewayError::ProviderTimeout(e.to_string()),
-            other => GatewayError::ProviderRequest {
-                message: other.to_string(),
-                status_code: other.status_code(),
-            },
-        })?;
-        let message = completion
-            .message()
-            .ok_or_else(|| GatewayError::Unexpected("Analysis model returned no choices".into()))?;
-        let content = message
-            .get("content")
-            .and_then(Value::as_str)
-            .ok_or_else(|| {
-                GatewayError::Unexpected("Analysis model returned no text content".into())
-            })?;
-        let spare = reasoning_text(Some(message));
-        let analysis = parse_analysis(
-            content,
-            Some(spare.as_str()).filter(|s| !s.is_empty()),
-            user_input,
-            completion.usage(),
-        );
-        if let Err(error) = &analysis {
-            let began: String = content.chars().take(200).collect();
-            tracing::warn!(
-                "The analysis model's reply could not be used ({error}). It began: {began:?}. \
-                 A model that thinks first may need thinking turned off for the analysis \
-                 step, or a larger ANALYSIS_MAX_TOKENS."
-            );
-        }
-        analysis.map(|mut analysis| {
+        outcome.map(|mut analysis| {
             if intent.is_none() {
                 analysis.semantic_intent = None;
             }
             analysis
         })
     }
+}
+
+/// The analysis in the reply of a model.
+fn read(completion: &ChatCompletion, user_input: &str) -> Result<RequestAnalysis, GatewayError> {
+    let message = completion
+        .message()
+        .ok_or_else(|| GatewayError::Unexpected("Analysis model returned no choices".into()))?;
+    let content = message
+        .get("content")
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            GatewayError::Unexpected("Analysis model returned no text content".into())
+        })?;
+    let spare = reasoning_text(Some(message));
+    let analysis = parse_analysis(
+        content,
+        Some(spare.as_str()).filter(|s| !s.is_empty()),
+        user_input,
+        completion.usage(),
+    );
+    if let Err(error) = &analysis {
+        let began: String = content.chars().take(200).collect();
+        tracing::warn!(
+            "The analysis model's reply could not be used ({error}). It began: {began:?}. \
+             A model that thinks first may need thinking turned off for the analysis \
+             step, or a larger ANALYSIS_MAX_TOKENS."
+        );
+    }
+    analysis
 }

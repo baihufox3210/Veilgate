@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_stream::try_stream;
 use futures_util::{Stream, StreamExt};
@@ -11,12 +12,14 @@ use veilgate_privacy::thinking::{ThinkingFilter, split_thinking};
 use veilgate_providers::provider::{reasoning_text, token_usage};
 use veilgate_providers::{ChatCompletion, ChatRequest as ProviderRequest, ProviderError};
 
+use crate::health::gateway_error;
+
 use super::{
-    ChatRequest, GatewayEvent, GatewayService, MAX_TOOL_CALLS, PreparedChat, SharedGuard,
-    SharedVault, TOOL_PREVIEW_CHARS, locked,
+    ChatRequest, GatewayEvent, GatewayService, MAX_TOOL_CALLS, SharedGuard, SharedVault,
+    TOOL_PREVIEW_CHARS, locked, prepared::PreparedChat,
 };
 
-pub(crate) struct Generated {
+pub(super) struct Generated {
     pub content: String,
     pub model: String,
     pub usage: Option<TokenUsage>,
@@ -24,25 +27,13 @@ pub(crate) struct Generated {
     pub reasoning: String,
 }
 
-pub(crate) enum Item {
+pub(super) enum Item {
     Event(GatewayEvent),
     Done(Generated),
 }
 
-pub(crate) fn provider_failure(error: &ProviderError) -> GatewayError {
-    let message = format!("Model provider request failed: {error}");
-    let status_code = error.status_code();
-    if error.is_outage() {
-        GatewayError::ProviderOutage {
-            message,
-            status_code,
-        }
-    } else {
-        GatewayError::ProviderRequest {
-            message,
-            status_code,
-        }
-    }
+fn provider_failure(error: &ProviderError) -> GatewayError {
+    gateway_error(format!("Model provider request failed: {error}"), error)
 }
 
 fn thought(
@@ -71,13 +62,14 @@ fn with_options(base: &Map<String, Value>, extra: Option<(&str, Value)>) -> Map<
 }
 
 impl GatewayService {
-    pub(crate) fn generate(
+    pub(super) fn generate(
         &self,
         prepared: PreparedChat,
         request: ChatRequest,
         stream: bool,
         options: Map<String, Value>,
         guard: Option<SharedGuard>,
+        hurry: Option<Duration>,
     ) -> impl Stream<Item = Result<Item, GatewayError>> + Send + '_ {
         try_stream! {
             let reasoning = prepared.route.model.reasoning;
@@ -99,6 +91,7 @@ impl GatewayService {
                 provider_request.temperature = request.temperature;
                 provider_request.thinking = thinking;
                 provider_request.options = options.clone();
+                provider_request.hurry = hurry;
                 let mut chunks = prepared
                     .provider
                     .stream(provider_request)
@@ -185,7 +178,7 @@ impl GatewayService {
             if let Some(toolset) = &toolset {
                 let mut done: Option<ChatCompletion> = None;
                 {
-                    let mut looping = Box::pin(self.tool_loop(&prepared, &request, toolset, thinking, &options));
+                    let mut looping = Box::pin(self.tool_loop(&prepared, &request, toolset, thinking, &options, hurry));
                     while let Some(item) = looping.next().await {
                         match item? {
                             ToolItem::Event(event) => yield Item::Event(event),
@@ -199,6 +192,7 @@ impl GatewayService {
                 provider_request.temperature = request.temperature;
                 provider_request.thinking = thinking;
                 provider_request.options = options.clone();
+                provider_request.hurry = hurry;
                 completion = prepared
                     .provider
                     .complete(provider_request)
@@ -250,6 +244,7 @@ impl GatewayService {
         toolset: &'a Arc<veilgate_tools::Toolset>,
         thinking: Option<veilgate_core::model::Thinking>,
         options: &'a Map<String, Value>,
+        hurry: Option<Duration>,
     ) -> impl Stream<Item = Result<ToolItem, GatewayError>> + Send + 'a {
         try_stream! {
             let vault = &prepared.vault;
@@ -266,6 +261,8 @@ impl GatewayService {
                 provider_request.temperature = request.temperature;
                 provider_request.thinking = thinking;
                 provider_request.options = with_options(options, extra);
+                // Once a tool ran, no other model can take over.
+                provider_request.hurry = hurry.filter(|_| step == 0);
                 let completion = prepared
                     .provider
                     .complete(provider_request)
@@ -360,7 +357,7 @@ impl GatewayService {
     }
 }
 
-pub(crate) enum ToolItem {
+pub(super) enum ToolItem {
     Event(GatewayEvent),
     Completion(ChatCompletion),
 }

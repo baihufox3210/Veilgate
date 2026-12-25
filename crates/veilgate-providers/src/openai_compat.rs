@@ -17,6 +17,8 @@ use crate::reasoning::ways;
 use crate::sse::SseDecoder;
 
 const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
+/// A server that takes longer to accept a connection is not there.
+const CONNECT_TIMEOUT: f64 = 5.0;
 const MAX_RETRY_DELAY: f64 = 8.0;
 const MAX_RETRY_AFTER: f64 = 60.0;
 const NOT_TAKEN: [&str; 12] = [
@@ -50,6 +52,9 @@ pub struct ClientConfig {
     pub timeout: f64,
     pub max_retries: u32,
     pub retry_base: Duration,
+    /// Shared by the models of a gateway, so that those on one server also
+    /// share its open connections.
+    pub http: Option<reqwest::Client>,
 }
 
 impl ClientConfig {
@@ -60,8 +65,20 @@ impl ClientConfig {
             timeout: 300.0,
             max_retries: 0,
             retry_base: Duration::from_millis(500),
+            http: None,
         }
     }
+}
+
+/// `timeout` is the longest silence, in seconds.
+pub fn http_client(timeout: f64) -> Result<reqwest::Client, ProviderError> {
+    let seconds = |seconds: f64| Duration::from_secs_f64(seconds.max(0.001));
+    reqwest::Client::builder()
+        .connect_timeout(seconds(timeout.min(CONNECT_TIMEOUT)))
+        .read_timeout(seconds(timeout))
+        .user_agent("veilgate")
+        .build()
+        .map_err(|e| ProviderError::Connection(e.to_string()))
 }
 
 struct HttpClient {
@@ -121,13 +138,10 @@ fn retry_after(headers: &HeaderMap) -> Option<f64> {
 
 impl HttpClient {
     fn new(config: &ClientConfig) -> Result<Self, ProviderError> {
-        let timeout = Duration::from_secs_f64(config.timeout.max(0.001));
-        let http = reqwest::Client::builder()
-            .connect_timeout(timeout)
-            .read_timeout(timeout)
-            .user_agent("veilgate")
-            .build()
-            .map_err(|e| ProviderError::Connection(e.to_string()))?;
+        let http = match &config.http {
+            Some(http) => http.clone(),
+            None => http_client(config.timeout)?,
+        };
         let base_url = config
             .base_url
             .clone()
@@ -154,6 +168,7 @@ impl HttpClient {
         method: reqwest::Method,
         path: &str,
         body: Option<&Value>,
+        max_retries: u32,
     ) -> Result<reqwest::Response, ProviderError> {
         let url = format!("{}/{}", self.base_url, path.trim_start_matches('/'));
         let mut retries_done = 0;
@@ -172,7 +187,7 @@ impl HttpClient {
                         return Ok(response);
                     }
                     let headers = response.headers().clone();
-                    if retries_done < self.max_retries && should_retry(status, &headers) {
+                    if retries_done < max_retries && should_retry(status, &headers) {
                         let wait = retry_after(&headers)
                             .map_or_else(|| self.backoff(retries_done), Duration::from_secs_f64);
                         retries_done += 1;
@@ -183,7 +198,7 @@ impl HttpClient {
                     return Err(error_from_response(status, &text));
                 }
                 Err(error) => {
-                    if retries_done < self.max_retries {
+                    if retries_done < max_retries {
                         let wait = self.backoff(retries_done);
                         retries_done += 1;
                         tokio::time::sleep(wait).await;
@@ -249,18 +264,28 @@ impl OpenAiCompatibleProvider {
     }
     async fn create_plain(
         &self,
-        model: &str,
-        temperature: f64,
+        request: &ChatRequest,
         messages: &[ChatMessage],
         options: &Map<String, Value>,
     ) -> Result<reqwest::Response, ProviderError> {
-        if !Self::lock(&self.no_temperature).contains(model) {
-            let body = request_body(model, messages, Some(temperature), options);
-            match self
-                .client
-                .send(reqwest::Method::POST, "chat/completions", Some(&body))
+        let model = request.model.as_str();
+        let retries = match request.hurry {
+            Some(_) => 0,
+            None => self.client.max_retries,
+        };
+        let post = async |temperature| {
+            let body = request_body(model, messages, temperature, options);
+            self.client
+                .send(
+                    reqwest::Method::POST,
+                    "chat/completions",
+                    Some(&body),
+                    retries,
+                )
                 .await
-            {
+        };
+        if !Self::lock(&self.no_temperature).contains(model) {
+            match post(Some(request.temperature)).await {
                 Err(ProviderError::Status {
                     status: 400,
                     message,
@@ -271,10 +296,7 @@ impl OpenAiCompatibleProvider {
                 other => return other,
             }
         }
-        let body = request_body(model, messages, None, options);
-        self.client
-            .send(reqwest::Method::POST, "chat/completions", Some(&body))
-            .await
+        post(None).await
     }
     async fn create(
         &self,
@@ -293,10 +315,7 @@ impl OpenAiCompatibleProvider {
                 let mut attempt = options.clone();
                 attempt.extend(way.fields.clone());
                 let messages = way.messages(&request.messages);
-                match self
-                    .create_plain(model, request.temperature, &messages, &attempt)
-                    .await
-                {
+                match self.create_plain(request, &messages, &attempt).await {
                     Ok(response) => {
                         Self::lock(&self.thinking_way)
                             .insert(model.to_string(), way.name.to_string());
@@ -311,8 +330,7 @@ impl OpenAiCompatibleProvider {
             let last = last.map(|e| e.to_string()).unwrap_or_default();
             tracing_warn(model, &tried.join(", "), &last);
         }
-        self.create_plain(model, request.temperature, &request.messages, options)
-            .await
+        self.create_plain(request, &request.messages, options).await
     }
 }
 
@@ -434,7 +452,14 @@ impl Provider for OpenAiCompatibleProvider {
         let mut options = request.options.clone();
         options.insert("stream".into(), json!(true));
         options.insert("stream_options".into(), json!({"include_usage": true}));
-        let response = self.create(&request, &options).await?;
+        let begun = self.create(&request, &options);
+        let response = match request.hurry {
+            None => begun.await?,
+            Some(limit) => tokio::time::timeout(limit, begun).await.map_err(|_| {
+                let seconds = limit.as_secs_f64();
+                ProviderError::Timeout(format!("nothing came within {seconds} seconds"))
+            })??,
+        };
         Ok(chunk_stream(response))
     }
 
@@ -454,6 +479,7 @@ impl Provider for OpenAiCompatibleProvider {
                 reqwest::Method::POST,
                 "embeddings",
                 Some(&Value::Object(body)),
+                self.client.max_retries,
             )
             .await?;
         response.json().await.map_err(|e| json_error(&e))
@@ -461,7 +487,12 @@ impl Provider for OpenAiCompatibleProvider {
 
     async fn health_check(&self) -> Result<(), ProviderError> {
         self.client
-            .send(reqwest::Method::GET, "models", None)
+            .send(
+                reqwest::Method::GET,
+                "models",
+                None,
+                self.client.max_retries,
+            )
             .await
             .map(|_| ())
     }

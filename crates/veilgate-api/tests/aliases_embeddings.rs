@@ -5,7 +5,6 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use common::{Env, FakeAnalyzer, FakeProvider, Options, analysis, env_for, make_service, run};
 use serde_json::{Map, Value, json};
-use veilgate_config::routing::config_from_settings;
 use veilgate_config::settings::Settings;
 use veilgate_core::model::Locality;
 use veilgate_providers::{
@@ -114,7 +113,8 @@ fn local_and_cloud_may_share_a_model_name() {
         cloud_api_key: "key".into(),
         ..Settings::default()
     };
-    let config = config_from_settings(&settings, true);
+    let config = common::routing_for(&settings, true);
+    config.validate().unwrap();
     let ids: Vec<&str> = config
         .providers
         .iter()
@@ -185,11 +185,10 @@ async fn embed_env(embedding_model: &'static str) -> (Env, Arc<Embedder>, Arc<Em
             cloud_dyn: Some(cloud.clone()),
             local_model: "local-model",
             cloud_model: "cloud-model",
-            tweak: Box::new(move |s| s.embedding_model = embedding_model.into()),
+            embedding_model,
             ..Options::default()
         },
         move |s| {
-            s.embedding_model = embedding_model.into();
             s.local_model = "local-model".into();
             s.cloud_model = "cloud-model".into();
         },

@@ -332,7 +332,7 @@ async fn a_rejected_request_is_not_retried() {
         .await
         .unwrap_err();
 
-    assert!(!failure.is_outage());
+    assert!(failure.is_refusal() && failure.is_outage());
     assert!(failure.to_string().starts_with("Error code: 401 - "));
     assert_eq!(bodies(&server).await.len(), 1);
 }
@@ -383,6 +383,31 @@ async fn a_slow_server_is_a_timeout() {
     let failure = provider.complete(ask("m")).await.unwrap_err();
 
     assert!(matches!(failure, ProviderError::Timeout(_)), "{failure:?}");
+}
+
+#[tokio::test]
+async fn a_model_with_another_behind_it_is_asked_once_and_not_for_long() {
+    let server = MockServer::start().await;
+    chat_mock(&server, |_| {
+        error(503, "busy").insert_header("retry-after", "30")
+    })
+    .await;
+    let mut request = ask("m");
+    request.hurry = Some(Duration::from_millis(200));
+    let provider = provider(&server, Locality::Cloud, 3);
+    let failure = provider.complete(request.clone()).await.unwrap_err();
+    assert_eq!(failure.status_code(), Some(503));
+    assert_eq!(bodies(&server).await.len(), 1);
+
+    server.reset().await;
+    chat_mock(&server, |_| {
+        sse(&[delta(Some("late"), None, None)], true).set_delay(Duration::from_secs(5))
+    })
+    .await;
+    let started = std::time::Instant::now();
+    let failure = provider.stream(request).await.err().unwrap();
+    assert!(matches!(failure, ProviderError::Timeout(_)), "{failure:?}");
+    assert!(started.elapsed() < Duration::from_secs(2));
 }
 
 fn sse(events: &[Value], done: bool) -> ResponseTemplate {

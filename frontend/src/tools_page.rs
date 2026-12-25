@@ -5,6 +5,7 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use crate::api;
+use crate::choice::ModelOption;
 use crate::common::Icon;
 use crate::icons;
 use crate::rows::{AddRow, Drawer, Field, Foot, Group, Row, RowText, TextBox, Toggle};
@@ -444,9 +445,11 @@ fn HeaderFields(headers: Vec<HeaderDraft>, on_change: EventHandler<Vec<HeaderDra
             div { key: "{index}", class: "block field-row",
                 input { value: "{header.name}", placeholder: "Authorization", "aria-label": "Header name", disabled: header.stored, spellcheck: "false",
                     oninput: { let list = list.clone(); move |e| { let mut next = list.clone(); next[index].name = e.value(); on_change.call(next); } } }
-                input { r#type: "password", value: "{header.value}", placeholder: if header.stored { "Saved. Type to replace" } else { "Value" }, "aria-label": "Header value", autocomplete: "off",
-                    oninput: { let list = list.clone(); move |e| { let mut next = list.clone(); next[index].value = e.value(); on_change.call(next); } } }
-                button { r#type: "button", class: "icon-button", "aria-label": "Remove header", title: "Remove", onclick: { let list = list.clone(); move |_| { let mut next = list.clone(); next.remove(index); on_change.call(next); } }, Icon { d: icons::TRASH } }
+                span { class: "field-row",
+                    input { r#type: "password", value: "{header.value}", placeholder: if header.stored { "Saved. Type to replace" } else { "Value" }, "aria-label": "Header value", autocomplete: "off",
+                        oninput: { let list = list.clone(); move |e| { let mut next = list.clone(); next[index].value = e.value(); on_change.call(next); } } }
+                    button { r#type: "button", class: "icon-button", "aria-label": "Remove header", title: "Remove", onclick: { let list = list.clone(); move |_| { let mut next = list.clone(); next.remove(index); on_change.call(next); } }, Icon { d: icons::TRASH } }
+                }
             }
         }
         AddRow { label: "Add a header", on_add: move |()| { let mut next = list.clone(); next.push(HeaderDraft::default()); on_change.call(next); } }
@@ -520,6 +523,7 @@ fn ToolRow(
 
 #[component]
 pub fn ToolsPage(can_share: bool) -> Element {
+    let models = use_context::<Signal<Vec<ModelOption>>>();
     let mut catalog = use_signal(|| None::<Catalog>);
     let mut error = use_signal(String::new);
     let mut draft = use_signal(|| None::<Draft>);
@@ -672,7 +676,8 @@ pub fn ToolsPage(can_share: bool) -> Element {
                             } } }
                     }
                     Field { label: "Model",
-                        input { value: "{d.model}", placeholder: "The gateway chooses", spellcheck: "false", oninput: move |e| if let Some(d) = draft.write().as_mut() { d.model = e.value() } }
+                        input { value: "{d.model}", list: "agent-models", placeholder: "The gateway chooses", spellcheck: "false", oninput: move |e| if let Some(d) = draft.write().as_mut() { d.model = e.value() } }
+                        datalist { id: "agent-models", for model in models() { option { key: "{model.side.name()}:{model.name}", value: "{model.name}" } } }
                     }
                     Field { label: "Most tool steps",
                         input { r#type: "number", min: "1", max: "12", value: "{d.max_steps}", oninput: move |e| if let Some(d) = draft.write().as_mut() { d.max_steps = e.value().parse::<u32>().unwrap_or(1).clamp(1, 12) } }
