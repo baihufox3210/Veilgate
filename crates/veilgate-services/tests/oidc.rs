@@ -9,6 +9,9 @@ use veilgate_store::SecretBox;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
+/// Sealed values have no dot, so this cannot turn up in one by chance.
+const SECRET: &str = "shh.quiet";
+
 fn jwt(claims: &Value) -> String {
     let encode = |part: &Value| URL_SAFE_NO_PAD.encode(part.to_string());
     format!(
@@ -83,7 +86,7 @@ impl Provider {
 
     fn settings(&self) -> OidcSettings {
         OidcSettings::from_value(&json!({
-            "enabled": true, "issuer": self.server.uri(), "client_id": "veilgate", "client_secret": "shh",
+            "enabled": true, "issuer": self.server.uri(), "client_id": "veilgate", "client_secret": SECRET,
         }))
         .unwrap()
     }
@@ -132,7 +135,7 @@ async fn a_sign_in_returns_the_identity_and_sends_pkce() {
     {
         let form = provider.form.lock().unwrap();
         assert_eq!(form["grant_type"], "authorization_code");
-        assert_eq!(form["client_secret"], "shh");
+        assert_eq!(form["client_secret"], SECRET);
         assert!(form["code_verifier"].len() >= 32);
     }
     let again = client
@@ -250,7 +253,7 @@ fn settings_validation_and_secret_handling() {
     let sealer = SecretBox::for_database(":memory:", "test-key").unwrap();
     let settings = OidcSettings::from_value(&json!({
         "enabled": true, "issuer": " https://id.example.com/ ", "client_id": "veilgate",
-        "client_secret": "shh", "allowed_domains": ["@Corp.Example", " ", "b.example"],
+        "client_secret": SECRET, "allowed_domains": ["@Corp.Example", " ", "b.example"],
     }))
     .unwrap();
     assert_eq!(settings.issuer, "https://id.example.com");
@@ -260,7 +263,7 @@ fn settings_validation_and_secret_handling() {
     assert!(OidcSettings::from_value(&json!({"client_id": "x".repeat(301)})).is_err());
 
     let sealed = settings.sealed(&sealer);
-    assert!(!sealed.to_string().contains("shh"));
+    assert!(!sealed.to_string().contains(SECRET));
     assert_eq!(OidcSettings::unsealed(&sealed, &sealer).unwrap(), settings);
     let view = settings.public_view();
     assert_eq!(view["client_secret"], "");

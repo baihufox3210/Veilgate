@@ -14,6 +14,8 @@ use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 const BROWSER: &str = "browser-value-1234567890";
 const CALLBACK: &str = "https://testserver/v1/veilgate/auth/oidc/callback";
+/// Sealed values have no dot, so this cannot turn up in one by chance.
+const SECRET: &str = "shh.quiet";
 
 fn jwt(claims: &Value) -> String {
     let encode = |part: &Value| URL_SAFE_NO_PAD.encode(part.to_string());
@@ -160,7 +162,7 @@ impl SsoEnv {
     async fn configure(&self, admin: &str, extra: Value) -> Reply {
         let mut body = json!({
             "enabled": true, "issuer": self.provider.server.uri(),
-            "client_id": "veilgate", "client_secret": "shh",
+            "client_id": "veilgate", "client_secret": SECRET,
         });
         for (k, v) in extra.as_object().unwrap() {
             body[k] = v.clone();
@@ -249,7 +251,7 @@ fn sso_creates_an_account_and_signs_it_in() {
         assert_eq!(saved.json()["client_secret_set"], true);
         assert_eq!(saved.json()["callback_url"], CALLBACK);
         let stored = env.env.store.load_setting("oidc").await.unwrap().unwrap();
-        assert!(!stored.to_string().contains("shh"));
+        assert!(!stored.to_string().contains(SECRET));
         assert_eq!(
             env.env.get("/v1/veilgate/auth/status").await.json()["sso"],
             json!({"label": "Sign in with Corp", "provider": "oidc"})
@@ -265,7 +267,7 @@ fn sso_creates_an_account_and_signs_it_in() {
         assert!(fragment.starts_with("sso=ugs_"));
         let token = fragment.strip_prefix("sso=").unwrap().to_string();
         let form = env.provider.form.lock().unwrap().clone();
-        assert_eq!(form["client_secret"], "shh");
+        assert_eq!(form["client_secret"], SECRET);
         assert!(!form["code_verifier"].is_empty());
         let me = env.me(&token).await;
         assert_eq!(me["username"], "dana");
