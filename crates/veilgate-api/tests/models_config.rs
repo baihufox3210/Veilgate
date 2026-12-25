@@ -117,10 +117,10 @@ fn only_administrators_see_or_change_models() {
 }
 
 #[test]
-fn rules_is_the_default_and_saving_it_keeps_the_analysis_model() {
+fn hybrid_is_the_default_and_switching_to_rules_preserves_the_analysis_model() {
     run(async {
         let env = ModelsEnv::new().await;
-        assert_eq!(env.get().await.json()["config"]["analysis_mode"], "rules");
+        assert_eq!(env.get().await.json()["config"]["analysis_mode"], "hybrid");
 
         let saved = env
             .put(body(json!({

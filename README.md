@@ -59,11 +59,17 @@ Auto uses the local default when no measured profile qualifies. Provider selecti
 and privacy settings apply to manual and automatic requests. See
 [the benchmark and profile format](benchmarks/README.md).
 
-Request analysis defaults to `ANALYSIS_MODE=rules`. Rules-only mode keeps privacy
-masking active and skips the analysis model. For dashboard-managed models, use
-**Models → Request analysis** to choose **Rules only**, **Fast**, or **Thorough**.
-Existing saved modes take precedence over the default. With a routing file,
-set `ANALYSIS_MODE=hybrid` or `ANALYSIS_MODE=llm` to enable model analysis.
+Request analysis defaults to `ANALYSIS_MODE=hybrid` (**Fast**), which supplements
+privacy rules with a local analysis model on routes that can use a cloud model.
+New configurations enable Chinese-name rechecking. Set `LOCAL_ANALYSIS_MODEL`
+to use a separate model on `LOCAL_BASE_URL`, for example `gemma-4-e2b` if
+the endpoint serves it. Routing files select the provider and model under
+`analysis`.
+
+For an existing dashboard-managed configuration, set the local **Analysis model**
+and choose **Models → Request analysis → Fast**. Saved models and modes take
+precedence over environment defaults. **Rules only** keeps masking active using
+privacy rules. **Thorough** checks every request with the local analysis model.
 
 For existing routing files, remove `rules` and `measured_auto.strategy`.
 Use `veilgate-auto` for automatic OpenAI model selection and

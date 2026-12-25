@@ -266,6 +266,7 @@ pub fn from_settings(settings: &Settings) -> StoredModels {
                 alias: settings.local_model_alias.clone(),
                 reasoning: Reasoning::default(),
             },
+            analysis_model: settings.local_analysis_model.clone(),
             ..LocalSettings::default()
         },
         cloud: CloudModel {

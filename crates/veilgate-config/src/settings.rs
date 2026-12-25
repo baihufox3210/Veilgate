@@ -54,6 +54,7 @@ pub struct Settings {
     pub local_base_url: String,
     pub local_model: String,
     pub local_model_alias: String,
+    pub local_analysis_model: String,
     pub embedding_model: String,
     pub cloud_api_key: String,
     pub cloud_base_url: String,
@@ -107,6 +108,7 @@ impl Default for Settings {
             local_base_url: String::new(),
             local_model: String::new(),
             local_model_alias: String::new(),
+            local_analysis_model: String::new(),
             embedding_model: String::new(),
             cloud_api_key: String::new(),
             cloud_base_url: String::new(),
@@ -119,9 +121,9 @@ impl Default for Settings {
             pii_ner_language: "zh".into(),
             pii_ner_spacy_model: "zh_core_web_sm".into(),
             pii_ner_score_threshold: 0.5,
-            analysis_mode: AnalysisMode::Rules,
+            analysis_mode: AnalysisMode::Hybrid,
             analysis_max_tokens: 1024,
-            analysis_name_recheck: false,
+            analysis_name_recheck: true,
             analysis_cache_size: 256,
             analysis_cache_ttl_seconds: 600.0,
             injection_action: InjectionAction::Flag,
@@ -256,7 +258,8 @@ mod tests {
         assert_eq!(s.app_name, "Veilgate");
         assert_eq!(s.local_api_key, "local");
         assert_eq!(s.usage_db_path, "data/veilgate.db");
-        assert_eq!(s.analysis_mode, AnalysisMode::Rules);
+        assert_eq!(s.analysis_mode, AnalysisMode::Hybrid);
+        assert!(s.analysis_name_recheck);
         assert_eq!(s.injection_action, InjectionAction::Flag);
         assert_eq!(s.output_pii_action, OutputPiiAction::Off);
         assert_eq!(s.rate_limit_requests, 60);
@@ -271,10 +274,16 @@ mod tests {
     fn names_are_case_insensitive_and_bools_parse() {
         let s = Settings::from_map(&map(&[
             ("local_model", "m"),
+            ("LOCAL_ANALYSIS_MODEL", "gemma-4-e2b"),
+            ("ANALYSIS_MODE", "rules"),
+            ("ANALYSIS_NAME_RECHECK", "false"),
             ("ALLOW_REGISTRATION", "false"),
         ]))
         .unwrap();
         assert_eq!(s.local_model, "m");
+        assert_eq!(s.local_analysis_model, "gemma-4-e2b");
+        assert_eq!(s.analysis_mode, AnalysisMode::Rules);
+        assert!(!s.analysis_name_recheck);
         assert!(!s.allow_registration);
     }
 

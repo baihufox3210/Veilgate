@@ -1,7 +1,9 @@
 use serde_json::json;
 use veilgate_config::Settings;
 use veilgate_core::model::Locality;
-use veilgate_store::repo::model_config::{StoredModels, from_settings, public_view, to_routing};
+use veilgate_store::repo::model_config::{
+    StoredAnalysisMode, StoredModels, from_settings, public_view, to_routing,
+};
 
 fn local() -> serde_json::Value {
     json!({"base_url": "http://localhost:11434/v1", "model": "qwen3:8b"})
@@ -23,6 +25,7 @@ fn env_settings_seed_the_first_configuration() {
         &[
             ("LOCAL_BASE_URL", "http://localhost:11434/v1"),
             ("LOCAL_MODEL", "qwen"),
+            ("LOCAL_ANALYSIS_MODEL", "gemma-4-e2b"),
             ("CLOUD_API_KEY", "AIza-key"),
             (
                 "CLOUD_BASE_URL",
@@ -37,8 +40,17 @@ fn env_settings_seed_the_first_configuration() {
     .unwrap();
     let seeded = from_settings(&settings);
     assert_eq!(seeded.local.base.model, "qwen");
+    assert_eq!(seeded.analysis_mode, StoredAnalysisMode::Hybrid);
     assert!(seeded.cloud_enabled && seeded.cloud.base.model == "gemini-flash");
     let routing = to_routing(&seeded);
+    assert_eq!(
+        routing.resolve(&routing.defaults.local).unwrap().1.id,
+        "qwen"
+    );
+    assert_eq!(
+        routing.resolve(&routing.analysis).unwrap().1.id,
+        "gemma-4-e2b"
+    );
     let localities: Vec<Locality> = routing.providers.iter().map(|p| p.locality).collect();
     assert_eq!(localities, [Locality::Local, Locality::Cloud]);
 }
