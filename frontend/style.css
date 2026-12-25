@@ -233,9 +233,12 @@ input[type=checkbox],input[type=radio]{flex:none;width:16px;height:16px;margin:0
 
 /* Conversation */
 .chat{display:flex;flex:1;flex-direction:column;min-height:0}
-.thread{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:12px 20px 0;scrollbar-gutter:stable both-edges}
+.thread{contain:strict;flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:12px 20px 0;scrollbar-gutter:stable both-edges}
 .thread-column{display:grid;gap:32px;max-width:var(--column);margin:0 auto;padding-bottom:40px}
 .turn{display:flex;gap:14px;min-width:0}
+/* Messages out of view cost nothing in a long chat. The last few always count,
+   so that the end of the chat is where it seems to be. */
+.turn:nth-last-child(n+7){content-visibility:auto;contain-intrinsic-size:auto 240px}
 .turn-body{display:grid;flex:1;gap:22px;min-width:0}
 .question{display:grid;justify-items:end;min-width:0}
 .question-author{margin:0 6px 4px;color:var(--ink-3);font-size:var(--small);font-weight:500}
@@ -325,7 +328,7 @@ button.answer-route:hover{background:var(--hover)}
 .dock .error-box{margin-bottom:10px}
 .composer{border:1px solid var(--line-2);border-radius:26px;background:var(--raised)}
 .composer:focus-within{border-color:var(--ink-3)}
-.composer textarea{display:block;min-height:52px;max-height:min(38dvh,320px);border:0;border-radius:26px 26px 0 0;padding:16px 20px 6px;background:none;line-height:1.6;outline:0!important;resize:none}
+.composer textarea{display:block;field-sizing:content;min-height:52px;max-height:min(38dvh,320px);border:0;border-radius:26px 26px 0 0;padding:16px 20px 6px;background:none;line-height:1.6;outline:0!important;resize:none}
 .composer-tools{display:flex;align-items:center;gap:4px;padding:4px 10px 10px}
 .active-options{display:flex;flex:1;flex-wrap:wrap;gap:4px;min-width:0}
 .chip{animation:grow var(--quick) var(--ease);display:inline-flex;align-items:center;gap:2px;max-width:14rem;min-height:28px;border-radius:8px;padding:0 4px 0 9px;background:var(--bubble);color:var(--ink-2);font-size:var(--small)}

@@ -45,8 +45,12 @@ const TOOL_GROUPS: [(&str, &str); 3] = [
     ("mcp", "MCP servers"),
 ];
 
-/// Make the box as tall as its text; style.css sets the most it can take.
+/// Make the box as tall as its text; style.css sets the most it can take. Newer
+/// browsers do it by themselves, without laying out the page for every letter.
 fn fit_height() {
+    if web_sys::css::supports_with_value("field-sizing", "content").unwrap_or(false) {
+        return;
+    }
     let Some(area) = element_by_id(PROMPT_ID) else {
         return;
     };
