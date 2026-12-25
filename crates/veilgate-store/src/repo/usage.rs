@@ -25,6 +25,11 @@ pub struct UsageRecord {
     pub provider_name: Option<String>,
     pub model: Option<String>,
     pub rule: Option<String>,
+    /// The kind of task, such as `translate`, when it is known.
+    pub task: Option<String>,
+    pub context_chars: i64,
+    pub first_text_ms: Option<f64>,
+    pub truncated: bool,
     pub analysis_source: Option<String>,
     pub personal_data_types: Vec<String>,
     pub redacted_values: i64,
@@ -58,6 +63,10 @@ impl UsageRecord {
             provider_name: None,
             model: None,
             rule: None,
+            task: None,
+            context_chars: 0,
+            first_text_ms: None,
+            truncated: false,
             analysis_source: None,
             personal_data_types: Vec::new(),
             redacted_values: 0,
@@ -79,6 +88,26 @@ impl UsageRecord {
             created_at: now(),
         }
     }
+}
+
+/// What became of one answer.
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+pub struct Reception {
+    pub provider: String,
+    pub model: String,
+    pub task: String,
+    /// Who asked: an account or an API key, or nobody in particular.
+    pub person: String,
+    pub age_days: f64,
+    pub rating: Option<i64>,
+    /// Another answer was asked for instead.
+    pub replaced: bool,
+    pub truncated: bool,
+    /// Somebody could have rated it: it was read in the dashboard.
+    pub shown: bool,
+    pub cost_usd: f64,
+    pub first_text_ms: Option<f64>,
+    pub context_chars: i64,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -113,13 +142,13 @@ impl Store {
     pub async fn record(&self, record: &UsageRecord) -> Result<()> {
         sqlx::query(
             "INSERT OR REPLACE INTO requests (id, created_at, api_key_id, user_id, status, \
-             error, provider, provider_name, model, rule, \
+             error, provider, provider_name, model, rule, task_type, context_chars, first_text_ms, truncated, \
              analysis_source, personal_data_types, redacted_values, fallback_from, \
              prompt_tokens, completion_tokens, analysis_ms, generation_ms, total_ms, \
              cost_usd, baseline_cost_usd, price_source, price_model, price_match, \
              baseline_source, baseline_model, injection_signals, output_redactions) \
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, \
-             ?, ?, ?, ?, ?)",
+             ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&record.id)
         .bind(record.created_at)
@@ -131,6 +160,10 @@ impl Store {
         .bind(&record.provider_name)
         .bind(&record.model)
         .bind(&record.rule)
+        .bind(&record.task)
+        .bind(record.context_chars)
+        .bind(record.first_text_ms)
+        .bind(record.truncated)
         .bind(&record.analysis_source)
         .bind(json_list(&record.personal_data_types))
         .bind(record.redacted_values)
@@ -187,6 +220,48 @@ impl Store {
         .await?;
         tx.commit().await?;
         Ok(true)
+    }
+
+    /// Notes that an answer was not good enough and is asked for again.
+    /// Returns the provider and the model that gave it.
+    pub async fn mark_replaced(
+        &self,
+        request_id: &str,
+        scope: Scope<'_>,
+    ) -> Result<Option<(String, String)>> {
+        Ok(sqlx::query_as(&format!(
+            "UPDATE requests SET replaced = 1 WHERE id = ? AND {} \
+             AND provider_name IS NOT NULL AND price_model IS NOT NULL \
+             RETURNING provider_name, price_model",
+            scope_sql("")
+        ))
+        .bind(request_id)
+        .bind(scope.api_key_id)
+        .bind(scope.api_key_id)
+        .bind(scope.user_id)
+        .bind(scope.user_id)
+        .fetch_optional(&self.pool)
+        .await?)
+    }
+
+    /// What became of the latest answers to a known kind of task.
+    pub async fn receptions(&self, days: f64, limit: i64) -> Result<Vec<Reception>> {
+        let now = now();
+        Ok(sqlx::query_as(
+            "SELECT provider_name AS provider, price_model AS model, task_type AS task, \
+             COALESCE(user_id, api_key_id, '') AS person, truncated, \
+             (? - requests.created_at) / 86400.0 AS age_days, rating, replaced, \
+             api_key_id IS NULL AS shown, cost_usd, first_text_ms, context_chars \
+             FROM requests LEFT JOIN feedback ON feedback.request_id = requests.id \
+             WHERE requests.created_at >= ? AND status = 'ok' AND task_type IS NOT NULL \
+             AND provider_name IS NOT NULL AND price_model IS NOT NULL \
+             ORDER BY requests.created_at DESC LIMIT ?",
+        )
+        .bind(now)
+        .bind(now - days * 86_400.0)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?)
     }
 
     pub async fn stats(

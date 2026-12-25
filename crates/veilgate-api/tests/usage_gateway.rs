@@ -77,11 +77,9 @@ fn local_answers_save_against_the_cloud_baseline() {
                 analysis_mode: AnalysisMode::Llm,
                 ..Settings::default()
             },
-            local_provider: local,
-            cloud_provider: None,
-            analyzer: FakeAnalyzer::simple(),
-            routing: Some(routing),
-            providers: Some(providers),
+            analyzer: Some(FakeAnalyzer::simple()),
+            routing,
+            providers,
             usage_store: Some(store.clone()),
         })
         .await;

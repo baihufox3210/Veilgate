@@ -2,7 +2,7 @@ use dioxus::prelude::*;
 use serde::Deserialize;
 
 use crate::api;
-use crate::common::{Brand, Footer, Spinner};
+use crate::common::{Brand, Footer, RouteMark, Spinner};
 use crate::markdown::Markdown;
 use crate::types::{ChatResult, Conversation, ConversationTurn, SharedFrom};
 use crate::util::{format_date, now_ms, random_hex, session_set};
@@ -69,41 +69,12 @@ fn as_conversation(shared: &Shared, share_id: &str) -> Conversation {
     }
 }
 
-fn eyebrow(data: &Shared) -> String {
-    let public = if data.visibility == "public" {
-        " · PUBLIC LINK"
-    } else {
-        ""
-    };
-    format!("SHARED CONVERSATION{public}")
-}
-
 fn meta(data: &Shared) -> String {
-    let you = if data.is_owner {
-        " (you): people who open this link get their own copy to continue"
-    } else {
-        ""
-    };
     format!(
-        "Shared by {}{you} · {}",
+        "Shared by {}{} on {}",
         data.owner,
+        if data.is_owner { " (you)" } else { "" },
         format_date(data.updated_at)
-    )
-}
-
-fn answer_label(turn: &SharedTurn) -> String {
-    let place = if turn.model.as_deref().is_some_and(|m| !m.is_empty()) {
-        if turn.provider.as_deref() == Some("cloud") {
-            " · Cloud"
-        } else {
-            " · Local"
-        }
-    } else {
-        ""
-    };
-    format!(
-        "Kiri{place}{}",
-        if turn.stopped { " · stopped" } else { "" }
     )
 }
 
@@ -159,48 +130,72 @@ pub fn SharedView(
 
     rsx! {
         main { class: "shared-page",
-            header { class: "shared-header",
-                a { class: "brand", href: "/", onclick: move |e| { e.prevent_default(); on_open_app.call(()); }, Brand {} }
-                if shared().is_some() && signed_in {
-                    button { class: "send-button", onclick: continue_copy, "Continue this conversation" }
-                }
-                if !signed_in {
-                    button { class: "send-button", onclick: move |_| on_sign_in.call(()), "Sign in to continue" }
+            header { class: "topbar",
+                button { r#type: "button", class: "brand", onclick: move |_| on_open_app.call(()), Brand {} }
+                div { class: "topbar-tools",
+                    if !signed_in {
+                        button { r#type: "button", class: "button primary", onclick: move |_| on_sign_in.call(()), "Sign in to continue" }
+                    } else if shared().is_some() {
+                        button { r#type: "button", class: "button primary", onclick: continue_copy, "Continue this chat" }
+                    }
                 }
             }
-            article { class: "shared-card",
-                if let Some((message, sign_in)) = failure() {
-                    div { class: "shared-empty",
-                        b { "{message}" }
-                        if sign_in {
-                            button { class: "send-button", onclick: move |_| on_sign_in.call(()), "Sign in to open it" }
+            div { class: "thread",
+                div { class: "thread-column",
+                        if let Some((message, sign_in)) = failure() {
+                            div { class: "greeting",
+                                h2 { "{message}" }
+                                if sign_in {
+                                    button { r#type: "button", class: "button primary", onclick: move |_| on_sign_in.call(()), "Sign in to open it" }
+                                }
+                            }
+                        } else if let Some(data) = shared() {
+                            div { class: "shared-intro",
+                                h1 { "{data.title}" }
+                                p { {meta(&data)} }
+                            }
+                        } else {
+                            div { class: "greeting", Spinner { label: "Loading the shared chat" } }
                         }
-                    }
-                } else if let Some(data) = shared() {
-                    span { class: "eyebrow", {eyebrow(&data)} }
-                    h1 { "{data.title}" }
-                    p { class: "shared-meta", {meta(&data)} }
-                    if !signed_in {
-                        p { class: "shared-meta", "Sign in to continue this conversation as your own; {data.owner} will not see what you add." }
-                    }
-                    div { class: "shared-thread",
-                        for turn in data.turns.iter() {
-                            section { key: "{turn.id}", class: "shared-turn",
-                                div { class: "shared-question", b { "{turn.author.clone().unwrap_or_else(|| data.owner.clone())}" } p { "{turn.user}" } }
-                                if let Some(answer) = turn.answer.clone().filter(|a| !a.is_empty()) {
-                                    div { class: "shared-answer",
-                                        b { {answer_label(turn)} }
-                                        div { class: "markdown-wrap", Markdown { text: answer } }
+                        for turn in shared().map(|data| data.turns).unwrap_or_default() {
+                            section { key: "{turn.id}", class: "turn",
+                                div { class: "turn-body",
+                                    div { class: "question",
+                                        span { class: "question-author", {turn.author.clone().or_else(|| shared().map(|data| data.owner)).unwrap_or_default()} }
+                                        p { class: "bubble", "{turn.user}" }
+                                    }
+                                    if let Some(answer) = turn.answer.clone().filter(|a| !a.is_empty()) {
+                                        div { class: "answer",
+                                            div { class: "answer-body",
+                                                h2 { class: "sr-only", "Kiri" }
+                                                Markdown { text: answer }
+                                                AnswerSource { provider: turn.provider.clone(), model: turn.model.clone().unwrap_or_default(), stopped: turn.stopped }
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
-                } else {
-                    div { class: "shared-empty", Spinner { dark: true } }
+                }
+                Footer {}
+            }
+        }
+    }
+}
+
+#[component]
+fn AnswerSource(provider: Option<String>, model: String, stopped: bool) -> Element {
+    let cloud = provider.as_deref() == Some("cloud");
+    rsx! {
+        div { class: "answer-foot",
+            if !model.is_empty() {
+                span { class: "answer-route",
+                    RouteMark { route: if cloud { "cloud" } else { "local" } }
+                    b { if cloud { "Cloud" } else { "Local" } }
+                    span { class: "answer-model", "{model}" }
                 }
             }
-            Footer {}
+            if stopped { span { class: "answer-stopped", "Stopped early" } }
         }
     }
 }

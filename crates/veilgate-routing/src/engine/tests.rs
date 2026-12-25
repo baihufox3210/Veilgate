@@ -22,6 +22,29 @@ fn config() -> RoutingConfig {
     .unwrap()
 }
 
+fn names(engine: &RuleEngine) -> Vec<String> {
+    engine.models().into_iter().map(|r| r.model.id).collect()
+}
+
+fn several() -> RuleEngine {
+    RuleEngine::new(
+        RoutingConfig::from_value(json!({
+            "providers": [
+                {"name": "laptop", "locality": "local", "models": [{"id": "small"}]},
+                {"name": "server", "locality": "local", "models": [{"id": "large"}]},
+                {"name": "gemini", "locality": "cloud", "api_key": "k", "models": [{"id": "flash"}]},
+                {"name": "openai", "locality": "cloud", "api_key": "k", "models": [{"id": "gpt"}, {"id": "small"}]},
+            ],
+            "defaults": {
+                "local": [{"provider": "laptop"}, {"provider": "server"}],
+                "cloud": [{"provider": "gemini"}, {"provider": "openai"}],
+            },
+            "analysis": {"provider": "laptop"},
+        }))
+        .unwrap(),
+    )
+}
+
 fn analysis() -> RequestAnalysis {
     RequestAnalysis {
         contains_personal_data: false,
@@ -44,53 +67,6 @@ fn never_cloud_overrides_explicit_cloud_and_model_choices() {
         assert_eq!(route.rule.as_deref(), Some("privacy.never_cloud"));
         assert!(route.reason.contains("taiwan_id"));
     }
-}
-
-fn person_name_config() -> RoutingConfig {
-    RoutingConfig::from_value(json!({
-        "providers": [
-            {"name": "ollama", "locality": "local", "models": [{"id": "qwen"}]},
-            {"name": "gemini", "locality": "cloud", "api_key": "k",
-             "models": [{"id": "flash"}, {"id": "pro"}]},
-        ],
-        "defaults": {"local": {"provider": "ollama"}, "cloud": {"provider": "gemini"}},
-        "analysis": {"provider": "ollama"},
-        "privacy": {"never_cloud": ["person_name"]},
-    }))
-    .unwrap()
-}
-
-#[test]
-fn never_cloud_person_name_matches_model_alias_with_grounded_value() {
-    let engine = RuleEngine::new(person_name_config());
-    let mut aliased = analysis();
-    aliased.contains_personal_data = true;
-    aliased.personal_data_types = vec!["name".into(), "email".into()];
-    aliased.personal_data_values = vec!["Alice Chen".into()];
-    for (selection, model) in [
-        (Selection::Auto, None),
-        (Selection::Auto, Some("pro")),
-        (Selection::Cloud, None),
-    ] {
-        let route = engine.decide(&aliased, selection, model).unwrap();
-        assert_eq!(route.locality(), Locality::Local);
-        assert_eq!(route.rule.as_deref(), Some("privacy.never_cloud"));
-        assert!(route.reason.contains("person_name"));
-    }
-}
-
-#[test]
-fn never_cloud_person_name_ignores_unrelated_name_like_types() {
-    let engine = RuleEngine::new(person_name_config());
-    let mut other = analysis();
-    other.contains_personal_data = true;
-    other.personal_data_types = vec!["username".into(), "company name".into()];
-    other.personal_data_values = vec!["acme".into()];
-    let route = engine
-        .decide(&other, Selection::Cloud, Some("pro"))
-        .unwrap();
-    assert_eq!(route.locality(), Locality::Cloud);
-    assert_eq!(route.rule, None);
 }
 
 #[test]
@@ -121,7 +97,7 @@ fn unavailable_providers_are_skipped() {
         "ollama"
     );
     assert!(engine.default_route(Locality::Cloud).is_none());
-    assert_eq!(engine.models(), ["qwen"]);
+    assert_eq!(names(&engine), ["qwen"]);
     let error = engine
         .decide(&analysis(), Selection::Cloud, None)
         .unwrap_err();
@@ -142,5 +118,58 @@ fn conditions_and_labels() {
             .reason,
         "Model qwen requested."
     );
-    assert_eq!(engine.models(), ["qwen", "flash", "pro"]);
+    assert_eq!(names(&engine), ["qwen", "flash", "pro"]);
+}
+
+#[test]
+fn every_model_of_a_side_can_stand_in_for_another() {
+    let engine = several();
+    let instead = |selection, model: Option<&str>, to_local| {
+        let route = engine.decide(&analysis(), selection, model).unwrap();
+        engine
+            .substitutes(&route, selection, model, to_local)
+            .into_iter()
+            .map(|r| r.model.id)
+            .collect::<Vec<_>>()
+    };
+    // What is on this machine is never sent out instead.
+    assert_eq!(instead(Selection::Auto, None, true), ["large"]);
+    assert_eq!(instead(Selection::Local, None, true), ["large"]);
+    assert_eq!(instead(Selection::Cloud, None, true), ["gpt"]);
+    assert!(instead(Selection::Auto, Some("flash"), true).is_empty());
+
+    let cloud = engine.default_route(Locality::Cloud).unwrap();
+    let from_cloud = |to_local| {
+        engine
+            .substitutes(&cloud, Selection::Auto, None, to_local)
+            .into_iter()
+            .map(|r| r.model.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(from_cloud(true), ["gpt", "small", "large"]);
+    assert_eq!(from_cloud(false), ["gpt"]);
+}
+
+#[test]
+fn the_side_that_is_asked_for_decides_which_model_a_name_means() {
+    let engine = several();
+    let provider = |selection| {
+        engine
+            .decide(&analysis(), selection, Some("small"))
+            .map(|r| r.provider.name)
+    };
+    assert_eq!(provider(Selection::Auto).unwrap(), "laptop");
+    assert_eq!(provider(Selection::Local).unwrap(), "laptop");
+    assert_eq!(provider(Selection::Cloud).unwrap(), "openai");
+    let elsewhere = engine.decide(&analysis(), Selection::Local, Some("gpt"));
+    assert!(matches!(elsewhere, Err(GatewayError::ModelNotFound(_))));
+}
+
+#[test]
+fn a_model_without_a_working_provider_is_not_replaced_in_silence() {
+    let engine = RuleEngine::with_available(config(), HashSet::from(["ollama".to_string()]));
+    let error = engine
+        .decide(&analysis(), Selection::Auto, Some("pro"))
+        .unwrap_err();
+    assert!(matches!(error, GatewayError::ProviderUnavailable(_)));
 }

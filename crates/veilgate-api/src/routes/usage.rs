@@ -174,6 +174,9 @@ async fn submit_feedback(
     {
         return Err(ApiError::not_found("Unknown request id"));
     }
+    if let Ok(gateway) = state.gateway().await {
+        gateway.learn().await;
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 

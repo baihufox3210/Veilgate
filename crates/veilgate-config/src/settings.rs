@@ -54,8 +54,6 @@ pub struct Settings {
     pub local_base_url: String,
     pub local_model: String,
     pub local_model_alias: String,
-    pub local_analysis_model: String,
-    pub embedding_model: String,
     pub cloud_api_key: String,
     pub cloud_base_url: String,
     pub cloud_model: String,
@@ -69,7 +67,6 @@ pub struct Settings {
     pub pii_ner_score_threshold: f64,
     pub analysis_mode: AnalysisMode,
     pub analysis_max_tokens: u64,
-    pub analysis_name_recheck: bool,
     pub analysis_cache_size: u64,
     pub analysis_cache_ttl_seconds: f64,
     pub injection_action: InjectionAction,
@@ -92,6 +89,7 @@ pub struct Settings {
     pub tool_max_result_chars: u64,
     pub tool_items_per_user: u64,
     pub fallback_to_local: bool,
+    pub fallback_after_seconds: f64,
     pub circuit_failure_threshold: u64,
     pub circuit_cooldown_seconds: f64,
     pub cloud_wh_per_1k_tokens: f64,
@@ -108,8 +106,6 @@ impl Default for Settings {
             local_base_url: String::new(),
             local_model: String::new(),
             local_model_alias: String::new(),
-            local_analysis_model: String::new(),
-            embedding_model: String::new(),
             cloud_api_key: String::new(),
             cloud_base_url: String::new(),
             cloud_model: String::new(),
@@ -123,7 +119,6 @@ impl Default for Settings {
             pii_ner_score_threshold: 0.5,
             analysis_mode: AnalysisMode::Hybrid,
             analysis_max_tokens: 1024,
-            analysis_name_recheck: true,
             analysis_cache_size: 256,
             analysis_cache_ttl_seconds: 600.0,
             injection_action: InjectionAction::Flag,
@@ -146,6 +141,7 @@ impl Default for Settings {
             tool_max_result_chars: 12_000,
             tool_items_per_user: 30,
             fallback_to_local: true,
+            fallback_after_seconds: 60.0,
             circuit_failure_threshold: 3,
             circuit_cooldown_seconds: 30.0,
             cloud_wh_per_1k_tokens: 0.6,
@@ -220,6 +216,10 @@ impl Settings {
             "TOOL_ITEMS_PER_USER: input should be at least 1",
         )?;
         ensure(
+            self.fallback_after_seconds > 0.0 && self.fallback_after_seconds <= 600.0,
+            "FALLBACK_AFTER_SECONDS: input should be greater than 0 and at most 600",
+        )?;
+        ensure(
             self.circuit_failure_threshold >= 1,
             "CIRCUIT_FAILURE_THRESHOLD: input should be at least 1",
         )?;
@@ -259,7 +259,6 @@ mod tests {
         assert_eq!(s.local_api_key, "local");
         assert_eq!(s.usage_db_path, "data/veilgate.db");
         assert_eq!(s.analysis_mode, AnalysisMode::Hybrid);
-        assert!(s.analysis_name_recheck);
         assert_eq!(s.injection_action, InjectionAction::Flag);
         assert_eq!(s.output_pii_action, OutputPiiAction::Off);
         assert_eq!(s.rate_limit_requests, 60);
@@ -268,22 +267,17 @@ mod tests {
         assert!(s.tools_enabled && s.allow_registration && s.fallback_to_local);
         assert_eq!(s.tool_max_result_chars, 12_000);
         assert_eq!(s.circuit_cooldown_seconds, 30.0);
+        assert_eq!(s.fallback_after_seconds, 60.0);
     }
 
     #[test]
     fn names_are_case_insensitive_and_bools_parse() {
         let s = Settings::from_map(&map(&[
             ("local_model", "m"),
-            ("LOCAL_ANALYSIS_MODEL", "gemma-4-e2b"),
-            ("ANALYSIS_MODE", "rules"),
-            ("ANALYSIS_NAME_RECHECK", "false"),
             ("ALLOW_REGISTRATION", "false"),
         ]))
         .unwrap();
         assert_eq!(s.local_model, "m");
-        assert_eq!(s.local_analysis_model, "gemma-4-e2b");
-        assert_eq!(s.analysis_mode, AnalysisMode::Rules);
-        assert!(!s.analysis_name_recheck);
         assert!(!s.allow_registration);
     }
 

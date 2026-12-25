@@ -5,11 +5,22 @@ use serde_json::{Map, Value, json};
 use veilgate_core::message::ChatMessage;
 use veilgate_core::model::Locality;
 use veilgate_core::usage::TokenUsage;
-use veilgate_routing::Selection;
+use veilgate_routing::{Route, Selection};
 use veilgate_tools::Toolset;
 
 fn default_temperature() -> f64 {
     0.2
+}
+
+/// What the gateway itself found out about a request.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Background {
+    /// Who asks, as in the usage records.
+    pub person: String,
+    /// The provider and model whose answer was not good enough.
+    pub not_again: Option<(String, String)>,
+    /// It was only checked as thoroughly as a request that is not sent out.
+    pub stays_here: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -32,6 +43,11 @@ pub struct ChatRequest {
     pub reasoning_effort: Option<String>,
     #[serde(default)]
     pub thinking: Option<String>,
+    /// The answer that this one is asked for instead of.
+    #[serde(default)]
+    pub replaces: Option<String>,
+    #[serde(skip)]
+    pub(super) background: Background,
     #[serde(default)]
     pub agent: Option<String>,
     #[serde(default)]
@@ -60,6 +76,8 @@ impl ChatRequest {
             trusted_messages: 0,
             reasoning_effort: None,
             thinking: None,
+            replaces: None,
+            background: Background::default(),
             agent: None,
             tools: Vec::new(),
             toolset: None,
@@ -75,13 +93,27 @@ pub struct Redaction {
     pub value: String,
 }
 
+/// A model that was tried and did not answer.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FailedModel {
+    pub provider: Locality,
+    pub provider_name: String,
+    pub model: String,
+}
+
+impl From<&Route> for FailedModel {
+    fn from(route: &Route) -> Self {
+        Self {
+            provider: route.locality(),
+            provider_name: route.provider.name.clone(),
+            model: route.model.public_id().into(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct RoutingInfo {
     pub classification: super::RequestClassification,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub grounded_answer_check: Option<super::classify::GroundedAnswerCheck>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub grounded_qa_probe: Option<GroundedQaProbe>,
     pub classification_ms: f64,
     pub candidate_assessments: Vec<super::CandidateAssessment>,
     pub contains_personal_data: bool,
@@ -92,21 +124,12 @@ pub struct RoutingInfo {
     pub reason: String,
     pub redacted_values: usize,
     pub analysis_source: String,
+    /// The side of the first model that did not answer.
     pub fallback_from: Option<Locality>,
+    pub failed_models: Vec<FailedModel>,
     pub injection_signals: Vec<String>,
     pub output_findings: Vec<String>,
     pub redactions: Vec<Redaction>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
-pub struct GroundedQaProbe {
-    pub check: super::classify::GroundedAnswerCheck,
-    pub elapsed_ms: f64,
-    pub usage: Option<TokenUsage>,
-    pub escalation_attempted: bool,
-    pub escalation_selected: bool,
-    pub escalation_timed_out: bool,
-    pub unselected_usage: Option<TokenUsage>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]

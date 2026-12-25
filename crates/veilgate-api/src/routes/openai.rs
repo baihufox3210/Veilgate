@@ -166,9 +166,7 @@ fn resolve_model(name: &str, engine: &RuleEngine) -> Result<(Selection, Option<S
         CLOUD_MODEL => return Ok((Selection::Cloud, None)),
         _ => {}
     }
-    if let Some((provider, _)) = engine.config().find_model(name)
-        && engine.is_available(&provider.name)
-    {
+    if engine.named(name, None).is_some() {
         return Ok((Selection::Auto, Some(name.to_string())));
     }
     Err(rejected(
@@ -320,12 +318,13 @@ async fn list_models(State(state): State<AppState>, caller: Caller) -> ApiResult
     if gateway.engine().default_route(Locality::Cloud).is_some() {
         ids.push(CLOUD_MODEL.into());
     }
-    for model in gateway.engine().models() {
-        if !ids.contains(&model) {
-            ids.push(model);
+    for route in gateway.engine().models() {
+        let name = route.model.public_id();
+        if !ids.iter().any(|id| id == name) {
+            ids.push(name.into());
         }
     }
-    if !gateway.embedding_model().is_empty() {
+    if gateway.embedding_route().is_some() {
         ids.push(EMBEDDING_MODEL.into());
     }
     if let Some(store) = state.store() {
@@ -416,15 +415,13 @@ async fn create_chat_completion(
                 let id = event.data.get("request_id").map(plain).unwrap_or_default();
                 completion_id = format!("chatcmpl-veilgate-{id}");
             }
-            "routed" => {
-                if let Some(routed_model) = event.data.get("model").and_then(Value::as_str) {
-                    model = routed_model.to_owned();
-                }
-                routing = Value::Object(event.data.clone());
-            }
+            "routed" => routing = Value::Object(event.data.clone()),
             "fallback" => {
                 routing["provider"] = event.data.get("to").cloned().unwrap_or(Value::Null);
-                routing["fallback_from"] = event.data.get("from").cloned().unwrap_or(Value::Null);
+                if routing.get("fallback_from").is_none() {
+                    routing["fallback_from"] =
+                        event.data.get("from").cloned().unwrap_or(Value::Null);
+                }
             }
             "generation_started" => {
                 model = event.data.get("model").map(plain).unwrap_or_default();
@@ -620,7 +617,10 @@ async fn create_embeddings(
 ) -> ApiResult<Response> {
     let gateway = state.gateway().await.map_err(|_| ApiError::internal())?;
     let principal = caller.authenticate(&state).await?;
-    if body.model != EMBEDDING_MODEL && body.model != gateway.embedding_model() {
+    let known = gateway
+        .embedding_route()
+        .is_some_and(|route| route.model.answers_to(&body.model));
+    if body.model != EMBEDDING_MODEL && !known {
         return Ok(error_response(
             404,
             &format!(

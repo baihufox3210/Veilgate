@@ -1,38 +1,27 @@
 mod common;
 
-use axum::http::Method;
 use common::{Env, Reply, run};
 use serde_json::{Value, json};
 use veilgate_api::AppState;
 use veilgate_config::settings::Settings;
 use veilgate_core::model::{Level, Locality};
 use veilgate_store::Store;
-use veilgate_store::repo::model_config::StoredModels;
+use veilgate_store::repo::model_config::StoredModel;
 use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-pub fn local() -> Value {
-    json!({"base_url": "http://localhost:11434/v1", "model": "qwen3:8b"})
+fn local() -> Value {
+    json!({"id": "local", "locality": "local",
+           "base_url": "http://localhost:11434/v1", "model": "qwen3:8b"})
 }
 
-pub fn cloud() -> Value {
-    json!({"base_url": "https://api.example.com/v1", "api_key": "sk-test-1234567890", "model": "big"})
+fn cloud() -> Value {
+    json!({"id": "cloud", "locality": "cloud", "base_url": "https://api.example.com/v1",
+           "api_key": "sk-test-1234567890", "model": "big"})
 }
 
-fn coder() -> Value {
-    json!({
-        "id": "coder", "name": "Code model", "locality": "cloud",
-        "base_url": "https://code.example.com/v1", "api_key": "sk-coder-key-0001",
-        "model": "code-xl",
-    })
-}
-
-fn body(overrides: Value) -> Value {
-    let mut out = json!({"local": local(), "cloud_enabled": false, "cloud": {}});
-    for (k, v) in overrides.as_object().unwrap() {
-        out[k] = v.clone();
-    }
-    out
+fn body(models: &[Value]) -> Value {
+    json!({"models": models})
 }
 
 fn merged(base: Value, extra: Value) -> Value {
@@ -89,8 +78,9 @@ impl ModelsEnv {
         self.env.user_get("/v1/veilgate/models", &self.admin).await
     }
 
-    async fn stored(&self) -> StoredModels {
-        self.env.state.current_models().await.0
+    async fn stored(&self, id: &str) -> StoredModel {
+        let models = self.env.state.current_models().await.0;
+        models.find(id).unwrap().clone()
     }
 
     async fn engine_has(&self, locality: Locality) -> bool {
@@ -111,33 +101,8 @@ fn only_administrators_see_or_change_models() {
                 .code(),
             403
         );
-        assert_eq!(env.put_as(body(json!({})), &member).await.code(), 403);
+        assert_eq!(env.put_as(body(&[]), &member).await.code(), 403);
         assert_eq!(env.env.get("/v1/veilgate/models").await.code(), 403);
-    });
-}
-
-#[test]
-fn hybrid_is_the_default_and_switching_to_rules_preserves_the_analysis_model() {
-    run(async {
-        let env = ModelsEnv::new().await;
-        assert_eq!(env.get().await.json()["config"]["analysis_mode"], "hybrid");
-
-        let saved = env
-            .put(body(json!({
-                "analysis_mode": "hybrid",
-                "local": merged(local(), json!({"analysis_model": "qwen3:1.7b"})),
-            })))
-            .await;
-        assert_eq!(saved.code(), 200);
-        let disabled = env.put(json!({"analysis_mode": "rules"})).await;
-        assert_eq!(disabled.code(), 200);
-        let config = env.get().await.json()["config"].clone();
-        assert_eq!(config["analysis_mode"], "rules");
-        assert_eq!(config["local"]["analysis_model"], "qwen3:1.7b");
-
-        let updated = env.put(json!({"local": {"alias": "Local"}})).await;
-        assert_eq!(updated.code(), 200);
-        assert_eq!(updated.json()["config"]["analysis_mode"], "rules");
     });
 }
 
@@ -148,13 +113,14 @@ fn saved_models_drive_the_gateway_without_a_restart() {
         assert_eq!(env.get().await.json()["source"], "env");
 
         let saved = env
-            .put(body(json!({
-                "cloud_enabled": true,
-                "cloud": merged(cloud(), json!({"alias": "Smart"})),
-                "local": merged(local(), json!({"alias": "House"})),
-            })))
+            .put(body(&[
+                merged(cloud(), json!({"alias": "Smart"})),
+                merged(local(), json!({"alias": "House"})),
+                merged(cloud(), json!({"id": "", "model": "models/Big.2"})),
+            ]))
             .await;
         assert_eq!(saved.code(), 200, "{}", saved.text());
+        assert_eq!(saved.json()["config"]["models"][2]["id"], "big-2");
 
         let config = env
             .env
@@ -164,6 +130,14 @@ fn saved_models_drive_the_gateway_without_a_restart() {
         assert_eq!(config["local_model"], "House");
         assert_eq!(config["cloud_model"], "Smart");
         assert_eq!(config["cloud_enabled"], true);
+        assert_eq!(
+            config["models"],
+            json!([
+                {"name": "House", "locality": "local"},
+                {"name": "Smart", "locality": "cloud"},
+                {"name": "models/Big.2", "locality": "cloud"},
+            ])
+        );
         let gateway = env.env.state.gateway().await.unwrap();
         let route = gateway.engine().default_route(Locality::Cloud).unwrap();
         assert_eq!(
@@ -178,64 +152,141 @@ fn saved_models_drive_the_gateway_without_a_restart() {
 fn api_keys_are_never_returned_and_kept_when_omitted() {
     run(async {
         let env = ModelsEnv::new().await;
-        env.put(body(json!({
-            "cloud_enabled": true,
-            "cloud": merged(cloud(), json!({"api_key": "AIza-secret-abcd"})),
-        })))
-        .await;
+        let secret = merged(cloud(), json!({"api_key": "AIza-secret-abcd"}));
+        env.put(body(&[local(), secret])).await;
 
         let view = env.get().await.json();
         assert!(!view.to_string().contains("AIza-secret-abcd"));
-        assert_eq!(view["config"]["cloud"]["has_api_key"], true);
-        assert_eq!(view["config"]["cloud"]["api_key_hint"], "…abcd");
+        assert_eq!(view["config"]["models"][1]["has_api_key"], true);
+        assert_eq!(view["config"]["models"][1]["api_key_hint"], "…abcd");
 
         let raw = env.env.store.load_setting("models").await.unwrap().unwrap();
-        let raw = raw["cloud"]["api_key"].as_str().unwrap().to_string();
+        let raw = raw["models"][1]["api_key"].as_str().unwrap().to_string();
         assert!(raw.starts_with("enc:v1:") && !raw.contains("AIza"));
 
-        env.put(body(json!({
-            "cloud_enabled": true,
-            "cloud": {"base_url": cloud()["base_url"], "model": "other"},
-        })))
-        .await;
-        assert_eq!(env.stored().await.cloud.base.api_key, "AIza-secret-abcd");
-        assert_eq!(env.stored().await.cloud.base.model, "other");
-        env.put(body(json!({"cloud": {"api_key": ""}}))).await;
-        assert_eq!(env.stored().await.cloud.base.api_key, "");
+        let without_key = merged(without(cloud(), "api_key"), json!({"model": "other"}));
+        env.put(body(&[local(), without_key.clone()])).await;
+        assert_eq!(env.stored("cloud").await.api_key, "AIza-secret-abcd");
+        assert_eq!(env.stored("cloud").await.model, "other");
+        let removed = merged(without_key, json!({"api_key": "", "enabled": false}));
+        assert_eq!(env.put(body(&[local(), removed])).await.code(), 200);
+        assert_eq!(env.stored("cloud").await.api_key, "");
     });
 }
 
 #[test]
-fn turning_the_cloud_off_keeps_its_settings() {
+fn models_on_one_server_share_its_key() {
     run(async {
         let env = ModelsEnv::new().await;
-        env.put(body(json!({"cloud_enabled": true, "cloud": cloud()})))
+        let on = |id: &str, url: &str| json!({"id": id, "locality": "cloud", "base_url": url, "model": id});
+        let here = "https://api.example.com/v1";
+        let there = "https://other.example.com/v1";
+        let own = merged(on("own", there), json!({"api_key": "sk-other-000000"}));
+
+        // A new model starts with the key that is there, not with another one.
+        env.put(body(&[cloud(), own])).await;
+        let added = env
+            .put(body(&[
+                without(cloud(), "api_key"),
+                on("own", there),
+                on("pro", "https://api.example.com/v1/"),
+            ]))
             .await;
-        env.put(body(json!({"cloud_enabled": false}))).await;
+        assert_eq!(added.code(), 200, "{}", added.text());
+        assert_eq!(env.stored("pro").await.api_key, "sk-test-1234567890");
+        assert_eq!(env.stored("own").await.api_key, "sk-other-000000");
+        let unknown = env
+            .put(body(&[on("new", "https://unknown.example.com/v1")]))
+            .await;
+        assert_eq!(unknown.code(), 422);
+
+        // A new key replaces the old one wherever it was used.
+        let changed = merged(on("pro", here), json!({"api_key": "sk-new-111111"}));
+        env.put(body(&[
+            without(cloud(), "api_key"),
+            on("own", there),
+            changed,
+        ]))
+        .await;
+        assert_eq!(env.stored("cloud").await.api_key, "sk-new-111111");
+        assert_eq!(env.stored("own").await.api_key, "sk-other-000000");
+
+        // A model that moves to a known server takes the key of that server.
+        env.put(body(&[
+            without(cloud(), "api_key"),
+            on("own", here),
+            on("pro", here),
+        ]))
+        .await;
+        assert_eq!(env.stored("own").await.api_key, "sk-new-111111");
+    });
+}
+
+#[test]
+fn turning_a_model_off_keeps_its_settings() {
+    run(async {
+        let env = ModelsEnv::new().await;
+        env.put(body(&[local(), cloud()])).await;
+        assert!(env.engine_has(Locality::Cloud).await);
+        let off = merged(without(cloud(), "api_key"), json!({"enabled": false}));
+        env.put(body(&[local(), off])).await;
 
         assert!(!env.engine_has(Locality::Cloud).await);
-        assert_eq!(env.stored().await.cloud.base.model, "big");
+        assert_eq!(env.stored("cloud").await.model, "big");
+        assert_eq!(env.stored("cloud").await.api_key, "sk-test-1234567890");
     });
 }
 
 #[test]
-fn cloud_cannot_be_turned_on_without_url_key_and_model() {
+fn a_model_that_is_on_needs_everything() {
+    run(async {
+        for missing in ["base_url", "api_key", "model"] {
+            let env = ModelsEnv::new().await;
+            let part = without(cloud(), missing);
+            let response = env.put(body(&[local(), part.clone()])).await;
+            assert_eq!(response.code(), 422, "{missing}");
+            let detail = response.json()["detail"].as_str().unwrap().to_string();
+            assert!(detail.contains("before it can be on"), "{detail}");
+            let off = merged(part, json!({"enabled": false}));
+            assert_eq!(env.put(body(&[local(), off])).await.code(), 200);
+        }
+        let env = ModelsEnv::new().await;
+        let bad_url = merged(local(), json!({"base_url": "localhost:11434"}));
+        assert_eq!(env.put(body(&[bad_url])).await.code(), 422);
+        let same_name = env
+            .put(body(&[local(), merged(local(), json!({"id": "two"}))]))
+            .await;
+        assert_eq!(same_name.code(), 422);
+        assert!(same_name.text().contains("Two local models are called"));
+    });
+}
+
+#[test]
+fn settings_from_before_the_list_still_work() {
     run(async {
         let env = ModelsEnv::new().await;
-        for missing in ["base_url", "api_key", "model"] {
-            let response = env
-                .put(body(
-                    json!({"cloud_enabled": true, "cloud": without(cloud(), missing)}),
-                ))
-                .await;
-            assert_eq!(response.code(), 422, "{missing}");
-        }
-        let bad_url = env
-            .put(body(
-                json!({"local": merged(local(), json!({"base_url": "localhost:11434"}))}),
-            ))
-            .await;
-        assert_eq!(bad_url.code(), 422);
+        let old = json!({
+            "local": {"base_url": "http://localhost:11434/v1", "model": "qwen3:8b"},
+            "cloud_enabled": true,
+            "cloud": {"base_url": "https://api.example.com/v1", "api_key": "sk-1", "model": "big"},
+            "extra": [{"id": "coder", "name": "Code model", "locality": "cloud", "api_key": "sk-2",
+                       "base_url": "https://code.example.com/v1", "model": "code-xl"}],
+            "order": ["coder", "local", "cloud"],
+        });
+        env.env.store.save_setting("models", &old).await.unwrap();
+        env.env.state.models_changed();
+
+        let view = env.get().await.json()["config"].clone();
+        let names: Vec<_> = (0..3).map(|n| view["models"][n]["id"].clone()).collect();
+        assert_eq!(names, ["local", "cloud", "coder"]);
+        assert_eq!(view["models"][2]["alias"], "Code model");
+        let gateway = env.env.state.gateway().await.unwrap();
+        let chain: Vec<_> = gateway
+            .engine()
+            .chain(Locality::Cloud)
+            .map(|route| route.provider.resolved_api_key())
+            .collect();
+        assert_eq!(chain, ["sk-1", "sk-2"]);
     });
 }
 
@@ -246,7 +297,7 @@ fn routing_file_takes_precedence() {
         let file = dir.path().join("routing.yaml");
         let env = ModelsEnv::with(|s| s.routing_config = file.to_string_lossy().into_owned()).await;
         assert_eq!(env.get().await.json()["source"], "routing_file");
-        assert_eq!(env.put(body(json!({}))).await.code(), 409);
+        assert_eq!(env.put(body(&[local()])).await.code(), 409);
     });
 }
 
@@ -277,9 +328,12 @@ fn test_and_list_use_the_saved_key_unless_one_is_given() {
             .await;
 
         let env = ModelsEnv::new().await;
-        env.put(body(json!({"cloud": merged(cloud(), json!({"api_key": "saved-key-9999", "base_url": base}))})))
-            .await;
-        let probe = json!({"target": "cloud", "base_url": format!("{base}/"), "model": "gemini-a"});
+        let saved = merged(
+            cloud(),
+            json!({"api_key": "saved-key-9999", "base_url": base}),
+        );
+        env.put(body(&[saved])).await;
+        let probe = json!({"id": "cloud", "locality": "cloud", "base_url": format!("{base}/"), "model": "gemini-a"});
         let tested = env
             .env
             .user_post("/v1/veilgate/models/test", &env.admin, probe.clone())
@@ -312,6 +366,7 @@ fn test_and_list_use_the_saved_key_unless_one_is_given() {
             )
             .await;
         assert_eq!(elsewhere.code(), 422);
+        assert!(elsewhere.text().contains("saved base URL"));
         assert_eq!(server.received_requests().await.unwrap().len(), 2);
     });
 }
@@ -330,14 +385,17 @@ fn a_failed_test_reports_the_error() {
             .await;
         let env = ModelsEnv::new().await;
         let base = format!("{}/v1", server.uri());
-        env.put(body(json!({"cloud": merged(cloud(), json!({"api_key": "saved-key-9999", "base_url": base}))})))
-            .await;
+        let saved = merged(
+            cloud(),
+            json!({"api_key": "saved-key-9999", "base_url": base}),
+        );
+        env.put(body(&[saved])).await;
         let failed = env
             .env
             .user_post(
                 "/v1/veilgate/models/test",
                 &env.admin,
-                json!({"target": "cloud", "base_url": base, "model": "gemini-a"}),
+                json!({"locality": "cloud", "base_url": base, "model": "gemini-a"}),
             )
             .await
             .json();
@@ -368,90 +426,16 @@ fn unconfigured_gateway_points_to_the_models_page() {
 }
 
 #[test]
-fn extra_models_save_keep_their_keys_and_route() {
+fn fields_that_are_gone_are_refused() {
     run(async {
         let env = ModelsEnv::new().await;
-        let saved = env.put(body(json!({"extra": [coder()]}))).await;
-        assert_eq!(saved.code(), 200, "{}", saved.text());
-        let view = env.get().await.json()["config"].clone();
-        assert_eq!(view["extra"][0]["api_key_hint"], "…0001");
-        assert!(!view.to_string().contains("sk-coder"));
-        assert!(view.get("rules").is_none());
-
-        env.put(body(json!({"extra": [without(coder(), "api_key")]})))
-            .await;
-        assert_eq!(
-            env.stored().await.extra[0].cloud.base.api_key,
-            "sk-coder-key-0001"
-        );
-        let gateway = env.env.state.gateway().await.unwrap();
-        assert!(gateway.engine().is_available("extra-coder"));
-    });
-}
-
-#[test]
-fn display_order_round_trips_and_does_not_change_routing() {
-    run(async {
-        let env = ModelsEnv::new().await;
-        let plain = env.put(body(json!({"extra": [coder()]}))).await;
-        assert_eq!(
-            plain.json()["config"]["order"],
-            json!(["local", "cloud", "coder"])
-        );
-        let providers = |env: &ModelsEnv| {
-            let state = env.env.state.clone();
-            async move {
-                let gateway = state.gateway().await.unwrap();
-                gateway
-                    .engine()
-                    .config()
-                    .providers
-                    .iter()
-                    .map(|p| (p.name.clone(), gateway.engine().is_available(&p.name)))
-                    .collect::<Vec<_>>()
-            }
-        };
-        let before = providers(&env).await;
-
-        let saved = env
-            .put(body(
-                json!({"extra": [coder()], "order": ["coder", "cloud", "local"]}),
-            ))
-            .await;
-        assert_eq!(saved.code(), 200, "{}", saved.text());
-        assert_eq!(
-            env.get().await.json()["config"]["order"],
-            json!(["coder", "cloud", "local"])
-        );
-        assert_eq!(providers(&env).await, before);
-    });
-}
-
-#[test]
-fn incomplete_extra_models_and_removed_routing_fields_are_refused() {
-    run(async {
-        let env = ModelsEnv::new().await;
-        let response = env
-            .put(body(json!({"extra": [without(coder(), "api_key")]})))
-            .await;
-        assert_eq!(response.code(), 422);
-        assert!(
-            response.json()["detail"]
-                .as_str()
-                .unwrap()
-                .contains("API key"),
-            "{}",
-            response.text()
-        );
-        let bad = env
-            .put(body(json!({"rules": [{"name": "x", "target": "ghost"}]})))
-            .await;
-        assert_eq!(bad.code(), 422);
-        assert!(
-            bad.text().contains("Unknown model setting"),
-            "{}",
-            bad.text()
-        );
+        for old in ["rules", "local", "cloud_enabled"] {
+            let mut payload = body(&[local()]);
+            payload[old] = json!({});
+            let bad = env.put(payload).await;
+            assert_eq!(bad.code(), 422);
+            assert!(bad.text().contains("unknown field"), "{}", bad.text());
+        }
     });
 }
 
@@ -459,37 +443,27 @@ fn incomplete_extra_models_and_removed_routing_fields_are_refused() {
 fn thinking_settings_are_saved_per_model_and_reach_the_routing() {
     run(async {
         let env = ModelsEnv::new().await;
+        let think =
+            |model: Value, level: &str| merged(model, json!({"reasoning": {"level": level}}));
 
         let saved = env
-            .put(body(json!({
-                "cloud_enabled": true,
-                "cloud": merged(cloud(), json!({"reasoning": {"level": "high"}})),
-                "local": merged(local(), json!({"reasoning": {"level": "off"}})),
+            .put(json!({
+                "models": [think(local(), "off"), think(cloud(), "high")],
                 "show_thinking": false,
-            })))
+            }))
             .await;
 
         assert_eq!(saved.code(), 200, "{}", saved.text());
         let view = env.get().await.json()["config"].clone();
-        assert_eq!(view["local"]["reasoning"]["level"], "off");
         assert_eq!(view["show_thinking"], false);
-        assert_eq!(view["cloud"]["reasoning"]["level"], "high");
+        assert_eq!(view["models"][0]["reasoning"]["level"], "off");
+        assert_eq!(view["models"][1]["reasoning"]["level"], "high");
         let gateway = env.env.state.gateway().await.unwrap();
         let routing = gateway.engine().config();
         assert!(!routing.show_thinking);
         assert_eq!(routing.providers[0].models[0].reasoning.level, Level::Off);
 
-        let again = env
-            .put(body(json!({"local": merged(local(), json!({"alias": "House"})), "show_thinking": false})))
-            .await;
-        assert_eq!(again.json()["config"]["local"]["reasoning"]["level"], "off");
-
-        let bad = env
-            .put(body(
-                json!({"local": merged(local(), json!({"reasoning": {"level": "extreme"}}))}),
-            ))
-            .await;
+        let bad = env.put(body(&[think(local(), "extreme")])).await;
         assert_eq!(bad.code(), 422);
-        let _ = Method::GET;
     });
 }

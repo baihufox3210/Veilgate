@@ -11,8 +11,10 @@ use veilgate_config::settings::{AnalysisMode, OutputPiiAction, Settings};
 use veilgate_core::message::ChatMessage;
 use veilgate_core::model::{Level, Reasoning, Style, Thinking};
 use veilgate_providers::Provider;
+use veilgate_routing::engine::RuleEngine;
 use veilgate_services::analyzer::{Analyzer, RequestAnalyzer};
 use veilgate_services::gateway::{ChatRequest, GatewayEvent, GatewayParts, GatewayService};
+use veilgate_services::health::Health;
 
 const ANALYSIS: &str =
     r#"{"contains_personal_data": false, "personal_data_types": [], "personal_data_values": []}"#;
@@ -43,11 +45,9 @@ async fn service_with(
             output_pii_action: OutputPiiAction::Off,
             ..Settings::default()
         },
-        local_provider: local,
-        cloud_provider: None,
-        analyzer,
-        routing: Some(routing),
-        providers: Some(providers),
+        analyzer: Some(analyzer),
+        routing,
+        providers,
         usage_store: None,
     })
     .await
@@ -256,6 +256,33 @@ fn nothing_about_thinking_is_sent_by_default() {
     });
 }
 
+fn analyzer(
+    provider: &Arc<FakeProvider>,
+    reasoning: Reasoning,
+    max_tokens: u64,
+) -> RequestAnalyzer {
+    let routing = RoutingConfig::from_value(json!({
+        "providers": [{"name": "local", "locality": "local", "models": [{"id": "qwen"}]}],
+        "defaults": {"local": {"provider": "local"}},
+        "analysis": {"provider": "local"},
+    }))
+    .unwrap();
+    let mut route = RuleEngine::new(routing.clone())
+        .resolve(&routing.analysis[0])
+        .unwrap();
+    route.model.reasoning = reasoning;
+    let settings = Settings {
+        analysis_max_tokens: max_tokens,
+        ..Settings::default()
+    };
+    let provider: Arc<dyn Provider> = provider.clone();
+    let health = Health::new(
+        &settings,
+        HashMap::from([("local".to_string(), provider.clone())]),
+    );
+    RequestAnalyzer::new(vec![(route, provider)], &settings, health)
+}
+
 #[test]
 fn the_analysis_never_thinks_and_has_room_to_answer() {
     run(async {
@@ -264,9 +291,10 @@ fn the_analysis_never_thinks_and_has_room_to_answer() {
             level: Level::High,
             ..Reasoning::default()
         };
-        let analyzer = RequestAnalyzer::new(provider.clone(), "qwen", Some(high), Some(512));
-
-        analyzer.analyze("hello").await.unwrap();
+        analyzer(&provider, high, 512)
+            .analyze("hello")
+            .await
+            .unwrap();
 
         let call = provider.calls().pop().unwrap();
         assert_eq!(call.options["max_tokens"], 512);
@@ -283,7 +311,7 @@ fn the_analysis_never_thinks_and_has_room_to_answer() {
             ..Reasoning::default()
         };
         let provider = FakeProvider::with(reply(ANALYSIS));
-        RequestAnalyzer::new(provider.clone(), "qwen", Some(plain), None)
+        analyzer(&provider, plain, 0)
             .analyze("hello")
             .await
             .unwrap();

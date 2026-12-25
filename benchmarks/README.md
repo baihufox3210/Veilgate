@@ -397,13 +397,17 @@ cargo test -p veilgate-tests --test gateway_flow capability_enforcement
 
 #### 依任務實測選模
 
-在自訂路由 YAML 設定 `measured_auto`，填入 `min_samples`、`min_quality`、`max_first_text_p95_ms` 及 `profiles`。這項策略用主要意圖、上下文、輸入及工具需求界定可用的量測範圍。已知且獨立的單輪文字任務，以符合品質和延遲門檻的最低估算生成成本選模。有效的雲端 profile 只能指向 `defaults.cloud`。手動指定及資料政策仍優先。Auto 受限於 `privacy.never_cloud` 時保留政策理由，並可在符合條件的本地模型中選擇。其餘請求缺少合格實測時記錄 `auto.evidence_default`，使用 profile 時記錄 `auto.evidence`。
+在自訂路由 YAML 設定 `measured_auto`，填入 `min_samples`、`min_quality`、`max_first_text_p95_ms` 及 `profiles`。這項策略用主要意圖、上下文、輸入及工具需求界定可用的量測範圍。已知且獨立的單輪文字任務，以符合品質和延遲門檻的最低估算生成成本選模。每個 profile 可以指向 `providers` 裡的任何一個聊天模型，本地或雲端皆可。手動指定及資料政策仍優先。Auto 受限於 `privacy.never_cloud` 時保留政策理由，並可在符合條件的本地模型中選擇。其餘請求缺少合格實測時記錄 `auto.evidence_default`，使用 profile 時記錄 `auto.evidence`。
+
+加上 `learn: true` 時，Gateway 會從使用紀錄量測每個模型在每種任務的表現，`profiles` 可省略。按讚與倒讚各計 1 個樣本，要求重新回答或因長度上限中斷的回答計 0.5 個負面樣本（請求自訂 `max_tokens` 時不計），在介面中保留未評的回答計 0.25 個正面樣本，30 天後權重減半。達到 `min_samples` 後以紀錄取代手寫 profile。自己的評價全數計入，其他每個人最多計 `min_samples` 的一半，因此單獨一人無法改變別人的選模。達標模型先比品質，相差 0.1 以內再比成本和首段延遲。本地模型未達標時依序試下一個模型，都未達標才輪到雲端，並受資料政策限制。規則與本地模型辨識的意圖都可匹配雲端。備援也依紀錄排序，未達標的排在最後。採用時記錄 `auto.learned`。
+
+確定留在本地且沒有工具的請求在 `ANALYSIS_MODE=hybrid` 下只做規則檢查，其餘請求在送出前仍做完整隱私分析。
 
 建立量測紀錄時，`evidence_profile_measurements` 分開列出可歸因的單輪嘗試、完成、生成失敗、可用摘要及成本與首段延遲覆蓋數。`quality` 以可用摘要除以可歸因的嘗試數，已開始生成但失敗的請求留在分母。政策拒絕、改派及生成前未能歸因的失敗留在營運統計。首段延遲只用可觀測樣本，成本或延遲覆蓋不齊全時不匯出 routing 候選。僅開發集輸出 `evidence_profile_candidates`，且只涵蓋沒有歷史訊息、分類為獨立的工單。報告的 `routing_quality` 以同工單同輪次至少一個強制模式答對的案例為母數，分別計 Auto 選到已知合格模型與 Auto 實際答對的次數。沒有合格候選的案例仍列入全樣本結果。
 
 `replay_summary.py` 可加上 `--labels held-out.jsonl`，以相同案例 ID 比較兩版的主意圖 Macro-F1、意圖混淆矩陣、上下文及需求判定一致率。每列包含 `id` 與 `expected`，後者請標註 `intent`、`context`、`requirements`；可加 `slice: "zh-Hant"` 分列繁中。按完整對話分組再切分資料，將人工標註的驗收集封存。現有 8,000 筆公開回放仍是無標註的覆蓋率比較。
 
-在 `ANALYSIS_MODE=hybrid` 下，規則無法辨識主意圖時，本地模型會讀取當前訊息和最多四則相關的文字對話補判。工具資料和系統提示不進入語意上下文。`ANALYSIS_MODE=llm` 也對規則已有結果的案例收集模型建議，兩者衝突時採用規則。API 的 `intent_source` 標明採用來源。模型補判可匹配本地 profile，雲端 profile 只接受規則辨識的意圖。只有本地的 Hybrid 路徑若無法在五秒內完成額外分析，仍可用規則結果處理原請求。
+在 `ANALYSIS_MODE=hybrid` 下，規則無法辨識主意圖時，本地模型會讀取當前訊息和最多四則相關的文字對話補判。工具資料和系統提示不進入語意上下文。`ANALYSIS_MODE=llm` 也對規則已有結果的案例收集模型建議，兩者衝突時採用規則。API 的 `intent_source` 標明採用來源。模型補判可匹配本地 profile，未啟用 `learn` 時，雲端 profile 只接受規則辨識的意圖。只有本地的 Hybrid 路徑若無法在五秒內完成額外分析，仍可用規則結果處理原請求。
 
 用 `classify.py --fixture benchmarks/semantic_intent_pilot.json` 在隔離 Gateway 指定本地路由，可用 `intent_comparison` 比較規則、本地模型和實際分類的 Macro-F1。這份 fixture 是事先標註的合成驗證題。缺少模型建議的案例計為 `unknown`。正式評測可用 `slice` 指定繁中或多輪等子集，並採用獨立保留的人工標註語料。
 

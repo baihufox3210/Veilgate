@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-use crate::types::{ChatResult, Redaction};
+use crate::types::{no_response, ChatResult, Redaction};
 use crate::util::now_ms;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -70,7 +70,7 @@ pub fn data_label(kind: &str) -> String {
         "private_key" => "private key",
         "password" => "password",
         "person_name" => "name",
-        "other" => "other (found by the analysis model)",
+        "other" => "other",
         _ => kind,
     }
     .to_string()
@@ -208,7 +208,9 @@ pub fn apply_event(mut entry: LogEntry, event: &Value) -> LogEntry {
                 if field(classification, "intent_source") == "local_model" {
                     summary.push_str(" · classified by the local model");
                 }
-                entry.lines.push(line(Tone::Info, "classification", summary));
+                entry
+                    .lines
+                    .push(line(Tone::Info, "classification", summary));
             }
             let found = event
                 .get("contains_personal_data")
@@ -342,9 +344,9 @@ pub fn apply_event(mut entry: LogEntry, event: &Value) -> LogEntry {
             "fallback",
             format!(
                 "{} → {} ({}) · {}",
-                upper(&field(event, "from")),
-                upper(&field(event, "to")),
-                field(event, "to_provider"),
+                field(event, "from_model"),
+                field(event, "to_model"),
+                field(event, "to"),
                 field(event, "reason")
             ),
         )),
@@ -390,7 +392,9 @@ pub fn finish_entry(mut entry: LogEntry, result: &ChatResult) -> LogEntry {
         ),
     ));
     if let Some(first) = perf.and_then(|p| p.first_text_ms) {
-        entry.lines.push(line(Tone::Info, "first text", ms(Some(first))));
+        entry
+            .lines
+            .push(line(Tone::Info, "first text", ms(Some(first))));
     }
     if let Some(u) = usage {
         entry.lines.push(line(
@@ -402,12 +406,8 @@ pub fn finish_entry(mut entry: LogEntry, result: &ChatResult) -> LogEntry {
             ),
         ));
     }
-    if let Some(from) = &result.routing.fallback_from {
-        entry.lines.push(line(
-            Tone::Warn,
-            "fallback",
-            format!("the first choice ({from}) failed"),
-        ));
+    if let Some(text) = no_response(&result.routing.failed()) {
+        entry.lines.push(line(Tone::Warn, "fallback", text));
     }
     if let Some(findings) = result
         .routing

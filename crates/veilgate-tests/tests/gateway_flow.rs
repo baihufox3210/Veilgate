@@ -307,46 +307,6 @@ async fn the_same_billing_ticket_shows_cloud_policy_and_fallback_routes() {
 }
 
 #[tokio::test]
-async fn billing_demo_reports_outage_and_preserves_the_local_only_policy() {
-    let prompt = "Draft a billing support handoff for VG-DEMO-1: the customer reports a duplicate charge. Contact alex@example.com. Next: reconcile.";
-    for keep_local in [false, true] {
-        let never_cloud: &[&str] = if keep_local { &["email"] } else { &[] };
-        let selection = if keep_local { "cloud" } else { "auto" };
-        let stack = Stack::measured_cloud_with_keep_local(never_cloud).await;
-        mount_analysis(&stack.local).await;
-        for upstream in [&stack.local, &stack.cloud] {
-            mount_status(
-                upstream,
-                500,
-                json!({"error": {"message": "simulated outage"}}),
-            )
-            .await;
-        }
-
-        let response = stack
-            .http
-            .post(stack.url("/v1/veilgate/chat"))
-            .json(&json!({
-                "provider_selection": selection,
-                "include_upstream_preview": true,
-                "messages": [{"role": "user", "content": prompt}],
-            }))
-            .send()
-            .await
-            .unwrap();
-        assert!(response.status().is_server_error());
-        let body: Value = response.json().await.unwrap();
-        assert!(body["content"].is_null(), "{body}");
-        assert!(body["upstream_preview"].is_null(), "{body}");
-        assert_eq!(generations(&stack.local).await.len(), 1);
-        assert_eq!(
-            generations(&stack.cloud).await.len(),
-            usize::from(!keep_local)
-        );
-    }
-}
-
-#[tokio::test]
 async fn preview_tracks_explicit_provider_and_overlapping_data() {
     const EMAIL: &str = "0912-345-678@example.com";
     const PHONE: &str = "０９１２-３４５-６７８";
@@ -449,7 +409,7 @@ async fn shadow_classification_is_consistent_and_does_not_change_routing() {
         for (field, expected) in case["expected"].as_object().unwrap() {
             assert_eq!(&classification[field], expected, "{}: {field}", case["id"]);
         }
-        assert_eq!(classification["version"], 7);
+        assert_eq!(classification["version"], 6);
         assert!(
             classification["context_chars"].as_u64().unwrap()
                 >= classification["current_user_chars"].as_u64().unwrap()

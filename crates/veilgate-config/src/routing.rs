@@ -1,10 +1,10 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use veilgate_core::model::{Locality, Reasoning};
 
-use crate::settings::{ConfigError, Settings, invalid};
+use crate::settings::{ConfigError, invalid};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -97,11 +97,38 @@ impl Target {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// The models of each side that answer without being asked for by name. The
+/// first one is used, and the next one when it does not respond.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Defaults {
-    pub local: Target,
-    #[serde(default)]
-    pub cloud: Option<Target>,
+    #[serde(deserialize_with = "one_or_many")]
+    pub local: Vec<Target>,
+    #[serde(default, deserialize_with = "one_or_many")]
+    pub cloud: Vec<Target>,
+}
+
+impl Defaults {
+    pub fn on(&self, locality: Locality) -> &[Target] {
+        match locality {
+            Locality::Local => &self.local,
+            Locality::Cloud => &self.cloud,
+        }
+    }
+}
+
+/// `local: {provider: ollama}` is short for a list with one entry.
+fn one_or_many<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Target>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Targets {
+        Many(Vec<Target>),
+        One(Target),
+    }
+    Ok(match Option::<Targets>::deserialize(deserializer)? {
+        None => Vec::new(),
+        Some(Targets::One(target)) => vec![target],
+        Some(Targets::Many(targets)) => targets,
+    })
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -123,18 +150,7 @@ pub struct MeasuredRoute {
     pub quality: f64,
     pub generation_cost_usd: f64,
     pub first_text_p95_ms: f64,
-    #[serde(default)]
-    pub min_context_chars: usize,
     pub max_context_chars: usize,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub grounded_evidence: Option<GroundedEvidence>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct GroundedEvidence {
-    pub ambiguity_weight: f64,
-    pub min_priority: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -143,21 +159,25 @@ pub struct MeasuredAuto {
     pub min_samples: u64,
     pub min_quality: f64,
     pub max_first_text_p95_ms: f64,
+    #[serde(default)]
     pub profiles: Vec<MeasuredRoute>,
+    /// Also measures every model by how its answers are received, and tries
+    /// the next one when a model does badly at a kind of task.
+    #[serde(default)]
+    pub learn: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct GroundedQaCascade {
-    pub max_escalation_percent: u32,
-    pub max_escalations_per_minute: u32,
-    pub min_passage_chars: usize,
-    #[serde(default = "default_escalation_timeout_ms")]
-    pub escalation_timeout_ms: u64,
-}
-
-fn default_escalation_timeout_ms() -> u64 {
-    4_000
+impl MeasuredAuto {
+    /// Everything that is known comes from past answers.
+    pub fn learned() -> Self {
+        Self {
+            min_samples: 5,
+            min_quality: 0.7,
+            max_first_text_p95_ms: 20_000.0,
+            profiles: Vec::new(),
+            learn: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -165,15 +185,19 @@ fn default_escalation_timeout_ms() -> u64 {
 pub struct RoutingConfig {
     pub providers: Vec<ProviderConfig>,
     pub defaults: Defaults,
-    pub analysis: Target,
+    /// Looks for personal data before anything leaves. The next one is asked
+    /// when the first cannot answer.
+    #[serde(deserialize_with = "one_or_many")]
+    pub analysis: Vec<Target>,
+    /// Answers `/v1/embeddings` only, never a chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub embedding: Option<Target>,
     #[serde(default)]
     pub privacy: PrivacyConfig,
     #[serde(default = "default_true")]
     pub show_thinking: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub measured_auto: Option<MeasuredAuto>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub grounded_qa_cascade: Option<GroundedQaCascade>,
 }
 
 impl RoutingConfig {
@@ -223,49 +247,14 @@ impl RoutingConfig {
             return Err(invalid("Provider names must be unique"));
         }
 
-        let mut targets: Vec<(String, &Target)> = vec![
-            ("defaults.local".into(), &self.defaults.local),
-            ("analysis".into(), &self.analysis),
-        ];
-        if let Some(cloud) = &self.defaults.cloud {
-            targets.push(("defaults.cloud".into(), cloud));
-        }
-        for (place, target) in targets {
-            let provider = self.provider(&target.provider).ok_or_else(|| {
-                invalid(format!("{place}: unknown provider '{}'", target.provider))
-            })?;
-            if let Some(model) = &target.model
-                && provider.model(model).is_none()
-            {
-                return Err(invalid(format!(
-                    "{place}: provider '{}' has no model '{model}'",
-                    provider.name
-                )));
-            }
-        }
+        self.validate_targets()?;
 
-        if let Some(cascade) = self.grounded_qa_cascade
-            && (!(1..=100).contains(&cascade.max_escalation_percent)
-                || cascade.max_escalations_per_minute == 0
-                || cascade.min_passage_chars == 0
-                || !(1..=60_000).contains(&cascade.escalation_timeout_ms)
-                || self
-                    .defaults
-                    .cloud
-                    .as_ref()
-                    .and_then(|target| self.resolve(target))
-                    .is_none_or(|(provider, _)| provider.locality != Locality::Cloud))
-        {
-            return Err(invalid(
-                "grounded_qa_cascade: invalid limits or missing cloud default",
-            ));
-        }
         if let Some(auto) = &self.measured_auto {
             if auto.min_samples == 0
                 || !(0.0..=1.0).contains(&auto.min_quality)
                 || !auto.max_first_text_p95_ms.is_finite()
                 || auto.max_first_text_p95_ms <= 0.0
-                || auto.profiles.is_empty()
+                || (auto.profiles.is_empty() && !auto.learn)
             {
                 return Err(invalid(
                     "measured_auto: invalid thresholds or empty profiles",
@@ -277,22 +266,6 @@ impl RoutingConfig {
                     .provider(&profile.provider)
                     .and_then(|provider| provider.model(&profile.model))
                     .ok_or_else(|| invalid("measured_auto: unknown profile provider or model"))?;
-                if self
-                    .provider(&profile.provider)
-                    .is_some_and(|p| p.locality == Locality::Cloud)
-                    && self
-                        .defaults
-                        .cloud
-                        .as_ref()
-                        .and_then(|target| self.resolve(target))
-                        .is_none_or(|(provider, default)| {
-                            provider.name != profile.provider || default.id != model.id
-                        })
-                {
-                    return Err(invalid(
-                        "measured_auto: evidence cloud profiles must use defaults.cloud",
-                    ));
-                }
                 if !matches!(
                     profile.intent.as_str(),
                     "summarize"
@@ -302,7 +275,6 @@ impl RoutingConfig {
                         | "explain"
                         | "create"
                         | "compare"
-                        | "grounded_qa"
                 ) {
                     return Err(invalid(
                         "measured_auto: unsupported intent for evidence strategy",
@@ -311,17 +283,11 @@ impl RoutingConfig {
                 if profile.intent.is_empty()
                     || profile.samples == 0
                     || profile.max_context_chars == 0
-                    || profile.min_context_chars > profile.max_context_chars
                     || !(0.0..=1.0).contains(&profile.quality)
                     || !profile.generation_cost_usd.is_finite()
                     || profile.generation_cost_usd < 0.0
                     || !profile.first_text_p95_ms.is_finite()
                     || profile.first_text_p95_ms <= 0.0
-                    || profile.grounded_evidence.is_some_and(|evidence| {
-                        profile.intent != "grounded_qa"
-                            || !(0.0..=1.0).contains(&evidence.ambiguity_weight)
-                            || !(0.0..=1.0).contains(&evidence.min_priority)
-                    })
                     || !profiles.insert((&profile.provider, &model.id, &profile.intent))
                 {
                     return Err(invalid("measured_auto: invalid or duplicate model profile"));
@@ -329,27 +295,57 @@ impl RoutingConfig {
             }
         }
 
-        let checks = [
+        Ok(())
+    }
+
+    fn validate_targets(&self) -> Result<(), ConfigError> {
+        if self.defaults.local.is_empty() {
+            return Err(invalid("defaults.local: name at least one model"));
+        }
+        if self.analysis.is_empty() {
+            return Err(invalid("analysis: name at least one model"));
+        }
+        let one = |target| std::slice::from_ref(target);
+        let places = [
             (
                 "defaults.local",
-                Some(&self.defaults.local),
+                self.defaults.local.as_slice(),
                 Locality::Local,
             ),
+            ("defaults.cloud", &self.defaults.cloud, Locality::Cloud),
+            // Both see text that is not masked.
+            ("analysis", &self.analysis, Locality::Local),
             (
-                "defaults.cloud",
-                self.defaults.cloud.as_ref(),
-                Locality::Cloud,
+                "embedding",
+                self.embedding.as_ref().map_or(&[], one),
+                Locality::Local,
             ),
-            ("analysis", Some(&self.analysis), Locality::Local),
         ];
-        for (place, target, locality) in checks {
-            if let Some(target) = target
-                && self.provider(&target.provider).map(|p| p.locality) != Some(locality)
-            {
-                return Err(invalid(format!(
-                    "{place} must use a {} provider",
-                    locality.as_str()
-                )));
+        for (place, targets, locality) in places {
+            let mut models = HashSet::new();
+            for target in targets {
+                let provider = self.provider(&target.provider).ok_or_else(|| {
+                    invalid(format!("{place}: unknown provider '{}'", target.provider))
+                })?;
+                let Some((_, model)) = self.resolve(target) else {
+                    return Err(invalid(format!(
+                        "{place}: provider '{}' has no model '{}'",
+                        provider.name,
+                        target.model.as_deref().unwrap_or_default()
+                    )));
+                };
+                if provider.locality != locality {
+                    return Err(invalid(format!(
+                        "{place} must use a {} provider",
+                        locality.as_str()
+                    )));
+                }
+                if !models.insert((&provider.name, &model.id)) {
+                    return Err(invalid(format!(
+                        "{place}: '{}' is listed twice",
+                        model.public_id()
+                    )));
+                }
             }
         }
         Ok(())
@@ -368,67 +364,47 @@ impl RoutingConfig {
         Some((provider, model))
     }
 
-    pub fn find_model(&self, model_id: &str) -> Option<(&ProviderConfig, &ModelConfig)> {
+    /// Every model that can answer a chat. One that is only named under
+    /// `analysis` or `embedding` is kept for that.
+    pub fn chat_models(&self) -> impl Iterator<Item = (&ProviderConfig, &ModelConfig)> {
+        let resolved = |target| self.resolve(target).map(|(p, m)| (&p.name, &m.id));
+        let chats: HashSet<_> = (self.defaults.local.iter())
+            .chain(&self.defaults.cloud)
+            .filter_map(resolved)
+            .collect();
+        let helpers: HashSet<_> = self
+            .analysis
+            .iter()
+            .chain(&self.embedding)
+            .filter_map(resolved)
+            .filter(|model| !chats.contains(model))
+            .collect();
         self.providers
             .iter()
-            .find_map(|p| p.model(model_id).map(|m| (p, m)))
+            .flat_map(|p| p.models.iter().map(move |m| (p, m)))
+            .filter(move |(p, m)| !helpers.contains(&(&p.name, &m.id)))
+    }
+
+    /// The model people know by this name, or the one a server knows by it.
+    /// Servers may use one name for different models; the names people see are
+    /// their own on each side.
+    pub fn find_model(
+        &self,
+        name: &str,
+        locality: Option<Locality>,
+    ) -> Option<(&ProviderConfig, &ModelConfig)> {
+        let on_side = |p: &ProviderConfig| locality.is_none_or(|side| p.locality == side);
+        let find = |known: fn(&ModelConfig, &str) -> bool| {
+            self.chat_models()
+                .find(|(p, m)| on_side(p) && known(m, name))
+        };
+        find(|m, name| m.public_id() == name).or_else(|| find(|m, name| m.id == name))
     }
 }
 
 pub fn load_routing_config(path: impl AsRef<Path>) -> Result<RoutingConfig, ConfigError> {
     let text = std::fs::read_to_string(path).map_err(|e| invalid(e.to_string()))?;
     RoutingConfig::from_yaml(&text)
-}
-
-fn non_empty(text: &str) -> Option<String> {
-    (!text.is_empty()).then(|| text.to_string())
-}
-
-pub fn config_from_settings(settings: &Settings, cloud_enabled: bool) -> RoutingConfig {
-    let local_model = if settings.local_model.is_empty() {
-        "unconfigured"
-    } else {
-        &settings.local_model
-    };
-    let mut providers = vec![ProviderConfig {
-        name: "local".into(),
-        locality: Locality::Local,
-        base_url: non_empty(&settings.local_base_url),
-        api_key: Some(settings.local_api_key.clone()),
-        api_key_env: None,
-        models: vec![ModelConfig::new(
-            local_model,
-            non_empty(&settings.local_model_alias),
-        )],
-    }];
-    let mut cloud = None;
-    if cloud_enabled && !settings.cloud_model.is_empty() {
-        providers.push(ProviderConfig {
-            name: "cloud".into(),
-            locality: Locality::Cloud,
-            base_url: non_empty(&settings.cloud_base_url),
-            api_key: Some(settings.cloud_api_key.clone()),
-            api_key_env: None,
-            models: vec![ModelConfig::new(
-                &settings.cloud_model,
-                non_empty(&settings.cloud_model_alias),
-            )],
-        });
-        let target = Target::provider("cloud");
-        cloud = Some(target);
-    }
-    RoutingConfig {
-        providers,
-        defaults: Defaults {
-            local: Target::provider("local"),
-            cloud,
-        },
-        analysis: Target::provider("local"),
-        privacy: PrivacyConfig::default(),
-        show_thinking: true,
-        measured_auto: None,
-        grounded_qa_cascade: None,
-    }
 }
 
 #[cfg(test)]
@@ -462,7 +438,7 @@ mod tests {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../routing.example.yaml");
         let loaded = load_routing_config(path).unwrap();
         assert_eq!(
-            loaded.find_model("gemini-2.5-pro").unwrap().0.name,
+            loaded.find_model("gemini-2.5-pro", None).unwrap().0.name,
             "gemini"
         );
     }
@@ -500,48 +476,84 @@ mod tests {
     }
 
     #[test]
-    fn config_from_settings_builds_local_and_cloud() {
-        let mut vars = std::collections::HashMap::new();
-        vars.insert("LOCAL_MODEL".to_string(), "qwen".to_string());
-        vars.insert("CLOUD_MODEL".to_string(), "gpt".to_string());
-        let settings = Settings::from_map(&vars).unwrap();
-        let config = config_from_settings(&settings, true);
-        config.validate().unwrap();
-        assert_eq!(config.providers[0].resolved_api_key(), "local");
-        assert_eq!(config.providers[1].resolved_api_key(), "");
-        assert!(
-            config_from_settings(&settings, false)
-                .defaults
-                .cloud
-                .is_none()
-        );
+    fn a_side_can_have_several_defaults() {
+        let targets = json!([{"provider": "gemini"}, {"provider": "gemini", "model": "pro"}]);
+        let several = config(json!({
+            "defaults": {"local": {"provider": "ollama"}, "cloud": targets},
+        }))
+        .unwrap();
+        let names: Vec<_> = several
+            .defaults
+            .cloud
+            .iter()
+            .map(|t| several.resolve(t).unwrap().1.id.as_str())
+            .collect();
+        assert_eq!(names, ["flash", "pro"]);
+        assert_eq!(several.defaults.local.len(), 1);
+
+        let none =
+            config(json!({"defaults": {"local": {"provider": "ollama"}, "cloud": null}})).unwrap();
+        assert!(none.defaults.cloud.is_empty());
+
+        let twice = json!([{"provider": "gemini"}, {"provider": "gemini", "model": "flash"}]);
+        let error = config(json!({"defaults": {"local": {"provider": "ollama"}, "cloud": twice}}))
+            .unwrap_err();
+        assert!(error.to_string().contains("'flash' is listed twice"));
     }
 
     #[test]
-    fn grounded_qa_profiles_validate_context_range() {
-        let measured = |min: Value, max: usize| {
-            let mut profile = json!({"intent": "grounded_qa", "provider": "ollama", "model": "qwen",
-                "samples": 3, "quality": 0.9, "generation_cost_usd": 0.0,
-                "first_text_p95_ms": 100, "max_context_chars": max});
-            if !min.is_null() {
-                profile["min_context_chars"] = min;
-            }
-            config(
-                json!({"measured_auto": {"min_samples": 1, "min_quality": 0.5,
-                "max_first_text_p95_ms": 500, "profiles": [profile]}}),
-            )
+    fn a_name_people_see_wins_over_a_name_on_a_server() {
+        let found = config(json!({"providers": [
+            {"name": "ollama", "locality": "local", "models": [{"id": "qwen", "alias": "fast"}, {"id": "nomic"}]},
+            {"name": "second", "locality": "local", "models": [{"id": "qwen"}]},
+            {"name": "gemini", "locality": "cloud", "api_key": "k", "models": [{"id": "qwen"}]},
+        ], "embedding": {"provider": "ollama", "model": "nomic"}}))
+        .unwrap();
+        let provider = |name, side| found.find_model(name, side).map(|(p, _)| p.name.as_str());
+        assert_eq!(provider("qwen", None), Some("second"));
+        assert_eq!(provider("fast", None), Some("ollama"));
+        assert_eq!(provider("qwen", Some(Locality::Cloud)), Some("gemini"));
+        assert_eq!(provider("fast", Some(Locality::Cloud)), None);
+        // It makes no answers, so it cannot be asked for one.
+        assert_eq!(provider("nomic", None), None);
+    }
+
+    #[test]
+    fn the_analysis_may_have_several_models_of_its_own_side() {
+        let analysis = |targets: Value| config(json!({"analysis": targets}));
+        let ollama = json!({"provider": "ollama"});
+        assert_eq!(analysis(ollama.clone()).unwrap().analysis.len(), 1);
+        for (targets, problem) in [
+            (json!([]), "analysis: name at least one model"),
+            (json!([ollama, ollama]), "is listed twice"),
+            (
+                json!([ollama, {"provider": "gemini"}]),
+                "analysis must use a local provider",
+            ),
+        ] {
+            let error = analysis(targets).unwrap_err().to_string();
+            assert!(error.contains(problem), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_model_kept_for_the_analysis_does_not_chat() {
+        let models = json!([
+            {"name": "ollama", "locality": "local", "models": [{"id": "qwen"}, {"id": "small"}]},
+        ]);
+        let chats = |analysis: &str| {
+            config(json!({
+                "providers": models,
+                "defaults": {"local": {"provider": "ollama"}},
+                "analysis": {"provider": "ollama", "model": analysis},
+            }))
+            .unwrap()
+            .chat_models()
+            .map(|(_, m)| m.id.clone())
+            .collect::<Vec<_>>()
         };
-        let profile = |config: RoutingConfig| config.measured_auto.unwrap().profiles[0].clone();
-        assert_eq!(
-            profile(measured(Value::Null, 10).unwrap()).min_context_chars,
-            0
-        );
-        assert_eq!(
-            profile(measured(json!(10), 10).unwrap()).min_context_chars,
-            10
-        );
-        assert!(measured(json!(11), 10).is_err());
-        assert!(config(json!({})).unwrap().measured_auto.is_none());
+        assert_eq!(chats("small"), ["qwen"]);
+        assert_eq!(chats("qwen"), ["qwen", "small"]);
     }
 
     #[test]

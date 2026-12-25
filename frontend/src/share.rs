@@ -3,10 +3,12 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::api::{self, User};
-use crate::common::Modal;
+use crate::common::{Icon, Modal};
+use crate::icons;
+use crate::rows::{Foot, Group, Row};
 use crate::types::Conversation;
 use crate::util::{copy_text, window};
-use crate::widgets::{Probe, Status};
+use crate::widgets::Status;
 
 #[derive(Clone, PartialEq, Deserialize)]
 struct Share {
@@ -97,11 +99,7 @@ pub fn ShareDialog(
                     let created = share().flatten().is_none();
                     visibility.set(saved.visibility.clone());
                     share.set(Some(Some(saved)));
-                    link_status.set(Status::ok(if created {
-                        "Link created. It shows the conversation as it is now."
-                    } else {
-                        "Link updated with the current messages."
-                    }));
+                    link_status.set(Status::ok(if created { "Created" } else { "Updated" }));
                 }
                 Err(e) => link_status.set(Status::err(e)),
             }
@@ -122,7 +120,7 @@ pub fn ShareDialog(
             {
                 Ok(_) => {
                     share.set(Some(None));
-                    link_status.set(Status::ok("The link no longer works."));
+                    link_status.set(Status::ok("Stopped sharing"));
                 }
                 Err(e) => link_status.set(Status::err(e)),
             }
@@ -175,7 +173,7 @@ pub fn ShareDialog(
                 {
                     Ok(_) => {
                         names.set(String::new());
-                        chat_status.set(Status::ok("Members updated."));
+                        chat_status.set(Status::ok("Updated"));
                         on_membership_changed.call(());
                     }
                     Err(e) => chat_status.set(Status::err(e)),
@@ -188,85 +186,69 @@ pub fn ShareDialog(
     let vis = visibility();
     let busy = working();
     let has_turns = !conversation.turns.is_empty();
-    let intro = match &shared {
-        Some(s) if owner => {
-            "Everyone here can read this conversation and keep chatting in it.".to_string()
-        }
-        Some(s) => format!(
-            "Shared by {}. Everyone here can read it and keep chatting in it.",
-            s.owner
-        ),
-        None => String::new(),
-    };
 
     rsx! {
-        Modal { on_close: move |_| on_close.call(()),
-            section { class: "confirm-modal settings-modal share-modal", role: "dialog", "aria-modal": "true", "aria-labelledby": "share-title",
-                div { class: "settings-head",
-                    div { span { class: "eyebrow", "SHARE" } h2 { id: "share-title", "{conversation.title}" } }
-                    button { class: "icon-button", onclick: move |_| on_close.call(()), "aria-label": "Close", "×" }
+        Modal { on_close,
+            section { class: "dialog share", "aria-labelledby": "share-title",
+                header {
+                    h2 { id: "share-title", "Share “{conversation.title}”" }
+                    button { r#type: "button", class: "icon-button", onclick: move |_| on_close.call(()), "aria-label": "Close", title: "Close", Icon { d: icons::CLOSE } }
                 }
-                div { class: "settings-section first",
-                    h3 { "Share a link" }
-                    div { class: "segmented share-visibility", role: "radiogroup", "aria-label": "Who can open the link",
-                        button { r#type: "button", role: "radio", class: if vis == "accounts" { "selected" } else { "" },
-                            onclick: move |_| { visibility.set("accounts".into()); if share().flatten().is_some() { save_link.call(Some("accounts".into())); } }, "People signed in here" }
-                        button { r#type: "button", role: "radio", class: if vis == "public" { "selected" } else { "" },
-                            onclick: move |_| { visibility.set("public".into()); if share().flatten().is_some() { save_link.call(Some("public".into())); } }, "Anyone with the link" }
+                Group { title: "Link",
+                    div { class: "block",
+                        div { class: "segmented share-visibility", role: "radiogroup", "aria-label": "Who can open the link",
+                            button { r#type: "button", role: "radio", "aria-checked": "{vis == \"accounts\"}", class: if vis == "accounts" { "selected" },
+                                onclick: move |_| { visibility.set("accounts".into()); if share().flatten().is_some() { save_link.call(Some("accounts".into())); } }, "Signed-in people" }
+                            button { r#type: "button", role: "radio", "aria-checked": "{vis == \"public\"}", class: if vis == "public" { "selected" },
+                                onclick: move |_| { visibility.set("public".into()); if share().flatten().is_some() { save_link.call(Some("public".into())); } }, "Anyone" }
+                        }
                     }
-                    if vis == "public" {
-                        small { class: "settings-hint", "Anyone with the link can read it without signing in. Check for personal data first." }
-                    }
-                    match share() {
-                        None => rsx! { p { "Loading…" } },
-                        Some(Some(current)) => {
+                    if let Some(Some(current)) = share() {
+                        {
                             let url = share_url(&current.id);
                             let copy_url = url.clone();
                             rsx! {
-                                div { class: "callback-row",
+                                div { class: "block field-row share-link",
                                     code { "{url}" }
-                                    button { r#type: "button", class: "text-action", onclick: move |_| { let u = copy_url.clone(); spawn(async move { copied.set(copy_text(&u).await); }); }, if copied() { "Copied" } else { "Copy" } }
-                                }
-                                div { class: "probe-row",
-                                    button { r#type: "button", class: "cancel-button", onclick: move |_| save_link.call(None), disabled: busy, "Update link" }
-                                    button { r#type: "button", class: "text-action danger", onclick: stop_sharing, disabled: busy, "Stop sharing" }
+                                    button { r#type: "button", class: "button", onclick: move |_| { let u = copy_url.clone(); spawn(async move { copied.set(copy_text(&u).await); }); }, if copied() { "Copied" } else { "Copy" } }
                                 }
                             }
                         }
-                        Some(None) => {
-                            rsx! { div { class: "probe-row", button { r#type: "button", class: "send-button", onclick: move |_| save_link.call(None), disabled: busy || !has_turns, "Create link" } } }
+                    }
+                    Foot { status: link_status(),
+                        match share() {
+                            None => rsx! {},
+                            Some(Some(_)) => rsx! {
+                                button { r#type: "button", class: "button", onclick: stop_sharing, disabled: busy, "Stop sharing" }
+                                button { r#type: "button", class: "button", onclick: move |_| save_link.call(None), disabled: busy, "Update link" }
+                            },
+                            Some(None) => rsx! { button { r#type: "button", class: "button primary", onclick: move |_| save_link.call(None), disabled: busy || !has_turns, "Create link" } },
                         }
                     }
-                    Probe { status: link_status() }
                 }
-                div { class: "settings-section",
-                    h3 { "Chat together" }
+                Group { title: "People in this chat",
                     if let Some(info) = shared.clone() {
-                        p { "{intro}" }
-                        ul { class: "member-list",
-                            for name in info.members.iter() {
-                                li { key: "{name}",
-                                    span { {format!("{name}{}{}", if *name == info.owner { " · owner" } else { "" }, if name.to_lowercase() == user.username.to_lowercase() { " (you)" } else { "" })} }
-                                    if owner && *name != info.owner {
-                                        button { r#type: "button", class: "text-action danger", disabled: busy, onclick: { let name = name.clone(); move |_| change_members.call(json!({"remove": [name.clone()]})) }, "Remove" }
-                                    }
+                        for name in info.members.iter() {
+                            Row { key: "{name}", label: name.clone(),
+                                badge: if *name == info.owner { "Owner" } else { "" },
+                                if owner && *name != info.owner {
+                                    button { r#type: "button", class: "button", disabled: busy, onclick: { let name = name.clone(); move |_| change_members.call(json!({"remove": [name.clone()]})) }, "Remove" }
                                 }
                             }
                         }
                         if owner {
-                            div { class: "field-row",
-                                input { value: "{names}", placeholder: "Add usernames, separated by commas", "aria-label": "Usernames to add", oninput: move |e| names.set(e.value()) }
-                                button { r#type: "button", class: "cancel-button", disabled: busy || names().trim().is_empty(), onclick: move |_| change_members.call(json!({"add": parse_names(&names())})), "Add" }
+                            div { class: "block field-row",
+                                input { value: "{names}", placeholder: "Usernames, e.g. alex, sam", "aria-label": "Usernames to add", oninput: move |e| names.set(e.value()) }
+                                button { r#type: "button", class: "button", disabled: busy || names().trim().is_empty(), onclick: move |_| change_members.call(json!({"add": parse_names(&names())})), "Add" }
                             }
                         }
                     } else {
-                        p { "Invite people by username. They see this conversation in their list and can continue it; each message shows who sent it. Requests are analyzed and billed to whoever sends them." }
-                        div { class: "field-row",
-                            input { value: "{names}", placeholder: "Usernames, separated by commas", "aria-label": "Usernames to invite", oninput: move |e| names.set(e.value()) }
-                            button { r#type: "button", class: "send-button", onclick: start_chat, disabled: busy || names().trim().is_empty(), "Start shared chat" }
+                        div { class: "block field-row",
+                            input { value: "{names}", placeholder: "Usernames, e.g. alex, sam", "aria-label": "Usernames to invite", oninput: move |e| names.set(e.value()) }
+                            button { r#type: "button", class: "button primary", onclick: start_chat, disabled: busy || names().trim().is_empty(), "Add" }
                         }
                     }
-                    Probe { status: chat_status() }
+                    if chat_status().is_some() { Foot { status: chat_status() } }
                 }
             }
         }

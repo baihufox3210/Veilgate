@@ -4,9 +4,11 @@ use futures_util::future::join;
 use veilgate_config::settings::AnalysisMode;
 use veilgate_core::error::GatewayError;
 use veilgate_core::message::ChatMessage;
+use veilgate_core::model::Locality;
 use veilgate_core::usage::TokenUsage;
 use veilgate_privacy::rules::rule_analysis;
 use veilgate_privacy::schemas::RequestAnalysis;
+use veilgate_routing::Selection;
 
 use super::helpers::{
     ANALYSIS_BATCH_SEPARATOR, analysis_texts, dedup, merge, message_texts, share_of_batch,
@@ -148,10 +150,11 @@ impl GatewayService {
             .map(|input| format!("semantic-intent:v2\0{}", serde_json::json!([latest, input])));
         let rules_only = mode == AnalysisMode::Rules
             || (mode == AnalysisMode::Hybrid
-                && !use_evidence
-                && request.model.is_none()
-                && (engine.defaults.cloud.is_none()
-                    || request.provider_selection == veilgate_routing::Selection::Local));
+                && (request.background.stays_here
+                    || (!use_evidence
+                        && (request.provider_selection == Selection::Local
+                            || (request.model.is_none()
+                                && self.engine.default_route(Locality::Cloud).is_none())))));
         if rules_only {
             let rules: Vec<_> = texts.iter().map(|text| rule_analysis(text)).collect();
             let mut analysis = merge(&rules[0], &rules);

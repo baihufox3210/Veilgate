@@ -257,3 +257,50 @@ async fn reads_and_feedback_are_scoped() {
     assert!(!usage.set_feedback("theirs", 1, mine).await.unwrap());
     assert!(usage.set_feedback("mine", 1, mine).await.unwrap());
 }
+
+#[tokio::test]
+async fn receptions_tell_what_became_of_each_answer() {
+    let store = Store::memory().await.unwrap();
+    for (id, task, key) in [
+        ("rated", Some("explain"), None),
+        ("redone", Some("explain"), Some("key")),
+        ("unknown", None, None),
+    ] {
+        let mut record = UsageRecord::new(id);
+        record.provider_name = Some("pro".into());
+        record.price_model = Some("pro-1".into());
+        record.task = task.map(str::to_string);
+        record.api_key_id = key.map(str::to_string);
+        record.first_text_ms = Some(120.0);
+        record.truncated = key.is_some();
+        record.created_at -= 2.5 * 86_400.0;
+        store.record(&record).await.unwrap();
+    }
+    let any = Scope::default();
+    store.set_feedback("rated", 1, any).await.unwrap();
+    let model = Some(("pro".to_string(), "pro-1".to_string()));
+    assert_eq!(store.mark_replaced("redone", any).await.unwrap(), model);
+    let theirs = Scope {
+        user_id: Some("somebody"),
+        ..any
+    };
+    assert_eq!(store.mark_replaced("rated", theirs).await.unwrap(), None);
+
+    let mut received = store.receptions(30.0, 10).await.unwrap();
+    received.sort_by_key(|r| r.replaced);
+    assert_eq!(received.len(), 2);
+    let (rated, redone) = (&received[0], &received[1]);
+    assert_eq!(
+        (rated.rating, rated.replaced, rated.shown),
+        (Some(1), false, true)
+    );
+    assert_eq!(
+        (redone.rating, redone.replaced, redone.shown),
+        (None, true, false)
+    );
+    assert_eq!((rated.person.as_str(), rated.truncated), ("", false));
+    assert_eq!((redone.person.as_str(), redone.truncated), ("key", true));
+    assert!((rated.age_days - 2.5).abs() < 0.01);
+    assert_eq!(rated.first_text_ms, Some(120.0));
+    assert!(store.receptions(1.0, 10).await.unwrap().is_empty());
+}

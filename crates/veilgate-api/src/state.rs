@@ -9,8 +9,8 @@ use veilgate_config::settings::{AnalysisMode, Settings};
 use veilgate_core::model::Locality;
 use veilgate_privacy::pii::set_custom_finder;
 use veilgate_privacy::rules::custom::{PrivacySettings, rules_finder};
+use veilgate_providers::openai_compat::http_client;
 use veilgate_providers::{ClientConfig, OpenAiCompatibleProvider, Provider};
-use veilgate_services::analyzer::RequestAnalyzer;
 use veilgate_services::auth::Access;
 use veilgate_services::gateway::{GatewayParts, GatewayService};
 use veilgate_services::oidc::{OIDC_SETTING, OidcClient, OidcSettings};
@@ -165,39 +165,13 @@ impl AppState {
                 .await;
         }
         let (models, _) = self.current_models().await;
-        if !models.local.base.model.is_empty() {
-            let mut settings = settings;
-            settings.analysis_mode = match models.analysis_mode {
-                StoredAnalysisMode::Rules => AnalysisMode::Rules,
-                StoredAnalysisMode::Hybrid => AnalysisMode::Hybrid,
-                StoredAnalysisMode::Llm => AnalysisMode::Llm,
-            };
-            settings.embedding_model = models.local.embedding_model.clone();
-            return self
-                .service_from_routing(settings, apply_privacy(to_routing(&models), &privacy)?)
-                .await;
-        }
-        install_rules(&privacy)?;
-        let local = provider(
-            &settings,
-            "local",
-            Locality::Local,
-            &settings.local_api_key,
-            non_empty(&settings.local_base_url),
-        )?;
-        Ok(GatewayService::new(GatewayParts {
-            analyzer: Arc::new(
-                RequestAnalyzer::new(local.clone(), settings.local_model.clone(), None, None)
-                    .with_name_recheck(settings.analysis_name_recheck),
-            ),
-            local_provider: local,
-            cloud_provider: None,
-            routing: None,
-            providers: None,
-            usage_store: self.store.clone(),
-            settings,
-        })
-        .await)
+        let mut settings = settings;
+        settings.analysis_mode = match models.analysis_mode {
+            StoredAnalysisMode::Hybrid => AnalysisMode::Hybrid,
+            StoredAnalysisMode::Llm => AnalysisMode::Llm,
+        };
+        self.service_from_routing(settings, apply_privacy(to_routing(&models), &privacy)?)
+            .await
     }
 
     async fn service_from_routing(
@@ -205,6 +179,7 @@ impl AppState {
         settings: Settings,
         routing: RoutingConfig,
     ) -> Result<Arc<GatewayService>, String> {
+        let http = http_client(settings.request_timeout).map_err(|e| e.to_string())?;
         let mut providers: HashMap<String, Arc<dyn Provider>> = HashMap::new();
         for config in &routing.providers {
             let api_key = config.resolved_api_key();
@@ -223,43 +198,25 @@ impl AppState {
                     config.locality,
                     &api_key,
                     config.base_url.clone(),
+                    http.clone(),
                 )?,
             );
         }
-        let (analysis_provider, analysis_model) = routing
-            .resolve(&routing.analysis)
-            .ok_or("The analysis model is not configured")?;
-        let (local_provider, _) = routing
-            .resolve(&routing.defaults.local)
-            .ok_or("The local model is not configured")?;
-        for required in [&analysis_provider.name, &local_provider.name] {
-            if !providers.contains_key(required) {
-                return Err(format!("Provider {required} is not usable"));
-            }
+        let mut analysis = routing.analysis.iter().peekable();
+        if let Some(first) = analysis.peek().map(|target| &target.provider)
+            && !analysis.any(|target| providers.contains_key(&target.provider))
+        {
+            return Err(format!("Provider {first} is not usable"));
         }
-        let analyzer = RequestAnalyzer::new(
-            providers[&analysis_provider.name].clone(),
-            analysis_model.id.clone(),
-            Some(analysis_model.reasoning),
-            (settings.analysis_max_tokens > 0).then_some(settings.analysis_max_tokens),
-        )
-        .with_name_recheck(settings.analysis_name_recheck);
-        let local = providers[&local_provider.name].clone();
         Ok(GatewayService::new(GatewayParts {
             settings,
-            local_provider: local,
-            cloud_provider: None,
-            analyzer: Arc::new(analyzer),
-            routing: Some(routing),
-            providers: Some(providers),
+            routing,
+            providers,
+            analyzer: None,
             usage_store: self.store.clone(),
         })
         .await)
     }
-}
-
-fn non_empty(value: &str) -> Option<String> {
-    (!value.is_empty()).then(|| value.to_string())
 }
 
 fn provider(
@@ -268,8 +225,10 @@ fn provider(
     locality: Locality,
     api_key: &str,
     base_url: Option<String>,
+    http: reqwest::Client,
 ) -> Result<Arc<dyn Provider>, String> {
     let mut config = ClientConfig::new(api_key, base_url);
+    config.http = Some(http);
     config.timeout = settings.request_timeout;
     config.max_retries = u32::try_from(settings.max_retries).unwrap_or(u32::MAX);
     OpenAiCompatibleProvider::new(&config, name, locality)

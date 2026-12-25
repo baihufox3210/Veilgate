@@ -34,7 +34,19 @@ fn not_found() -> Response {
         .into_response()
 }
 
-fn file_response(path: &Path, status: StatusCode) -> Response {
+/// `build.sh` names this folder's subfolders after their contents, so a file
+/// in it never changes.
+const VERSIONED: &str = "app";
+
+fn cache_control(root: &Path, path: &Path) -> Option<&'static str> {
+    if path.extension().is_some_and(|ext| ext == "html") {
+        return Some("no-cache");
+    }
+    path.starts_with(root.join(VERSIONED))
+        .then_some("public, max-age=31536000, immutable")
+}
+
+fn file_response(root: &Path, path: &Path, status: StatusCode) -> Response {
     match std::fs::read(path) {
         Ok(bytes) => {
             let mime = mime_guess::from_path(path).first_or_octet_stream();
@@ -43,10 +55,10 @@ fn file_response(path: &Path, status: StatusCode) -> Response {
             if let Ok(value) = HeaderValue::from_str(mime.as_ref()) {
                 response.headers_mut().insert(header::CONTENT_TYPE, value);
             }
-            if path.extension().is_some_and(|ext| ext == "html") {
+            if let Some(value) = cache_control(root, path) {
                 response
                     .headers_mut()
-                    .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+                    .insert(header::CACHE_CONTROL, HeaderValue::from_static(value));
             }
             response
         }
@@ -86,7 +98,7 @@ pub async fn serve(State(state): State<AppState>, request: Request<Body>) -> Res
     let decoded = percent_decode(path);
     if let Some(full) = lookup(&root, &decoded) {
         if full.is_file() {
-            return file_response(&full, StatusCode::OK);
+            return file_response(&root, &full, StatusCode::OK);
         }
         if full.is_dir() && full.join("index.html").is_file() {
             if !path.ends_with('/') {
@@ -97,12 +109,12 @@ pub async fn serve(State(state): State<AppState>, request: Request<Body>) -> Res
                 )
                     .into_response();
             }
-            return file_response(&full.join("index.html"), StatusCode::OK);
+            return file_response(&root, &full.join("index.html"), StatusCode::OK);
         }
     }
     let missing = root.join("404.html");
     if missing.is_file() {
-        return file_response(&missing, StatusCode::NOT_FOUND);
+        return file_response(&root, &missing, StatusCode::NOT_FOUND);
     }
     not_found()
 }

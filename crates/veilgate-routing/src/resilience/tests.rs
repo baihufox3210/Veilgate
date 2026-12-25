@@ -20,7 +20,9 @@ fn is_outage_cases() {
         (status(503), true),
         (status(429), true),
         (status(400), false),
-        (status(401), false),
+        (status(401), true),
+        (status(404), true),
+        (status(422), false),
         (ProviderError::Api("bad".into()), false),
     ] {
         assert_eq!(error.is_outage(), expected, "{error:?}");
@@ -44,4 +46,18 @@ fn circuit_breaker_opens_then_probes_after_cooldown() {
 
     breaker.record_success();
     assert_eq!(breaker.state_at(at(25)), CircuitState::Closed);
+}
+
+#[test]
+fn a_rest_only_matters_while_there_is_another_one() {
+    let mut breaker = CircuitBreaker::new(2, Duration::from_secs(60));
+    breaker.rest();
+    assert_eq!(breaker.state(), CircuitState::Open);
+    assert!(breaker.worth_a_try());
+    breaker.record_failure();
+    assert!(breaker.worth_a_try());
+    breaker.record_failure();
+    assert!(!breaker.worth_a_try());
+    breaker.record_success();
+    assert!(breaker.worth_a_try() && breaker.state() == CircuitState::Closed);
 }

@@ -1,9 +1,8 @@
 # Veilgate AI Gateway (Rust)
 
-A privacy-first LLM gateway. It masks detected personal data before a request
-goes to a cloud model and restores matching placeholders in the answer. Auto
-starts from the local default and uses measured quality, latency and cost
-profiles where they apply. Requests are recorded in an audit hash chain.
+A privacy-first LLM gateway. Personal data is redacted before a request leaves
+for a cloud model and restored in the answer; simple requests stay on a local
+model, hard ones go to the cloud; every request is audited in a hash chain.
 
 It exposes an OpenAI-compatible HTTP API, stores accounts, usage and the audit
 chain in SQLite, routes with `routing.yaml`, and keeps provider keys encrypted
@@ -22,7 +21,11 @@ docker compose up -d --build
 ```
 
 Open <http://localhost:7126>. The first account becomes the administrator.
-Set up models on the dashboard's **Models** page. Data lives in the
+Set up models under **Admin → Models** in the dashboard: any number of local and
+cloud ones. The first model of a side is its default, and the next one steps in
+as soon as it cannot answer. What is kept on your server is never sent to a cloud
+model instead. Sign-in with Google or another OpenID provider is under
+**Admin → Sign-in**. Data lives in the
 `veilgate-data` volume (`veilgate.db` and `secret.key`; back them up together).
 
 ### From source
@@ -55,21 +58,14 @@ veilgate evaluate [--iterations N]
 All settings are environment variables; see `.env.example` for the common ones
 (Docker compose passes `.env` in). Configure provider defaults and measured Auto
 profiles with `ROUTING_CONFIG=routing.yaml` (see `routing.example.yaml`).
-Auto uses the local default when no measured profile qualifies. Provider selection
+Auto uses the local default when no measured profile qualifies. With
+"Learn from answers" on the Models page (`measured_auto.learn` in a routing file)
+the profiles are measured from the chats themselves: ratings, answers that were
+asked for again, broke off or were kept, by model and kind of task. Auto may then use
+the cloud, with masked text, for tasks the local models did badly at. Ratings count in
+full for whoever gave them; nobody decides alone for the others. Provider selection
 and privacy settings apply to manual and automatic requests. See
 [the benchmark and profile format](benchmarks/README.md).
-
-Request analysis defaults to `ANALYSIS_MODE=hybrid` (**Fast**), which supplements
-privacy rules with a local analysis model on routes that can use a cloud model.
-New configurations enable Chinese-name rechecking. Set `LOCAL_ANALYSIS_MODEL`
-to use a separate model on `LOCAL_BASE_URL`, for example `gemma-4-e2b` if
-the endpoint serves it. Routing files select the provider and model under
-`analysis`.
-
-For an existing dashboard-managed configuration, set the local **Analysis model**
-and choose **Models → Request analysis → Fast**. Saved models and modes take
-precedence over environment defaults. **Rules only** keeps masking active using
-privacy rules. **Thorough** checks every request with the local analysis model.
 
 For existing routing files, remove `rules` and `measured_auto.strategy`.
 Use `veilgate-auto` for automatic OpenAI model selection and
@@ -101,6 +97,7 @@ To build the dashboard by hand (needs the `wasm32-unknown-unknown` target and
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+cargo test --manifest-path frontend/Cargo.toml
 ```
 
 CI runs the same checks plus `cargo deny` and the dashboard build.

@@ -20,10 +20,10 @@ gloo-timers = { version = "0.3", features = ["futures"] }
 [dependencies.web-sys]
 version = "0.3"
 features = [
-  "Window", "Document", "Crypto", "VisibilityState", "Element", "HtmlElement", "HtmlInputElement", "HtmlCanvasElement", "HtmlImageElement", "CanvasRenderingContext2d",
+  "Window", "Document", "Crypto", "VisibilityState", "Element", "Node", "NodeList", "DomRect", "ScrollToOptions", "ScrollBehavior", "HtmlElement", "HtmlInputElement", "HtmlCanvasElement", "HtmlImageElement", "HtmlDialogElement", "PointerEvent", "CanvasRenderingContext2d",
   "Storage", "StorageEvent", "Location", "History", "Headers", "Request", "RequestInit", "Response", "AbortController", "AbortSignal",
   "ReadableStream", "ReadableStreamDefaultReader", "Blob", "BlobPropertyBag", "Url", "UrlSearchParams",
-  "Crypto", "Clipboard", "Navigator", "File", "FileList", "FileReader", "MediaQueryList", "DomTokenList", "Event", "EventTarget",
+  "Crypto", "Clipboard", "Navigator", "File", "FileList", "FileReader", "MediaQueryList", "MediaQueryListEvent", "DomTokenList", "Event", "EventTarget",
   "CssStyleDeclaration", "TextDecoder", "console"
 ]
 

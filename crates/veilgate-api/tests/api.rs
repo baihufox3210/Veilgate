@@ -245,6 +245,41 @@ fn responses_carry_security_headers() {
 }
 
 #[test]
+fn versioned_dashboard_files_are_compressed_and_cached() {
+    run(async {
+        let dist = tempfile::tempdir().unwrap();
+        let version = dist.path().join("app/0123abcd");
+        std::fs::create_dir_all(&version).unwrap();
+        std::fs::write(dist.path().join("index.html"), "<!doctype html>").unwrap();
+        std::fs::write(version.join("veilgate.js"), "export default 1;".repeat(200)).unwrap();
+        let dir = dist.path().to_string_lossy().into_owned();
+        let env = Env::with(move |settings| settings.static_dir = dir).await;
+
+        let script = env
+            .send(
+                Method::GET,
+                "/app/0123abcd/veilgate.js",
+                &[("accept-encoding", "gzip")],
+                None,
+            )
+            .await;
+        assert_eq!(script.code(), 200);
+        assert_eq!(script.header("content-encoding"), Some("gzip"));
+        assert_eq!(
+            script.header("cache-control"),
+            Some("public, max-age=31536000, immutable")
+        );
+
+        // The page names the current version, so it is checked every time.
+        let page = env.get("/").await;
+        assert_eq!(page.header("cache-control"), Some("no-cache"));
+        let missing = env.get("/app/0123abcd/gone.js").await;
+        assert_eq!(missing.code(), 404);
+        assert_eq!(missing.header("cache-control"), None);
+    });
+}
+
+#[test]
 fn the_api_prefix_serves_the_same_routes() {
     run(async {
         let env = Env::new().await;

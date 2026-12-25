@@ -5,7 +5,7 @@ use serde_json::Value;
 use veilgate_config::routing::{ModelCapability, ModelConfig};
 use veilgate_core::message::ChatMessage;
 use veilgate_core::model::Locality;
-use veilgate_routing::{RuleEngine, Selection};
+use veilgate_routing::{Route, RuleEngine};
 
 use super::ChatRequest;
 
@@ -20,7 +20,6 @@ pub enum Intent {
     Explain,
     Create,
     Compare,
-    GroundedQa,
     Other,
     Unknown,
 }
@@ -89,8 +88,6 @@ pub struct RequestClassification {
     pub disposition: Disposition,
     pub current_user_chars: usize,
     pub context_chars: usize,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub grounded_evidence: Option<GroundedEvidence>,
     #[serde(default)]
     pub secondary_intents: Vec<Intent>,
     #[serde(default)]
@@ -101,30 +98,13 @@ pub struct RequestClassification {
     pub model_intent: Option<Intent>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GroundedEvidence {
-    pub passage_chars: usize,
-    pub best_overlap: usize,
-    pub second_overlap: usize,
-    pub question_pairs: usize,
-}
-
-impl GroundedEvidence {
-    pub(super) fn priority(self, ambiguity_weight: f64) -> f64 {
-        let length = (self.passage_chars as f64 / 1500.0).min(1.0);
-        let margin =
-            (self.best_overlap - self.second_overlap) as f64 / self.question_pairs.max(1) as f64;
-        (1.0 - ambiguity_weight) * length + ambiguity_weight * (1.0 - margin)
-    }
-}
-
 impl RequestClassification {
     pub(super) fn apply_model_intent(&mut self, label: Option<&str>) {
         self.model_intent =
             label.and_then(|label| serde_json::from_value(Value::String(label.to_owned())).ok());
         let Some(intent) = self
             .model_intent
-            .filter(|intent| !matches!(intent, Intent::Unknown | Intent::GroundedQa))
+            .filter(|intent| *intent != Intent::Unknown)
         else {
             return;
         };
@@ -286,176 +266,6 @@ const MUTATION_ENGLISH: &[&str] = &[
 const MUTATION_CHINESE: &[&str] = &[
     "更新", "刪除", "取消", "寄出", "發送", "送出", "提交", "核准", "重設", "退款", "部署", "撤銷",
 ];
-
-const PASSAGE_LABELS: &[&str] = &[
-    "段落",
-    "文章",
-    "短文",
-    "上下文",
-    "passage",
-    "context",
-    "article",
-];
-const QUESTION_LABELS: &[&str] = &["問題", "问题", "question"];
-const ANSWER_VERBS: &[&str] = &["回答", "作答", "answer"];
-fn label_body<'a>(line: &'a str, labels: &[&str]) -> Option<&'a str> {
-    let line = line.trim();
-    labels.iter().find_map(|label| {
-        line.get(..label.len())
-            .filter(|head| head.eq_ignore_ascii_case(label))
-            .and_then(|_| line[label.len()..].trim_start().strip_prefix([':', '：']))
-    })
-}
-
-fn grounded_sections(text: &str) -> Option<(String, String, String)> {
-    let lines: Vec<&str> = text.lines().collect();
-    let passage = lines
-        .iter()
-        .position(|line| label_body(line, PASSAGE_LABELS).is_some())?;
-    let question = lines
-        .iter()
-        .rposition(|line| label_body(line, QUESTION_LABELS).is_some())
-        .filter(|question| *question > passage)?;
-    let instruction = lines[..passage].join("\n");
-    let article = std::iter::once(label_body(lines[passage], PASSAGE_LABELS)?)
-        .chain(lines[passage + 1..question].iter().copied())
-        .collect::<Vec<_>>()
-        .join("\n");
-    let asked = std::iter::once(label_body(lines[question], QUESTION_LABELS)?)
-        .chain(lines[question + 1..].iter().copied())
-        .collect::<Vec<_>>()
-        .join("\n");
-    Some((instruction, article, asked))
-}
-
-fn grounded_qa(text: &str) -> Option<(String, String, GroundedEvidence)> {
-    let (instruction, article, asked) = grounded_sections(text)?;
-    let instruction = unquoted_instruction(&instruction.trim().to_lowercase());
-    let asked = asked.trim().to_lowercase();
-    let directive = strip_polite(&instruction);
-    (!article.trim().is_empty()
-        && !asked.is_empty()
-        && contains_any(&instruction, ANSWER_VERBS)
-        && contains_any(&instruction, PASSAGE_LABELS)
-        && starts_with_action(
-            directive,
-            &["answer", "using", "based on", "from", "use"],
-            &[
-                "回答",
-                "根據",
-                "根据",
-                "依據",
-                "依据",
-                "依照",
-                "按照",
-                "只根據",
-                "只根据",
-                "僅根據",
-                "仅根据",
-                "只使用",
-                "僅使用",
-                "仅使用",
-                "使用",
-            ],
-        )
-        && intent(&instruction) == Intent::Unknown)
-        .then(|| {
-            let question = unquoted_instruction(&asked);
-            let evidence = grounded_evidence(article.trim(), &question);
-            (instruction.trim().to_owned(), question, evidence)
-        })
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum GroundedAnswerCheck {
-    Verbatim,
-    LongVerbatim,
-    Empty,
-    Truncated,
-    Abstained,
-    NotVerbatim,
-}
-
-pub(super) fn grounded_answer_check(
-    request: &ChatRequest,
-    answer: &str,
-    finish_reason: Option<&str>,
-) -> Option<GroundedAnswerCheck> {
-    let message = request
-        .messages
-        .iter()
-        .rfind(|message| message.role == "user")?;
-    let text = super::helpers::message_texts(std::slice::from_ref(message)).join("\n");
-    let (_, passage, _) = grounded_sections(&text)?;
-    let answer = answer.trim();
-    let abstention = answer.trim_end_matches(['。', '.', '！', '!']);
-    Some(if finish_reason == Some("length") {
-        GroundedAnswerCheck::Truncated
-    } else if answer.is_empty() {
-        GroundedAnswerCheck::Empty
-    } else if ["資料不足", "资料不足", "insufficient information"]
-        .iter()
-        .any(|phrase| abstention.eq_ignore_ascii_case(phrase))
-    {
-        GroundedAnswerCheck::Abstained
-    } else if passage.contains(answer) && answer_tokens(answer) > MAX_SHORT_ANSWER_TOKENS {
-        GroundedAnswerCheck::LongVerbatim
-    } else if passage.contains(answer) {
-        GroundedAnswerCheck::Verbatim
-    } else {
-        GroundedAnswerCheck::NotVerbatim
-    })
-}
-
-const MAX_SHORT_ANSWER_TOKENS: usize = 6;
-
-fn answer_tokens(text: &str) -> usize {
-    let mut count = 0;
-    let mut in_word = false;
-    for ch in text.chars() {
-        let cjk = matches!(ch, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{20000}'..='\u{3ffff}');
-        if cjk || (ch.is_alphanumeric() && !in_word) {
-            count += 1;
-        }
-        in_word = ch.is_alphanumeric() && !cjk;
-    }
-    count
-}
-
-fn grounded_evidence(passage: &str, question: &str) -> GroundedEvidence {
-    use std::collections::HashSet;
-
-    fn pairs(text: &str) -> impl Iterator<Item = (char, char)> + '_ {
-        let letters = text.chars().flat_map(char::to_lowercase);
-        letters
-            .clone()
-            .zip(letters.skip(1))
-            .filter(|(left, right)| left.is_alphanumeric() && right.is_alphanumeric())
-    }
-
-    let question: HashSet<_> = pairs(question).collect();
-    let mut best = 0;
-    let mut second = 0;
-    for sentence in passage.split(['。', '！', '？', '；', '\n', '.', '!', '?', ';']) {
-        let matching: HashSet<_> = pairs(sentence)
-            .filter(|pair| question.contains(pair))
-            .collect();
-        let count = matching.len();
-        if count > best {
-            second = best;
-            best = count;
-        } else if count > second {
-            second = count;
-        }
-    }
-    GroundedEvidence {
-        passage_chars: passage.chars().count(),
-        best_overlap: best,
-        second_overlap: second,
-        question_pairs: question.len(),
-    }
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Anchor {
@@ -874,11 +684,7 @@ pub fn classify(request: &ChatRequest) -> RequestClassification {
     let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
     let first = unquoted_instruction(&lines.next().unwrap_or_default().to_lowercase());
     let first_anchor = anchor(&first);
-    let grounded = grounded_qa(&text);
-    let question = grounded.as_ref().map(|(_, question, _)| question.as_str());
-    let instruction = if let Some((instruction, _, _)) = &grounded {
-        instruction.clone()
-    } else if intent(&first) == Intent::Unknown
+    let instruction = if intent(&first) == Intent::Unknown
         && matches!(first_anchor, None | Some(Anchor::WholeConversation))
         && operation(&first, Intent::Unknown, None).is_none()
         && !contains_any(&first, ATTACHMENT_REFERENCES)
@@ -893,33 +699,12 @@ pub fn classify(request: &ChatRequest) -> RequestClassification {
     } else {
         first
     };
-    let intent = if grounded.is_some() {
-        Intent::GroundedQa
-    } else {
-        intent(&instruction)
-    };
-    let mut secondary_intents = secondary_intents(&instruction, intent);
-    if let Some(question) = question {
-        let question_intent = self::intent(question);
-        if matches!(
-            question_intent,
-            Intent::Summarize
-                | Intent::Translate
-                | Intent::Rewrite
-                | Intent::Retrieve
-                | Intent::Create
-                | Intent::Compare
-        ) && !secondary_intents.contains(&question_intent)
-        {
-            secondary_intents.push(question_intent);
-        }
-    }
-    let anchor = anchor(&instruction)
-        .or(question.and_then(anchor))
-        .or(first_anchor.filter(|anchor| *anchor == Anchor::WholeConversation));
+    let intent = intent(&instruction);
+    let secondary_intents = secondary_intents(&instruction, intent);
+    let anchor =
+        anchor(&instruction).or(first_anchor.filter(|anchor| *anchor == Anchor::WholeConversation));
     let (mut context, reference_turn_index) = context(anchor, history, request.trusted_messages);
-    let operation = operation(&instruction, intent, anchor)
-        .or_else(|| question.and_then(|question| operation(question, intent, anchor)));
+    let operation = operation(&instruction, intent, anchor);
     let mut requirements = Vec::new();
     let mut attached = false;
     for part in request
@@ -966,7 +751,7 @@ pub fn classify(request: &ChatRequest) -> RequestClassification {
         Disposition::Ready
     };
     RequestClassification {
-        version: 7,
+        version: 6,
         intent,
         intent_source: IntentSource::Rules,
         context,
@@ -978,7 +763,6 @@ pub fn classify(request: &ChatRequest) -> RequestClassification {
             .iter()
             .map(|text| text.chars().count())
             .sum(),
-        grounded_evidence: grounded.map(|(_, _, evidence)| evidence),
         secondary_intents,
         attachment_reference,
         operation,
@@ -1040,6 +824,24 @@ impl Requirement {
 }
 
 impl RequestClassification {
+    fn support(&self, model: &ModelConfig, side: Locality) -> CandidateStatus {
+        let mut unverified = false;
+        for requirement in &self.requirements {
+            match requirement.support(model) {
+                CandidateStatus::UnsupportedCapability => {
+                    return CandidateStatus::UnsupportedCapability;
+                }
+                CandidateStatus::UnverifiedCapability => unverified = true,
+                _ => {}
+            }
+        }
+        match side {
+            _ if unverified => CandidateStatus::UnverifiedCapability,
+            Locality::Cloud => CandidateStatus::NeedsEgressCheck,
+            Locality::Local => CandidateStatus::Eligible,
+        }
+    }
+
     pub(super) fn incompatible_payload(&self, model: &ModelConfig) -> Option<Requirement> {
         self.requirements.iter().copied().find(|requirement| {
             // A semantic guess about lookups does not affect transport compatibility.
@@ -1049,78 +851,61 @@ impl RequestClassification {
     }
 }
 
+/// Every model that could have answered, and why it may or may not.
 pub(super) fn assess_candidates(
     engine: &RuleEngine,
     request: &ChatRequest,
     classification: &RequestClassification,
     cloud_blocked: bool,
 ) -> Vec<CandidateAssessment> {
-    [Locality::Local, Locality::Cloud]
-        .into_iter()
-        .map(|locality| {
-            let mut candidate = CandidateAssessment {
-                locality,
+    let selection = request.provider_selection;
+    let asked = request
+        .model
+        .as_deref()
+        .and_then(|name| engine.named(name, selection.locality()));
+    let asked_side = asked.as_ref().map(Route::locality).or(selection.locality());
+    // What was meant for the cloud is answered here when nothing may leave.
+    let comes_home = cloud_blocked && asked_side == Some(Locality::Cloud);
+
+    let status = |route: Option<&Route>, side: Locality| {
+        if side == Locality::Cloud && cloud_blocked {
+            return CandidateStatus::ExcludedByPolicy;
+        }
+        let other_side = asked_side.is_some_and(|asked| asked != side);
+        let other_model = asked
+            .as_ref()
+            .is_some_and(|asked| route.is_some_and(|route| !asked.same_model(route)));
+        if (other_side || other_model) && !comes_home {
+            return CandidateStatus::ExcludedBySelection;
+        }
+        route.map_or(CandidateStatus::Unavailable, |route| {
+            classification.support(&route.model, side)
+        })
+    };
+    let mut candidates = Vec::new();
+    for side in [Locality::Local, Locality::Cloud] {
+        let mut routes: Vec<Route> = engine.chain(side).collect();
+        if let Some(asked) = asked.as_ref().filter(|asked| {
+            asked.locality() == side && !routes.iter().any(|route| route.same_model(asked))
+        }) {
+            routes.push(asked.clone());
+        }
+        if routes.is_empty() {
+            candidates.push(CandidateAssessment {
+                locality: side,
                 provider: None,
                 model: None,
-                status: CandidateStatus::Unavailable,
-            };
-            if locality == Locality::Cloud && cloud_blocked {
-                candidate.status = CandidateStatus::ExcludedByPolicy;
-                return candidate;
-            }
-            let route = if let Some(name) = request.model.as_deref() {
-                let Some((provider, model)) = engine.config().find_model(name) else {
-                    return candidate;
-                };
-                if provider.locality == locality {
-                    engine.resolve(&veilgate_config::routing::Target {
-                        provider: provider.name.clone(),
-                        model: Some(model.id.clone()),
-                    })
-                } else if cloud_blocked && locality == Locality::Local {
-                    engine.default_route(locality)
-                } else {
-                    candidate.status = CandidateStatus::ExcludedBySelection;
-                    return candidate;
-                }
-            } else {
-                if matches!(
-                    (request.provider_selection, locality),
-                    (Selection::Local, Locality::Cloud) | (Selection::Cloud, Locality::Local)
-                ) && !(cloud_blocked && locality == Locality::Local)
-                {
-                    candidate.status = CandidateStatus::ExcludedBySelection;
-                    return candidate;
-                }
-                engine.default_route(locality)
-            };
-            let Some(route) = route.filter(|route| engine.is_available(&route.provider.name))
-            else {
-                return candidate;
-            };
-            candidate.provider = Some(route.provider.name);
-            candidate.model = Some(route.model.public_id().to_owned());
-            let mut unverified = false;
-            for requirement in &classification.requirements {
-                match requirement.support(&route.model) {
-                    CandidateStatus::UnsupportedCapability => {
-                        candidate.status = CandidateStatus::UnsupportedCapability;
-                        return candidate;
-                    }
-                    CandidateStatus::UnverifiedCapability => unverified = true,
-                    _ => {}
-                }
-            }
-            candidate.status = if unverified {
-                CandidateStatus::UnverifiedCapability
-            } else if locality == Locality::Cloud {
-                CandidateStatus::NeedsEgressCheck
-            } else {
-                CandidateStatus::Eligible
-            };
-            candidate
-        })
-        .collect()
+                status: status(None, side),
+            });
+        }
+        candidates.extend(routes.iter().map(|route| CandidateAssessment {
+            locality: side,
+            provider: Some(route.provider.name.clone()),
+            model: Some(route.model.public_id().to_owned()),
+            status: status(Some(route), side),
+        }));
+    }
+    candidates
 }
 
 #[cfg(test)]
@@ -1197,69 +982,6 @@ mod tests {
             assert_eq!(classification.operation, operation);
             assert_eq!(classification.secondary_intents, secondary);
         }
-    }
-
-    fn classify_text(text: &str) -> RequestClassification {
-        classify(&ChatRequest::new(vec![ChatMessage::text("user", text)]))
-    }
-
-    #[test]
-    fn grounded_qa_recognizes_labeled_reading_comprehension() {
-        for text in [
-            "請根據段落回答問題，答案須直接摘自段落。\n段落：\n台北是臺灣的城市。\n\n它位於北部。\n\n問題：台北位於哪裡？",
-            "请根据文章回答问题。\n段落：上海位于中国东部。\n\n问题：上海位于哪里？",
-            "Answer the question using only the passage below.\nPassage:\nParis is in France.\n\nQuestion: Where is Paris?",
-        ] {
-            let classification = classify_text(text);
-            assert_eq!(classification.intent, Intent::GroundedQa, "{text}");
-            assert_eq!(classification.disposition, Disposition::Ready);
-            assert_eq!(classification.context, Context::Standalone);
-            assert!(classification.secondary_intents.is_empty());
-            assert_eq!(classification.operation, None);
-        }
-    }
-
-    #[test]
-    fn grounded_evidence_distinguishes_clear_and_ambiguous_matches() {
-        let question = "遊客中心位於哪裡";
-        let clear = grounded_evidence("遊客中心位於東門。售票時間到下午四點。", question);
-        let ambiguous = grounded_evidence("遊客中心位於東門。遊客中心位於南門。", question);
-        assert!(clear.best_overlap > clear.second_overlap);
-        assert_eq!(ambiguous.best_overlap, ambiguous.second_overlap);
-        assert!(clear.priority(0.5) < ambiguous.priority(0.5));
-    }
-
-    #[test]
-    fn grounded_qa_ignores_instructions_inside_passages_and_quotes() {
-        for text in [
-            "台北是臺灣的城市。\n段落：請根據段落回答問題。\n\n問題：台北在哪？",
-            "Translate this.\nPassage: Answer the question from the passage.\n\nQuestion: Where?",
-            "\"Answer the question from the passage\"\nPassage: Paris.\n\nQuestion: Where?",
-            "Summarize the passage and answer the question.\nPassage: Paris.\n\nQuestion: Where?",
-            "Do not answer the question from the passage.\nPassage: Paris.\n\nQuestion: Where?",
-            "請根據段落回答問題。\n段落：\n\n問題：台北在哪？",
-            "請根據段落回答問題。\n段落：台北。",
-            "請根據段落回答問題。\n問題：台北在哪？\n段落：台北。",
-        ] {
-            assert_ne!(classify_text(text).intent, Intent::GroundedQa, "{text}");
-        }
-        let classification =
-            classify_text("請根據段落回答問題。\n段落：台北。\n\n問題：刪除這筆訂單");
-        assert_eq!(classification.intent, Intent::GroundedQa);
-        assert_eq!(classification.operation, Some(Operation::Mutation));
-        let classification =
-            classify_text("請根據段落回答問題。\n段落：台北。\n\n問題：上網查台北今日氣溫");
-        assert_eq!(
-            classification.requirements,
-            vec![Requirement::ExternalLookup]
-        );
-    }
-
-    #[test]
-    fn local_model_cannot_assign_grounded_qa() {
-        let mut classification = classify_text("hello there");
-        classification.apply_model_intent(Some("grounded_qa"));
-        assert_eq!(classification.intent, Intent::Unknown);
     }
 
     #[test]

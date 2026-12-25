@@ -15,11 +15,12 @@ pub enum Selection {
 }
 
 impl Selection {
-    fn manual(self) -> Option<(Locality, &'static str)> {
+    /// The side that was asked for.
+    pub fn locality(self) -> Option<Locality> {
         match self {
             Self::Auto => None,
-            Self::Local => Some((Locality::Local, "Local")),
-            Self::Cloud => Some((Locality::Cloud, "Cloud")),
+            Self::Local => Some(Locality::Local),
+            Self::Cloud => Some(Locality::Cloud),
         }
     }
 }
@@ -35,6 +36,10 @@ pub struct Route {
 impl Route {
     pub fn locality(&self) -> Locality {
         self.provider.locality
+    }
+
+    pub fn same_model(&self, other: &Self) -> bool {
+        self.provider.name == other.provider.name && self.model.id == other.model.id
     }
 }
 
@@ -62,32 +67,92 @@ impl RuleEngine {
         self.available.contains(provider)
     }
 
-    fn route_for(&self, target: &Target, reason: String, rule: Option<String>) -> Option<Route> {
+    /// Every usable model that can answer a chat: each side in the order in
+    /// which it is tried, then what only answers when it is asked for.
+    pub fn models(&self) -> Vec<Route> {
+        let mut models: Vec<Route> = Vec::new();
+        for side in [Locality::Local, Locality::Cloud] {
+            let asked = self
+                .config
+                .chat_models()
+                .filter(|(provider, _)| {
+                    provider.locality == side && self.is_available(&provider.name)
+                })
+                .map(|(provider, model)| Route {
+                    provider: provider.clone(),
+                    model: model.clone(),
+                    reason: String::new(),
+                    rule: None,
+                });
+            for route in self.chain(side).chain(asked) {
+                if !models.iter().any(|other| other.same_model(&route)) {
+                    models.push(route);
+                }
+            }
+        }
+        models
+    }
+
+    pub fn resolve(&self, target: &Target) -> Option<Route> {
         let (provider, model) = self.config.resolve(target)?;
         Some(Route {
             provider: provider.clone(),
             model: model.clone(),
-            reason,
-            rule,
+            reason: String::new(),
+            rule: None,
         })
     }
 
-    fn local_default(&self) -> Result<Route, GatewayError> {
-        self.default_route(Locality::Local).ok_or_else(|| {
-            GatewayError::ProviderUnavailable("Local provider is unavailable".into())
+    /// The usable models of one side that answer when none is asked for by
+    /// name, in the order in which they are tried.
+    pub fn chain(&self, locality: Locality) -> impl Iterator<Item = Route> + '_ {
+        self.config
+            .defaults
+            .on(locality)
+            .iter()
+            .filter(|target| self.is_available(&target.provider))
+            .filter_map(move |target| {
+                Some(Route {
+                    reason: format!("Default {} model.", locality.as_str()),
+                    ..self.resolve(target)?
+                })
+            })
+    }
+
+    /// The usable chat model with this name, on one side or on any.
+    pub fn named(&self, name: &str, locality: Option<Locality>) -> Option<Route> {
+        let (provider, model) = self.config.find_model(name, locality)?;
+        self.is_available(&provider.name).then(|| Route {
+            provider: provider.clone(),
+            model: model.clone(),
+            reason: format!("Model {name} requested."),
+            rule: None,
         })
     }
 
     pub fn default_route(&self, locality: Locality) -> Option<Route> {
-        let target = match locality {
-            Locality::Local => Some(&self.config.defaults.local),
-            Locality::Cloud => self.config.defaults.cloud.as_ref(),
-        }?;
-        if !self.available.contains(&target.provider) {
-            return None;
+        self.chain(locality).next()
+    }
+
+    /// What may answer instead of `route`, best first. A model that was asked
+    /// for by name has no substitute, and what is on this machine stays on it.
+    pub fn substitutes(
+        &self,
+        route: &Route,
+        selection: Selection,
+        model: Option<&str>,
+        cloud_to_local: bool,
+    ) -> Vec<Route> {
+        if model.is_some_and(|name| route.model.answers_to(name)) {
+            return Vec::new();
         }
-        let name = locality.as_str();
-        self.route_for(target, format!("Default {name} model."), None)
+        let side = route.locality();
+        let home = (side == Locality::Cloud && selection == Selection::Auto && cloud_to_local)
+            .then(|| self.chain(Locality::Local));
+        self.chain(side)
+            .chain(home.into_iter().flatten())
+            .filter(|other| !other.same_model(route))
+            .collect()
     }
 
     pub fn decide(
@@ -96,17 +161,11 @@ impl RuleEngine {
         selection: Selection,
         model: Option<&str>,
     ) -> Result<Route, GatewayError> {
-        if let Some(name) = model.filter(|m| !m.is_empty())
-            && self.config.find_model(name).is_none()
-        {
-            return Err(GatewayError::ModelNotFound(format!(
-                "The model '{name}' does not exist"
-            )));
-        }
+        let model = model.filter(|name| !name.is_empty());
         let route = self.choose(selection, model)?;
         let auto_can_use_cloud = selection == Selection::Auto
-            && model.is_none_or(str::is_empty)
-            && self.config.defaults.cloud.is_some();
+            && model.is_none()
+            && self.default_route(Locality::Cloud).is_some();
         if route.locality() == Locality::Local && !auto_can_use_cloud {
             return Ok(route);
         }
@@ -115,7 +174,7 @@ impl RuleEngine {
             .privacy
             .never_cloud
             .iter()
-            .filter(|t| analysis.reports_never_cloud_type(t))
+            .filter(|t| analysis.personal_data_types.contains(t))
             .map(String::as_str)
             .collect();
         blocked.sort_unstable();
@@ -124,7 +183,7 @@ impl RuleEngine {
             return Ok(route);
         }
         let local = if route.locality() == Locality::Cloud {
-            self.local_default()?
+            self.first(Locality::Local)?
         } else {
             route
         };
@@ -136,46 +195,39 @@ impl RuleEngine {
     }
 
     fn choose(&self, selection: Selection, model: Option<&str>) -> Result<Route, GatewayError> {
-        if let Some(name) = model.filter(|m| !m.is_empty())
-            && let Some((provider, found)) = self.config.find_model(name)
-            && self.available.contains(&provider.name)
-        {
-            return Ok(Route {
-                provider: provider.clone(),
-                model: found.clone(),
-                reason: format!("Model {name} requested."),
-                rule: None,
+        if let Some(name) = model {
+            let side = selection.locality();
+            return self.named(name, side).ok_or_else(|| {
+                match self.config.find_model(name, side) {
+                    Some(_) => GatewayError::ProviderUnavailable(format!(
+                        "The model '{name}' is unavailable"
+                    )),
+                    None => {
+                        GatewayError::ModelNotFound(format!("The model '{name}' does not exist"))
+                    }
+                }
             });
         }
-
-        if let Some((locality, label)) = selection.manual() {
-            let route = self.default_route(locality).ok_or_else(|| {
-                GatewayError::ProviderUnavailable(format!("{label} provider is unavailable"))
-            })?;
-            return Ok(Route {
-                reason: format!("{label} model selected manually."),
-                ..route
-            });
-        }
-
-        let local = self.local_default()?;
+        let route = self.first(selection.locality().unwrap_or(Locality::Local))?;
+        let reason = match selection {
+            Selection::Auto => "Local model selected by the default routing policy.",
+            Selection::Local => "Local model selected manually.",
+            Selection::Cloud => "Cloud model selected manually.",
+        };
         Ok(Route {
-            reason: "Local model selected by the default routing policy.".into(),
-            ..local
+            reason: reason.into(),
+            ..route
         })
     }
 
-    pub fn models(&self) -> Vec<String> {
-        self.config
-            .providers
-            .iter()
-            .filter(|p| self.available.contains(&p.name))
-            .flat_map(|p| p.models.iter().map(|m| m.public_id().to_string()))
-            .collect()
-    }
-
-    pub fn resolve(&self, target: &Target) -> Option<Route> {
-        self.route_for(target, String::new(), None)
+    fn first(&self, locality: Locality) -> Result<Route, GatewayError> {
+        self.default_route(locality).ok_or_else(|| {
+            let side = match locality {
+                Locality::Local => "Local",
+                Locality::Cloud => "Cloud",
+            };
+            GatewayError::ProviderUnavailable(format!("{side} provider is unavailable"))
+        })
     }
 }
 

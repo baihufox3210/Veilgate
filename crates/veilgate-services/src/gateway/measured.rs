@@ -52,15 +52,9 @@ pub(super) fn select(
     for profile in &config.profiles {
         if intent.as_str() != Some(profile.intent.as_str())
             || profile.samples < config.min_samples
-            || !(profile.min_context_chars..=profile.max_context_chars)
-                .contains(&classification.context_chars)
+            || classification.context_chars > profile.max_context_chars
             || profile.quality < config.min_quality
             || profile.first_text_p95_ms > config.max_first_text_p95_ms
-            || profile.grounded_evidence.is_some_and(|rule| {
-                classification.grounded_evidence.is_none_or(|evidence| {
-                    evidence.priority(rule.ambiguity_weight) < rule.min_priority
-                })
-            })
             || !engine.is_available(&profile.provider)
         {
             continue;
@@ -77,36 +71,28 @@ pub(super) fn select(
             continue;
         }
         let order = (profile.generation_cost_usd, profile.first_text_p95_ms);
-        let baseline = same_model(&route, &default);
+        let baseline = route.same_model(&default);
         if best
             .as_ref()
-            .is_none_or(|(best_order, best_is_default, _, _)| {
+            .is_none_or(|(best_order, best_is_default, _)| {
                 order < *best_order || (order == *best_order && baseline && !best_is_default)
             })
         {
-            best = Some((order, baseline, route, profile.grounded_evidence.is_some()));
+            best = Some((order, baseline, route));
         }
     }
 
     match best {
-        Some((_, _, mut route, uses_grounded_evidence)) => {
+        Some((_, _, mut route)) => {
             if has_privacy_rule {
                 route.reason = default.reason;
                 route.rule = default.rule;
             } else {
-                route.reason = if uses_grounded_evidence {
-                    "The passage evidence and length meet this model's measured routing profile."
-                } else {
-                    "Lowest measured generation cost among available models meeting quality and first-text latency targets."
-                }.into();
+                route.reason = "Lowest measured generation cost among available models meeting quality and first-text latency targets.".into();
                 route.rule = Some("auto.evidence".into());
             }
             route
         }
         _ => default,
     }
-}
-
-fn same_model(left: &Route, right: &Route) -> bool {
-    left.provider.name == right.provider.name && left.model.id == right.model.id
 }

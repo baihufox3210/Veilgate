@@ -1,11 +1,6 @@
 # Example routing configuration. Point ROUTING_CONFIG at a copy of this file.
 # Without ROUTING_CONFIG, LOCAL_* / CLOUD_* define one local and one cloud
 # provider. Auto uses local unless measured_auto qualifies a model.
-# To scope a measured profile to reading comprehension, use intent: grounded_qa
-# and set min_context_chars and max_context_chars to the validated request
-# length range. This range includes the full generation context.
-# An optional grounded_evidence map can weigh evidence ambiguity against
-# passage length. Calibrate ambiguity_weight and min_priority on development data.
 
 providers:
   - name: ollama
@@ -15,6 +10,8 @@ providers:
     models:
       - id: qwen2.5:7b
         alias: house-model     # optional public name shown instead of the id
+      - id: llama3.1:8b
+      - id: nomic-embed-text
         # For a model that thinks before it answers (Qwen3 ...). Nothing is sent
         # unless a level is given; the privacy analysis always asks for "off".
         # reasoning:
@@ -34,27 +31,37 @@ providers:
         input_cost_per_million: 1.25
         output_cost_per_million: 10.00
 
+# The first model of a side answers, and the next one when it does not respond.
+# A single model may be written without the list; the first model of a provider
+# is meant when none is named. Any other model answers when a request names it.
 defaults:
-  local: {provider: ollama}                          # first model when omitted
-  cloud: {provider: gemini, model: gemini-2.5-flash}
+  local:
+    - {provider: ollama, model: house-model}
+    - {provider: ollama, model: llama3.1:8b}
+  cloud:
+    - {provider: gemini, model: gemini-2.5-flash}
+    - {provider: gemini, model: gemini-2.5-pro}
 
-# Enable after evaluating these providers on grounded QA. Only eligible Auto
-# requests earn escalation credit. Both limits apply per Gateway process.
-# grounded_qa_cascade:
-#   max_escalation_percent: 80
-#   max_escalations_per_minute: 60
-#   min_passage_chars: 10
-#   escalation_timeout_ms: 4000
+# Auto picks by what the models have shown at each kind of task. Good ones
+# come first and the cheapest of equally good ones; local models are tried before
+# cloud ones (optional).
+# measured_auto:
+#   learn: true                  # measure from past answers; profiles are then optional
+#   min_samples: 5
+#   min_quality: 0.7
+#   max_first_text_p95_ms: 20000
 
 # Show the model's thinking, apart from its answer (default: true).
 show_thinking: true
 
-# Analysis receives text after rule-based masking, so it can still see personal
-# data the rules missed. It must use a local provider. In hybrid mode this model
-# can supply additional values to mask before a request goes to the cloud.
-# To use a smaller analysis-only model, list it under a local provider and
-# select it here. It can differ from defaults.local and defaults.cloud.
-analysis: {provider: ollama, model: qwen2.5:7b}
+# The analysis sees unredacted text, so its models must be local. They are tried
+# in this order too.
+analysis:
+  - {provider: ollama, model: house-model}
+  - {provider: ollama, model: llama3.1:8b}
+
+# Answers /v1/embeddings (optional, local).
+embedding: {provider: ollama, model: nomic-embed-text}
 
 privacy:
   # Requests containing any of these never leave this machine, even when a

@@ -1,3 +1,4 @@
+use crate::motion::cross_fade;
 use crate::util::{local_get, local_remove, local_set, set_theme_attr};
 
 const THEME_STORAGE: &str = "veilgate-theme";
@@ -36,7 +37,7 @@ pub fn load() -> Theme {
 }
 
 pub fn apply(theme: Theme) {
-    set_theme_attr(theme.name());
+    cross_fade(move || set_theme_attr(theme.name()));
     match theme.name() {
         Some(name) => local_set(THEME_STORAGE, name),
         None => local_remove(THEME_STORAGE),

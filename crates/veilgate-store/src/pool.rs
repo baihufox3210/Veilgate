@@ -19,6 +19,10 @@ const ADDED_COLUMNS: &[(&str, &[(&str, &str)])] = &[
             ("injection_signals", "TEXT NOT NULL DEFAULT '[]'"),
             ("output_redactions", "INTEGER NOT NULL DEFAULT 0"),
             ("user_id", "TEXT"),
+            ("replaced", "INTEGER NOT NULL DEFAULT 0"),
+            ("first_text_ms", "REAL"),
+            ("context_chars", "INTEGER NOT NULL DEFAULT 0"),
+            ("truncated", "INTEGER NOT NULL DEFAULT 0"),
         ],
     ),
     (
