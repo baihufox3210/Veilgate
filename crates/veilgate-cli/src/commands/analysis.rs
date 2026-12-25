@@ -32,9 +32,18 @@ pub async fn diagnose_analysis(
     let gateway = state.gateway().await.map_err(|e| anyhow::anyhow!(e))?;
     println!("== Analysis setup");
     println!("   mode                 {:?}", state.settings.analysis_mode);
+    let routing = gateway.routing();
+    let models: Vec<&str> = (routing.analysis.iter())
+        .filter_map(|target| routing.resolve(target))
+        .map(|(_, model)| model.public_id())
+        .collect();
     println!(
-        "   analysis model       {} (ANALYSIS_MAX_TOKENS={})",
-        state.settings.local_model, state.settings.analysis_max_tokens
+        "   analysis models      {} (ANALYSIS_MAX_TOKENS={})",
+        match &models[..] {
+            [] => "none".to_string(),
+            models => models.join(", "),
+        },
+        state.settings.analysis_max_tokens
     );
 
     let system = if with_system_prompt {

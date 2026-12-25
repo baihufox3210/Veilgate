@@ -42,14 +42,22 @@ async fn gateway_config(State(state): State<AppState>, caller: Caller) -> ApiRes
     let gateway = state.gateway().await.map_err(|_| ApiError::internal())?;
     caller.authenticate(&state).await?;
     let engine = gateway.engine();
-    let local = engine.default_route(Locality::Local);
-    let cloud = engine.default_route(Locality::Cloud);
     let config = engine.config();
+    let first = |side| {
+        engine
+            .default_route(side)
+            .map(|route| route.model.public_id().to_string())
+    };
+    let (local, cloud) = (first(Locality::Local), first(Locality::Cloud));
     Ok(Json(json!({
         "configured": gateway.configured(),
-        "local_model": local.map(|r| r.model.public_id().to_string()).unwrap_or_default(),
-        "cloud_model": cloud.as_ref().map(|r| r.model.public_id().to_string()).unwrap_or_default(),
+        "local_model": local.unwrap_or_default(),
         "cloud_enabled": cloud.is_some(),
+        "cloud_model": cloud.unwrap_or_default(),
+        "models": engine.models().iter().map(|route| json!({
+            "name": route.model.public_id(),
+            "locality": route.locality(),
+        })).collect::<Vec<_>>(),
         "redact_local": true,
         "restore_redacted": true,
         "providers": config.providers.iter().map(|provider| json!({

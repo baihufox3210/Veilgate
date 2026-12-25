@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use async_trait::async_trait;
 use futures_util::stream;
 use serde_json::{Map, Value, json};
+use veilgate_config::routing::{MeasuredAuto, MeasuredRoute, ModelConfig, RoutingConfig, Target};
 use veilgate_config::settings::{AnalysisMode, Settings};
 use veilgate_core::error::GatewayError;
 use veilgate_core::model::Locality;
@@ -14,6 +15,7 @@ use veilgate_providers::{
 };
 use veilgate_services::analyzer::Analyzer;
 use veilgate_services::gateway::{GatewayParts, GatewayService};
+use veilgate_store::repo::model_config::{from_settings, to_routing};
 
 pub fn reply(content: &str) -> Value {
     json!({"model": "m", "choices": [{"message": {"content": content}}]})
@@ -107,7 +109,7 @@ impl Provider for FakeProvider {
     }
 
     async fn health_check(&self) -> Result<(), ProviderError> {
-        Ok(())
+        self.error.lock().unwrap().clone().map_or(Ok(()), Err)
     }
 }
 
@@ -186,12 +188,14 @@ pub struct Rig {
 pub struct Options {
     pub local_model: &'static str,
     pub cloud_model: &'static str,
+    pub embedding_model: &'static str,
     pub measured_intent: Option<&'static str>,
     pub cloud_api_key: &'static str,
     pub local: Option<Arc<FakeProvider>>,
     pub cloud: Option<Arc<FakeProvider>>,
     pub cloud_dyn: Option<Arc<dyn Provider>>,
     pub analyzer: Option<Arc<FakeAnalyzer>>,
+    pub analyzer_dyn: Option<Arc<dyn Analyzer>>,
     pub cloud_enabled: bool,
     pub tweak: Box<dyn FnOnce(&mut Settings)>,
 }
@@ -201,16 +205,33 @@ impl Default for Options {
         Self {
             local_model: "local-default",
             cloud_model: "cloud-default",
+            embedding_model: "",
             measured_intent: None,
             cloud_api_key: "cloud-key",
             local: None,
             cloud: None,
             cloud_dyn: None,
             analyzer: None,
+            analyzer_dyn: None,
             cloud_enabled: true,
             tweak: Box::new(|_| {}),
         }
     }
+}
+
+/// The routing of the models that the settings name.
+pub fn routing_for(settings: &Settings, cloud: bool) -> RoutingConfig {
+    let mut stored = from_settings(settings);
+    stored
+        .models
+        .retain(|m| cloud || m.locality == Locality::Local);
+    for model in &mut stored.models {
+        model.enabled = true;
+        if model.base_url.is_empty() {
+            model.base_url = "http://model.test/v1".into();
+        }
+    }
+    to_routing(&stored)
 }
 
 pub async fn make_service(options: Options) -> Rig {
@@ -233,11 +254,19 @@ pub async fn make_service(options: Options) -> Rig {
             Some(options.cloud_dyn.unwrap_or_else(|| cloud.clone()))
         };
     let local_provider: Arc<dyn Provider> = local.clone();
-    let routing = options.measured_intent.map(|intent| {
-        use veilgate_config::routing::{MeasuredAuto, MeasuredRoute, config_from_settings};
-        let mut routing = config_from_settings(&settings, cloud_provider.is_some());
+    let mut routing = routing_for(&settings, cloud_provider.is_some());
+    if !options.embedding_model.is_empty() {
+        let id = options.embedding_model;
+        routing.providers[0].models.push(ModelConfig::new(id, None));
+        routing.embedding = Some(Target {
+            provider: "local".into(),
+            model: Some(id.into()),
+        });
+    }
+    if let Some(intent) = options.measured_intent {
         routing.measured_auto = Some(MeasuredAuto {
             min_samples: 1,
+            learn: false,
             min_quality: 0.9,
             max_first_text_p95_ms: 500.0,
             profiles: vec![MeasuredRoute {
@@ -251,20 +280,14 @@ pub async fn make_service(options: Options) -> Rig {
                 max_context_chars: 10_000,
             }],
         });
-        routing
-    });
-    let providers = routing.as_ref().map(|_| {
-        let mut map = std::collections::HashMap::from([("local".into(), local_provider.clone())]);
-        if let Some(cloud) = &cloud_provider {
-            map.insert("cloud".into(), cloud.clone());
-        }
-        map
-    });
+    }
+    let providers = [("local", Some(local_provider)), ("cloud", cloud_provider)]
+        .into_iter()
+        .filter_map(|(name, provider)| Some((name.to_string(), provider?)))
+        .collect();
     let service = GatewayService::new(GatewayParts {
         settings,
-        local_provider,
-        cloud_provider,
-        analyzer: analyzer.clone(),
+        analyzer: Some(options.analyzer_dyn.unwrap_or_else(|| analyzer.clone())),
         routing,
         providers,
         usage_store: None,

@@ -379,23 +379,14 @@ fn personal_data_without_values_in_a_batch_keeps_requests_local() {
         ));
         let local = FakeProvider::new();
         let cloud = FakeProvider::new();
-        let service = GatewayService::new(veilgate_services::gateway::GatewayParts {
-            settings: veilgate_config::settings::Settings {
-                local_model: "local-default".into(),
-                cloud_model: "cloud-default".into(),
-                cloud_api_key: "cloud-key".into(),
-                analysis_mode: AnalysisMode::Llm,
-                analysis_cache_size: 0,
-                ..Default::default()
-            },
-            local_provider: local.clone(),
-            cloud_provider: Some(cloud.clone()),
-            analyzer,
-            routing: None,
-            providers: None,
-            usage_store: None,
+        let service = make_service(Options {
+            local: Some(local),
+            cloud: Some(cloud.clone()),
+            analyzer_dyn: Some(analyzer),
+            ..Options::default()
         })
-        .await;
+        .await
+        .service;
         let req = request(vec![
             msg("user", "I live on the corner near the station"),
             msg("assistant", "ok"),
@@ -955,23 +946,13 @@ fn untraceable_findings_are_not_cached_for_shared_messages() {
                 })
             }
         }
-        let service = GatewayService::new(veilgate_services::gateway::GatewayParts {
-            settings: veilgate_config::settings::Settings {
-                local_model: "local-default".into(),
-                cloud_model: "cloud-default".into(),
-                cloud_api_key: "cloud-key".into(),
-                analysis_mode: AnalysisMode::Llm,
-                analysis_cache_size: 16,
-                ..Default::default()
-            },
-            local_provider: FakeProvider::new(),
-            cloud_provider: Some(FakeProvider::new()),
-            analyzer: Arc::new(NameSpotter(Default::default())),
-            routing: None,
-            providers: None,
-            usage_store: None,
+        let service = make_service(Options {
+            analyzer_dyn: Some(Arc::new(NameSpotter(Default::default()))),
+            tweak: Box::new(|s| s.analysis_cache_size = 16),
+            ..Options::default()
         })
-        .await;
+        .await
+        .service;
         let shared = msg("system", "House rules: be brief.");
         let ask = |extra: Vec<ChatMessage>| {
             let mut messages = extra;

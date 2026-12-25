@@ -5,11 +5,14 @@
 
 use dioxus::prelude::*;
 
+use crate::choice::{Choice, ModelOption};
 use crate::common::Icon;
 use crate::icons;
 use crate::overview::LogLines;
 use crate::request_log::{data_label, LogEntry};
-use crate::types::{Phase, PiiState, Preview, PrivacyView, Provider, RouteInfo};
+use crate::types::{
+    no_response, FailedModel, Phase, PiiState, Preview, PrivacyView, Provider, RouteInfo,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ModelsStatus {
@@ -103,6 +106,9 @@ fn why(reason: &str) -> String {
     if !short.is_empty() {
         return short.into();
     }
+    if reason.starts_with("Model ") && reason.ends_with(" requested") {
+        return "You chose it".into();
+    }
     if let Some(types) = reason
         .strip_prefix("Contains ")
         .and_then(|rest| rest.strip_suffix("; policy keeps it local"))
@@ -113,29 +119,30 @@ fn why(reason: &str) -> String {
     reason.into()
 }
 
-fn came_back(route: &RouteInfo) -> bool {
-    route.provider == Some(Provider::Local) && route.fallback_from == Some(Provider::Cloud)
+fn asked_the_cloud(route: &RouteInfo) -> bool {
+    let cloud = |failed: &FailedModel| failed.side() == Provider::Cloud;
+    route.provider == Some(Provider::Cloud) || route.failed.iter().any(cloud)
 }
 
 /// Where the message went in a few words, and the reason.
-fn outcome(phase: Phase, route: &RouteInfo, selection: &str) -> (&'static str, String) {
-    if came_back(route) {
+fn outcome(phase: Phase, route: &RouteInfo, choice: &Choice) -> (&'static str, String) {
+    let headline = match (route.provider, phase, choice.side()) {
+        (_, Phase::Failed, _) => "Not answered",
         // It was sent out first, so it did not simply stay.
-        return (
-            "Answered on your server",
-            "The cloud did not respond".into(),
-        );
-    }
-    match (route.provider, phase, selection) {
-        (Some(Provider::Local), ..) => ("Stayed on your server", why(&route.reason)),
-        (Some(Provider::Cloud), ..) => ("Went to the cloud", why(&route.reason)),
-        (_, Phase::Sending | Phase::Analyzing, _) => ("Checking…", String::new()),
-        (_, Phase::Analyzed, _) => ("Choosing a model…", String::new()),
-        (_, Phase::Failed, _) => ("Not answered", String::new()),
-        (_, _, "local") => ("Stays on your server", String::new()),
-        (_, _, "cloud") => ("Goes to the cloud", String::new()),
-        _ => ("Local or cloud", String::new()),
-    }
+        (Some(Provider::Local), ..) if asked_the_cloud(route) => "Answered on your server",
+        (Some(Provider::Local), ..) => "Stayed on your server",
+        (Some(Provider::Cloud), ..) => "Went to the cloud",
+        (_, Phase::Sending | Phase::Analyzing, _) => "Checking…",
+        (_, Phase::Analyzed, _) => "Choosing a model…",
+        (_, _, Some(Provider::Local)) => "Stays on your server",
+        (_, _, Some(Provider::Cloud)) => "Goes to the cloud",
+        _ => "Local or cloud",
+    };
+    let reason = match route.provider {
+        Some(_) => no_response(&route.failed).unwrap_or_else(|| why(&route.reason)),
+        None => String::new(),
+    };
+    (headline, reason)
 }
 
 fn checked(pii: &PiiState) -> Step {
@@ -147,13 +154,14 @@ fn checked(pii: &PiiState) -> Step {
     Step::new(Mark::Done, "Checked", value)
 }
 
-fn steps(
-    phase: Phase,
-    route: &RouteInfo,
-    selection: &str,
-    local_model: &str,
-    cloud_model: Option<&str>,
-) -> Vec<Step> {
+/// The model that would be tried first on each side.
+struct Names<'a> {
+    local: &'a str,
+    /// Without one there is no other way.
+    cloud: Option<&'a str>,
+}
+
+fn steps(phase: Phase, route: &RouteInfo, choice: &Choice, names: Names) -> Vec<Step> {
     let checking = matches!(phase, Phase::Sending | Phase::Analyzing);
     let pii = route.pii.as_ref().filter(|_| !checking);
     let found = pii.is_some_and(|p| p.found);
@@ -183,43 +191,44 @@ fn steps(
         (None, _, false) if pii.is_some() => {}
         (None, ..) => steps.push(Step::new(Mark::Ahead, "Mask", "")),
         (_, 1.., _) => steps.push(Step::new(Mark::Done, "Masked", details(masked))),
-        (_, 0, true) if took == Some(Provider::Cloud) || came_back(route) => {
+        (_, 0, true) if asked_the_cloud(route) => {
             steps.push(Step::new(Mark::Bad, "Nothing masked", ""));
         }
         _ => {}
     }
 
-    if came_back(route) {
-        let name = cloud_model.unwrap_or("Cloud");
-        steps.push(Step::new(Mark::Bad, name, "No response").on(Provider::Cloud));
-    } else if took == Some(Provider::Local) && cloud_model.is_some() {
+    if took == Some(Provider::Local) && names.cloud.is_some() && !asked_the_cloud(route) {
         steps.push(Step::new(Mark::Unused, "Cloud", "Not used").on(Provider::Cloud));
+    }
+    for failed in &route.failed {
+        steps.push(Step::new(Mark::Bad, failed.name(), "No answer").on(failed.side()));
     }
     let answering = match phase {
         Phase::Complete => Mark::Done,
         Phase::Failed => Mark::Bad,
         _ => Mark::Now,
     };
-    let named = |configured: &str| {
-        if route.model.is_empty() {
-            configured.to_string()
-        } else {
-            route.model.clone()
-        }
-    };
-    let cloud_name = cloud_model.unwrap_or("Not set up");
-    let local = |mark, name| Step::new(mark, name, "").on(Provider::Local);
-    let cloud = |mark, name| Step::new(mark, name, "").on(Provider::Cloud);
+    let cloud = names.cloud.unwrap_or("Not set up");
     match took {
-        Some(Provider::Local) => steps.push(local(answering, named(local_model))),
-        Some(Provider::Cloud) => steps.push(cloud(answering, named(cloud_name))),
+        Some(side) => {
+            let first = match side {
+                Provider::Local => names.local,
+                Provider::Cloud => cloud,
+            };
+            let name = [route.model.as_str(), first]
+                .into_iter()
+                .find(|name| !name.is_empty())
+                .unwrap_or_default();
+            steps.push(Step::new(answering, name, "").on(side));
+        }
         None => {
             // Both ways are open until one is chosen.
-            if selection != "cloud" {
-                steps.push(local(Mark::Ahead, local_model.to_string()));
+            let asked = choice.side();
+            if asked != Some(Provider::Cloud) {
+                steps.push(Step::new(Mark::Ahead, names.local, "").on(Provider::Local));
             }
-            if selection == "cloud" || (selection != "local" && cloud_model.is_some()) {
-                steps.push(cloud(Mark::Ahead, cloud_name.to_string()));
+            if asked == Some(Provider::Cloud) || (asked.is_none() && names.cloud.is_some()) {
+                steps.push(Step::new(Mark::Ahead, cloud, "").on(Provider::Cloud));
             }
         }
     }
@@ -304,11 +313,15 @@ fn links(steps: &[Step]) -> Vec<Vec<Link>> {
             if after && matches!(steps[at].mark, Mark::Bad | Mark::Unused) {
                 break;
             }
-            lines.push(Link {
+            let link = Link {
                 from: usize::from(gap != start),
                 to: usize::from(gap + 1 != end),
                 tone: tone(if after { &steps[end] } else { &steps[at] }, Tone::Cloud),
-            });
+            };
+            // Several models on one branch share the way to the first of them.
+            if !lines.iter().any(|l| (l.from, l.to) == (link.from, link.to)) {
+                lines.push(link);
+            }
         }
     }
     gaps
@@ -329,13 +342,15 @@ fn path(link: Link) -> String {
     }
 }
 
-/// With only the cloud on the way, the steps its branch leaves from and stops
-/// at are longer, so that it is as long as next to the local model.
+/// With only one step on the branch and none beside it, the steps it leaves
+/// from and stops at are longer, so that it is as long as next to the local
+/// model.
 fn stretched(steps: &[Step]) -> Vec<bool> {
-    let local = steps.iter().any(|s| s.side == Some(Provider::Local));
+    let on = |side| steps.iter().filter(|s| s.side == Some(side)).count();
+    let alone = on(Provider::Local) == 0 && on(Provider::Cloud) == 1;
     let cloud = |i: usize| steps.get(i).is_some_and(|s| lane(s) == 1);
     (0..steps.len())
-        .map(|i| !local && (cloud(i) || cloud(i + 1)))
+        .map(|i| alone && (cloud(i) || cloud(i + 1)))
         .collect()
 }
 
@@ -441,9 +456,8 @@ pub fn RoutePanel(
     preview: Option<Preview>,
     /// The message this is about, when it is not the latest one.
     message: String,
-    selection: String,
-    local_model: String,
-    cloud_model: String,
+    choice: Choice,
+    models: Vec<ModelOption>,
     models_status: ModelsStatus,
     log: Option<LogEntry>,
     on_close: EventHandler<()>,
@@ -453,18 +467,14 @@ pub fn RoutePanel(
         ModelsStatus::Error => "Could not load the models",
         ModelsStatus::Loaded => "Not set up",
     };
-    let local_name = if local_model.is_empty() {
-        unnamed
-    } else {
-        &local_model
+    let names = Names {
+        local: choice.first_on(Provider::Local, &models).unwrap_or(unnamed),
+        cloud: choice
+            .first_on(Provider::Cloud, &models)
+            .or((models_status != ModelsStatus::Loaded).then_some(unnamed)),
     };
-    let cloud_name = match models_status {
-        _ if !cloud_model.is_empty() => Some(cloud_model.as_str()),
-        ModelsStatus::Loaded => None,
-        _ => Some(unnamed),
-    };
-    let (headline, reason) = outcome(phase, &route, &selection);
-    let steps = steps(phase, &route, &selection, local_name, cloud_name);
+    let (headline, reason) = outcome(phase, &route, &choice);
+    let steps = steps(phase, &route, &choice, names);
     let preview = preview.filter(|_| phase == Phase::Complete);
     let hidden = preview
         .as_ref()
@@ -515,8 +525,23 @@ mod tests {
         }
     }
 
-    fn labels(phase: Phase, route: &RouteInfo, selection: &str) -> Vec<String> {
-        steps(phase, route, selection, "small", Some("big"))
+    fn steps(phase: Phase, route: &RouteInfo, choice: &str, cloud: Option<&str>) -> Vec<Step> {
+        let names = Names {
+            local: "small",
+            cloud,
+        };
+        super::steps(phase, route, &Choice::read(choice), names)
+    }
+
+    fn failed(provider: &str, model: &str) -> FailedModel {
+        FailedModel {
+            provider: provider.into(),
+            model: model.into(),
+        }
+    }
+
+    fn labels(phase: Phase, route: &RouteInfo, choice: &str) -> Vec<String> {
+        steps(phase, route, choice, Some("big"))
             .iter()
             .map(|s| format!("{} {}", s.label, s.value).trim().to_string())
             .collect()
@@ -558,7 +583,7 @@ mod tests {
     #[test]
     fn the_cloud_is_a_branch_that_leaves_one_step_and_is_merged_at_the_next() {
         let cloud = sent(Provider::Cloud, &[], 0);
-        let steps = steps(Phase::Complete, &cloud, "auto", "small", Some("big"));
+        let steps = steps(Phase::Complete, &cloud, "auto", Some("big"));
         assert_eq!(lanes(&steps), [0, 1, 0]);
         assert_eq!(
             links(&steps),
@@ -573,7 +598,7 @@ mod tests {
     fn a_branch_is_as_long_without_the_local_model_as_next_to_it() {
         let idle = RouteInfo::default();
         let length = |selection| {
-            let steps = steps(Phase::Idle, &idle, selection, "small", Some("big"));
+            let steps = steps(Phase::Idle, &idle, selection, Some("big"));
             let longer = stretched(&steps).iter().filter(|s| **s).count();
             // Two stretched steps are half a step longer each.
             steps.len() * 2 + longer
@@ -584,27 +609,38 @@ mod tests {
     #[test]
     fn the_local_model_is_on_the_main_line_and_the_unused_branch_ends() {
         let local = sent(Provider::Local, &[], 0);
-        let both = steps(Phase::Complete, &local, "auto", "small", Some("big"));
+        let both = steps(Phase::Complete, &local, "auto", Some("big"));
         assert_eq!(lanes(&both), [0, 1, 0, 0]);
         assert_eq!(links(&both)[0][1], link(0, 1, Tone::Unused));
         assert_eq!(links(&both)[1], [link(0, 0, Tone::Home)]);
         // Without a cloud model there is no other way.
-        let alone = steps(Phase::Complete, &local, "auto", "small", None);
+        let alone = steps(Phase::Complete, &local, "auto", None);
         assert_eq!(lanes(&alone), [0, 0, 0]);
     }
 
     #[test]
     fn a_line_is_only_drawn_as_far_as_the_message_has_come() {
         let cloud = sent(Provider::Cloud, &[], 0);
-        let steps = steps(Phase::Generating, &cloud, "auto", "small", Some("big"));
+        let steps = steps(Phase::Generating, &cloud, "auto", Some("big"));
         assert_eq!(links(&steps)[0][1], link(0, 1, Tone::Cloud));
         assert_eq!(links(&steps)[1][1], link(1, 0, Tone::Ahead));
     }
 
     #[test]
+    fn a_message_without_an_answer_says_so_first() {
+        let route = RouteInfo {
+            failed: vec![failed("cloud", "big")],
+            ..sent(Provider::Cloud, &[], 0)
+        };
+        let (headline, reason) = outcome(Phase::Failed, &route, &Choice::Auto);
+        assert_eq!(headline, "Not answered");
+        assert_eq!(reason, "big could not answer");
+    }
+
+    #[test]
     fn personal_data_that_left_unmasked_is_pointed_out() {
         let bare = sent(Provider::Cloud, &["address"], 0);
-        let steps = steps(Phase::Complete, &bare, "auto", "small", Some("big"));
+        let steps = steps(Phase::Complete, &bare, "auto", Some("big"));
         assert_eq!(
             (steps[1].mark, steps[1].label.as_str()),
             (Mark::Bad, "Nothing masked")
@@ -614,37 +650,87 @@ mod tests {
     #[test]
     fn everything_is_ahead_before_a_message_is_sent() {
         let idle = RouteInfo::default();
-        let all = steps(Phase::Idle, &idle, "auto", "small", Some("big"));
+        let all = steps(Phase::Idle, &idle, "auto", Some("big"));
         assert!(all.iter().all(|s| s.mark == Mark::Ahead));
         assert_eq!(lanes(&all), [0, 0, 0, 1, 0, 0]);
         // Without a cloud model there is nothing to choose.
-        let alone = steps(Phase::Idle, &idle, "auto", "small", None);
+        let alone = steps(Phase::Idle, &idle, "auto", None);
         assert_eq!(lanes(&alone), [0; 5]);
-        assert_eq!(outcome(Phase::Idle, &idle, "cloud").0, "Goes to the cloud");
+        assert_eq!(
+            outcome(Phase::Idle, &idle, &Choice::read("cloud")).0,
+            "Goes to the cloud"
+        );
     }
 
     #[test]
-    fn a_cloud_that_does_not_respond_is_a_step_of_its_own() {
+    fn each_model_that_does_not_respond_is_a_step_of_its_own() {
         let route = RouteInfo {
-            fallback_from: Some(Provider::Cloud),
+            failed: vec![failed("cloud", "big"), failed("cloud", "bigger")],
             ..sent(Provider::Local, &[], 0)
         };
         assert_eq!(
             labels(Phase::Complete, &route, "auto"),
             [
                 "Checked No personal data",
-                "big No response",
+                "big No answer",
+                "bigger No answer",
                 "answering-model",
                 "Answered"
             ]
         );
-        // Its branch ends there, and the main line goes on.
-        let steps = steps(Phase::Complete, &route, "auto", "small", Some("big"));
-        assert_eq!(lanes(&steps), [0, 1, 0, 0]);
-        assert_eq!(links(&steps)[1], [link(0, 0, Tone::Home)]);
-        let (headline, reason) = outcome(Phase::Complete, &route, "auto");
+        // Their branch ends there, and the main line goes on.
+        let steps = steps(Phase::Complete, &route, "auto", Some("big"));
+        assert_eq!(lanes(&steps), [0, 1, 1, 0, 0]);
+        assert_eq!(links(&steps)[0][1..], [link(0, 1, Tone::Cloud)]);
+        assert_eq!(links(&steps)[1][1..], [link(1, 1, Tone::Cloud)]);
+        assert_eq!(links(&steps)[2], [link(0, 0, Tone::Home)]);
+        let (headline, reason) = outcome(Phase::Complete, &route, &Choice::Auto);
         assert_eq!(headline, "Answered on your server");
-        assert_eq!(reason, "The cloud did not respond");
+        assert_eq!(reason, "big and bigger could not answer");
+    }
+
+    #[test]
+    fn a_model_steps_in_on_the_same_line() {
+        let cloud = RouteInfo {
+            failed: vec![failed("cloud", "big")],
+            ..sent(Provider::Cloud, &[], 0)
+        };
+        let at_cloud = steps(Phase::Generating, &cloud, "auto", Some("big"));
+        assert_eq!(lanes(&at_cloud), [0, 1, 1, 0]);
+        assert_eq!(links(&at_cloud)[1][1..], [link(1, 1, Tone::Cloud)]);
+        assert_eq!(links(&at_cloud)[2][1..], [link(1, 0, Tone::Ahead)]);
+        assert!(stretched(&at_cloud).iter().all(|longer| !longer));
+
+        let local = RouteInfo {
+            failed: vec![failed("local", "small")],
+            ..sent(Provider::Local, &[], 0)
+        };
+        assert_eq!(
+            labels(Phase::Complete, &local, "auto"),
+            [
+                "Checked No personal data",
+                "Cloud Not used",
+                "small No answer",
+                "answering-model",
+                "Answered"
+            ]
+        );
+        assert_eq!(
+            outcome(Phase::Complete, &local, &Choice::Auto).0,
+            "Stayed on your server"
+        );
+    }
+
+    #[test]
+    fn an_answer_from_before_there_were_several_models_still_says_which_side_failed() {
+        let route = RouteInfo {
+            failed: vec![failed("cloud", "")],
+            ..sent(Provider::Local, &[], 0)
+        };
+        assert_eq!(
+            labels(Phase::Complete, &route, "auto")[1],
+            "Cloud No answer"
+        );
     }
 
     #[test]
@@ -657,7 +743,8 @@ mod tests {
             why("Contains credit_card, email; policy keeps it local."),
             "Credit card, email: your rules keep it here"
         );
-        assert_eq!(why("Model big requested."), "Model big requested");
+        assert_eq!(why("Model big requested."), "You chose it");
+        assert_eq!(why("Something new."), "Something new");
     }
 
     #[test]

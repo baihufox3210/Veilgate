@@ -7,6 +7,7 @@ use regex::Regex;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use veilgate_core::message::ChatMessage;
+use veilgate_routing::Selection;
 use veilgate_services::gateway::ChatRequest;
 use veilgate_store::repo::api_keys::Principal;
 use veilgate_store::repo::tools::ToolItem;
@@ -988,6 +989,7 @@ pub async fn with_tools(
         if let Some(model) = config.get("model").and_then(Value::as_str)
             && !model.is_empty()
             && request.model.is_none()
+            && on_chosen_side(state, model, request.provider_selection).await?
         {
             request.model = Some(model.to_string());
         }
@@ -1003,6 +1005,16 @@ pub async fn with_tools(
     .await?;
     request.toolset = (!built.is_empty()).then(|| std::sync::Arc::new(built));
     Ok(request)
+}
+
+/// An agent brings its own model, but does not take a request to the cloud
+/// that was meant to stay here.
+async fn on_chosen_side(state: &AppState, model: &str, selection: Selection) -> ApiResult<bool> {
+    let Some(side) = selection.locality() else {
+        return Ok(true);
+    };
+    let gateway = state.gateway().await.map_err(|_| ApiError::internal())?;
+    Ok(gateway.engine().named(model, Some(side)).is_some())
 }
 
 fn with_agent_prompt(mut messages: Vec<ChatMessage>, name: &str, prompt: &str) -> Vec<ChatMessage> {

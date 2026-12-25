@@ -5,9 +5,8 @@ use serde_json::{json, Value};
 use wasm_bindgen::{closure::Closure, JsCast};
 
 use crate::api::{self, User};
-use crate::chat::{
-    send_turn, use_chat, AbortSlot, AGENT_KEY, PROVIDER_SELECTION_KEY, THINKING_KEY,
-};
+use crate::chat::{send_turn, use_chat, AbortSlot, AGENT_KEY, CHOICE_KEY, THINKING_KEY};
+use crate::choice::ModelOption;
 use crate::common::{Icon, Modal, Popover, SelectionBar, Toast};
 use crate::composer::{Composer, ConversationPromptDialog};
 use crate::deletion::Deletion;
@@ -96,7 +95,7 @@ pub fn App(
     let mut menu_open = use_signal(|| false);
     let mut picked_chats = use_signal(|| None::<Selection>);
     let mut deletion = use_signal(|| None::<Deletion>);
-    let mut configured = use_signal(|| (String::new(), String::new()));
+    let mut models = use_context_provider(|| Signal::new(Vec::<ModelOption>::new()));
     let mut models_ready = use_signal(|| true);
     let mut models_status = use_signal(|| ModelsStatus::Loading);
     let mut models_version = use_signal(|| 0u32);
@@ -120,7 +119,7 @@ pub fn App(
     });
     use_effect(move || local_set(AGENT_KEY, &(chat.agent)()));
     use_effect(move || local_set(THINKING_KEY, &(chat.thinking)()));
-    use_effect(move || local_set(PROVIDER_SELECTION_KEY, &(chat.provider_selection)()));
+    use_effect(move || local_set(CHOICE_KEY, &(chat.choice)().write()));
     use_effect(move || local_set(SIDEBAR_KEY, if sidebar_open() { "open" } else { "closed" }));
     use_effect(move || {
         local_set(
@@ -151,22 +150,22 @@ pub fn App(
         });
     }));
 
-    use_effect(use_reactive!(|models_version| {
-        let _ = models_version;
+    use_effect(move || {
+        models_version.read();
         spawn(async move {
-            match api::load::<Value>("/v1/veilgate/config").await {
-                Ok(data) if data["local_model"].is_string() && data["cloud_model"].is_string() => {
-                    models_ready.set(data["configured"].as_bool() != Some(false));
-                    configured.set((
-                        text_of(&data["local_model"]).trim().to_string(),
-                        text_of(&data["cloud_model"]).trim().to_string(),
-                    ));
-                    models_status.set(ModelsStatus::Loaded);
-                }
-                _ => models_status.set(ModelsStatus::Error),
-            }
+            let config = api::load::<Value>("/v1/veilgate/config").await;
+            let config = config.unwrap_or_default();
+            let Some(list) = ModelOption::list(&config) else {
+                models_status.set(ModelsStatus::Error);
+                return;
+            };
+            models_ready.set(config["configured"].as_bool() != Some(false));
+            let choice = chat.choice.peek().clone();
+            chat.choice.set(choice.among(&list));
+            models.set(list);
+            models_status.set(ModelsStatus::Loaded);
         });
-    }));
+    });
 
     // A shared conversation opened from its link arrives as a copy.
     let pending_copy = use_hook(|| {
@@ -389,7 +388,6 @@ pub fn App(
     let phase = (chat.phase)();
     let in_settings = pages.current();
     let in_overview = view() == View::Overview && !phone;
-    let (local_model, cloud_model) = configured();
     let status = models_status();
     let is_admin = user.as_ref().is_none_or(|u| u.is_admin);
     let shared = active.as_ref().and_then(|c| c.shared.clone());
@@ -564,7 +562,7 @@ pub fn App(
                             Composer {
                                 chat,
                                 busy: is_busy,
-                                cloud_available: status != ModelsStatus::Loaded || !cloud_model.is_empty(),
+                                models: (status == ModelsStatus::Loaded).then_some(models()),
                                 on_submit: move |_| start_send.call(((chat.prompt)(), None)),
                                 on_stop,
                                 prompt_set: !conversation_prompt.is_empty(),
@@ -585,9 +583,8 @@ pub fn App(
                     route,
                     preview,
                     message: inspected.map(|t| t.user.clone()).unwrap_or_default(),
-                    selection: (chat.provider_selection)(),
-                    local_model: local_model.clone(),
-                    cloud_model: cloud_model.clone(),
+                    choice: (chat.choice)(),
+                    models: models(),
                     models_status: status,
                     log: (chat.request_log)().first().filter(|_| inspected.is_none()).cloned(),
                     on_close: move |_| route_open.set(false),

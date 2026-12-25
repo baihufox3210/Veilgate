@@ -148,7 +148,10 @@ details[open]::details-content{height:auto}
 .menu .icon{width:18px;height:18px;color:var(--ink-2)}
 .menu-copy{flex:1}
 .menu small{color:var(--ink-3)}
-.route-menu{min-width:180px}
+.route-menu{min-width:200px;width:max-content;max-width:min(100vw - 90px,330px)}
+.route-menu .menu-copy{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 8px;min-width:0;overflow-wrap:anywhere}
+/* The models of a side, beneath it. */
+.route-menu .named{padding-left:29px}
 
 /* Dialogs */
 .modal{width:min(560px,calc(100vw - 32px));max-width:none;max-height:min(88dvh,860px);border:0;border-radius:18px;padding:0;overflow:auto;background:var(--bg);color:var(--ink);box-shadow:0 24px 72px #0005}
@@ -332,6 +335,7 @@ button.answer-route:hover{background:var(--hover)}
 .chip .icon{width:14px;height:14px}
 .char-count{color:var(--ink-3);font-size:var(--small);white-space:nowrap}
 .route-button{color:var(--ink)!important}
+.route-name{overflow:hidden;max-width:150px;text-overflow:ellipsis}
 .route-button .icon{width:16px;height:16px;color:var(--ink-3)}
 .send{display:grid;flex:none;place-items:center;width:36px;height:36px;border:0;border-radius:50%;background:var(--ink);color:var(--bg)}
 .send:disabled{background:var(--hover);color:var(--ink-3)}
@@ -368,7 +372,8 @@ button.answer-route:hover{background:var(--hover)}
 .step{position:relative;display:flex;justify-content:space-between;gap:16px;padding:13px 0 13px calc(43px + var(--text-lane)*34px);line-height:22px}
 .step.stretched{padding-bottom:37px}
 .step b{flex:1 0 auto;max-width:75%;font-weight:500;overflow-wrap:anywhere}
-.step:is(.local,.cloud) b{font-weight:600}
+.step:is(.local,.cloud) b{flex:1 1 0;max-width:none;font-weight:600}
+.step:is(.local,.cloud) span{flex:none}
 .step b:last-child,.step b:has(+.sr-only){max-width:100%;flex-shrink:1}
 .step span{color:var(--ink-2);text-align:right;overflow-wrap:anywhere}
 .links{position:absolute;top:24px;left:0;width:64px;height:100%;overflow:visible;fill:none;stroke-width:2.5;animation:draw .16s calc(var(--row)*.08s) linear backwards}
@@ -490,14 +495,19 @@ button.row{border-width:1px 0 0;border-color:var(--line);background:none}
 .dim>.row .avatar{opacity:.6}
 .row-text{display:grid;flex:1;align-content:center;min-width:0;overflow-wrap:anywhere}
 .row-text b{font-weight:500}
-.row-end{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px 12px;color:var(--ink-2)}
+/* Beside the label while both fit, and on a line of its own before either is squeezed. */
+.row:has(>.row-end){flex-wrap:wrap}
+.row:has(>.row-end)>.row-text{flex:999 1 auto}
+.row-end{display:flex;flex:1 1 auto;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px 12px;min-width:0;max-width:100%;color:var(--ink-2)}
+.row-end>.segmented{flex:1 1 auto}
 .row-end>span,.row-value{overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .row-value{flex:none;color:var(--ink-2)}
 .row.empty{color:var(--ink-3)}
 .field{display:grid;grid-template-columns:200px minmax(0,1fr)}
 .field-input{display:grid;min-width:0}
-.field-row{display:flex;align-items:center;gap:8px;min-width:0}
-.field-row>input,.field-row>code,.field-row>.stepper{flex:1;min-width:0}
+.field-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
+.field-row>input,.field-row>code,.field-row>.stepper{flex:999 1 140px;min-width:0}
+.field-row>.field-row{flex:999 1 184px}
 .field code{overflow-wrap:anywhere;white-space:pre-wrap}
 .whole{white-space:pre-wrap;color:var(--ink-2)}
 .panel .segmented{background:light-dark(#e7e9ec,#17191c)}

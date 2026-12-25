@@ -10,6 +10,8 @@ providers:
     models:
       - id: qwen2.5:7b
         alias: house-model     # optional public name shown instead of the id
+      - id: llama3.1:8b
+      - id: nomic-embed-text
         # For a model that thinks before it answers (Qwen3 ...). Nothing is sent
         # unless a level is given; the privacy analysis always asks for "off".
         # reasoning:
@@ -29,15 +31,37 @@ providers:
         input_cost_per_million: 1.25
         output_cost_per_million: 10.00
 
+# The first model of a side answers, and the next one when it does not respond.
+# A single model may be written without the list; the first model of a provider
+# is meant when none is named. Any other model answers when a request names it.
 defaults:
-  local: {provider: ollama}                          # first model when omitted
-  cloud: {provider: gemini, model: gemini-2.5-flash}
+  local:
+    - {provider: ollama, model: house-model}
+    - {provider: ollama, model: llama3.1:8b}
+  cloud:
+    - {provider: gemini, model: gemini-2.5-flash}
+    - {provider: gemini, model: gemini-2.5-pro}
+
+# Auto picks by what the models have shown at each kind of task. Good ones
+# come first and the cheapest of equally good ones; local models are tried before
+# cloud ones (optional).
+# measured_auto:
+#   learn: true                  # measure from past answers; profiles are then optional
+#   min_samples: 5
+#   min_quality: 0.7
+#   max_first_text_p95_ms: 20000
 
 # Show the model's thinking, apart from its answer (default: true).
 show_thinking: true
 
-# The analysis model sees unredacted text, so it must be a local provider.
-analysis: {provider: ollama, model: qwen2.5:7b}
+# The analysis sees unredacted text, so its models must be local. They are tried
+# in this order too.
+analysis:
+  - {provider: ollama, model: house-model}
+  - {provider: ollama, model: llama3.1:8b}
+
+# Answers /v1/embeddings (optional, local).
+embedding: {provider: ollama, model: nomic-embed-text}
 
 privacy:
   # Requests containing any of these never leave this machine, even when a

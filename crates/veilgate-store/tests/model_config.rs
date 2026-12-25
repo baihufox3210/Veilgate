@@ -1,117 +1,244 @@
-use serde_json::json;
+use serde_json::{Value, json};
 use veilgate_config::Settings;
+use veilgate_config::routing::{RoutingConfig, Target};
 use veilgate_core::model::Locality;
-use veilgate_store::repo::model_config::{StoredModels, from_settings, public_view, to_routing};
+use veilgate_store::repo::model_config::{
+    Purpose, StoredModels, from_settings, public_view, to_routing,
+};
 
-fn local() -> serde_json::Value {
-    json!({"base_url": "http://localhost:11434/v1", "model": "qwen3:8b"})
+fn local(model: &str) -> Value {
+    json!({"locality": "local", "base_url": "http://localhost:11434/v1", "model": model})
 }
 
-fn cloud() -> serde_json::Value {
-    json!({"base_url": "https://api.example.com/v1", "api_key": "sk-test-1234567890", "model": "big"})
+fn cloud(model: &str) -> Value {
+    json!({"locality": "cloud", "base_url": "https://api.example.com/v1",
+           "api_key": "sk-test-1234567890", "model": model})
 }
 
-fn coder() -> serde_json::Value {
-    json!({"id": "coder", "name": "Code model", "locality": "cloud",
-           "base_url": "https://code.example.com/v1", "api_key": "sk-coder-key-0001",
-           "model": "code-xl"})
+fn with(mut model: Value, changes: Value) -> Value {
+    for (key, value) in changes.as_object().unwrap() {
+        model[key] = value.clone();
+    }
+    model
+}
+
+fn stored(models: Vec<Value>) -> Result<StoredModels, String> {
+    StoredModels::from_value(json!({"models": models}))
+}
+
+fn names<'a>(routing: &'a RoutingConfig, targets: &[Target]) -> Vec<&'a str> {
+    targets
+        .iter()
+        .map(|t| routing.resolve(t).unwrap().1.public_id())
+        .collect()
+}
+
+fn chain(routing: &RoutingConfig, locality: Locality) -> Vec<&str> {
+    names(routing, routing.defaults.on(locality))
+}
+
+fn settings(pairs: &[(&str, &str)]) -> Settings {
+    Settings::from_map(
+        &pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+    )
+    .unwrap()
 }
 
 #[test]
 fn env_settings_seed_the_first_configuration() {
-    let settings = Settings::from_map(
-        &[
-            ("LOCAL_BASE_URL", "http://localhost:11434/v1"),
-            ("LOCAL_MODEL", "qwen"),
-            ("CLOUD_API_KEY", "AIza-key"),
-            (
-                "CLOUD_BASE_URL",
-                "https://generativelanguage.googleapis.com/v1beta/openai/",
-            ),
-            ("CLOUD_MODEL", "gemini-flash"),
-        ]
-        .iter()
-        .map(|(k, v)| (k.to_string(), v.to_string()))
-        .collect(),
-    )
-    .unwrap();
-    let seeded = from_settings(&settings);
-    assert_eq!(seeded.local.base.model, "qwen");
-    assert!(seeded.cloud_enabled && seeded.cloud.base.model == "gemini-flash");
+    let seeded = from_settings(&settings(&[
+        ("LOCAL_BASE_URL", "http://localhost:11434/v1"),
+        ("LOCAL_MODEL", "qwen"),
+        ("CLOUD_API_KEY", "AIza-key"),
+        (
+            "CLOUD_BASE_URL",
+            "https://generativelanguage.googleapis.com/v1beta/openai/",
+        ),
+        ("CLOUD_MODEL", "gemini-flash"),
+    ]));
     let routing = to_routing(&seeded);
-    let localities: Vec<Locality> = routing.providers.iter().map(|p| p.locality).collect();
-    assert_eq!(localities, [Locality::Local, Locality::Cloud]);
+    routing.validate().unwrap();
+    assert_eq!(chain(&routing, Locality::Local), ["qwen"]);
+    assert_eq!(chain(&routing, Locality::Cloud), ["gemini-flash"]);
+    let names: Vec<_> = routing.providers.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["local", "cloud"]);
+
+    let without_key = from_settings(&settings(&[("LOCAL_MODEL", "qwen"), ("CLOUD_MODEL", "x")]));
+    assert!(to_routing(&without_key).defaults.cloud.is_empty());
 }
 
 #[test]
-fn no_cloud_when_disabled() {
-    let stored = StoredModels::from_value(json!({"local": local(), "cloud": cloud()})).unwrap();
-    let names: Vec<_> = to_routing(&stored)
-        .providers
-        .into_iter()
-        .map(|p| p.name)
-        .collect();
-    assert_eq!(names, ["local"]);
-}
-
-#[test]
-fn a_separate_analysis_model_analyzes_requests() {
-    let mut with_analysis = local();
-    with_analysis["analysis_model"] = json!("qwen3:1.7b");
-    let stored = StoredModels::from_value(json!({"local": with_analysis})).unwrap();
+fn each_side_uses_its_models_in_the_order_of_the_list() {
+    let stored = stored(vec![
+        cloud("big"),
+        local("small"),
+        with(cloud("off"), json!({"enabled": false})),
+        with(cloud("code-xl"), json!({"alias": "Coder"})),
+        local("large"),
+        with(cloud("no-key"), json!({"api_key": ""})),
+    ])
+    .unwrap();
     let routing = to_routing(&stored);
-    assert_eq!(routing.analysis.model.as_deref(), Some("qwen3:1.7b"));
+    routing.validate().unwrap();
+    assert_eq!(chain(&routing, Locality::Local), ["small", "large"]);
+    assert_eq!(chain(&routing, Locality::Cloud), ["big", "Coder"]);
+    assert_eq!(names(&routing, &routing.analysis), ["small", "large"]);
+}
+
+#[test]
+fn models_kept_for_analysis_and_embeddings_do_not_chat() {
+    let stored = stored(vec![
+        with(local("nomic"), json!({"purpose": "embedding"})),
+        with(local("tiny"), json!({"purpose": "analysis"})),
+        local("small"),
+    ])
+    .unwrap();
+    let routing = to_routing(&stored);
+    routing.validate().unwrap();
+    // The chat model stands in when the one for the analysis does not respond.
+    assert_eq!(names(&routing, &routing.analysis), ["tiny", "small"]);
+    let embedding = routing.embedding.clone().unwrap();
+    assert_eq!(names(&routing, &[embedding]), ["nomic"]);
+    let chats: Vec<_> = routing.chat_models().map(|(_, m)| m.id.as_str()).collect();
+    assert_eq!(chats, ["small"]);
+
+    let sent_out = StoredModels::from_value(json!({"models": [
+        with(cloud("big"), json!({"purpose": "analysis"})),
+    ]}));
+    assert!(sent_out.unwrap_err().contains("stay on local models"));
+}
+
+#[test]
+fn a_model_without_an_id_gets_a_readable_one() {
+    let stored = stored(vec![
+        cloud("models/Gemini-2.5:Pro"),
+        cloud("gemini-2.5-pro"),
+        with(local("模型"), json!({"id": ""})),
+        cloud("a-very-long-model-name-that-goes-on"),
+    ])
+    .unwrap();
+    let ids: Vec<_> = stored.models.iter().map(|m| m.id.as_str()).collect();
     assert_eq!(
-        routing.resolve(&routing.defaults.local).unwrap().1.id,
-        "qwen3:8b"
+        ids,
+        [
+            "gemini-2-5-pro",
+            "gemini-2-5-pro-2",
+            "model",
+            "a-very-long-model-name-that"
+        ]
     );
 }
 
 #[test]
-fn extra_models_remain_available_for_manual_selection() {
-    let stored = StoredModels::from_value(json!({
-        "local": local(), "cloud_enabled": true, "cloud": cloud(), "extra": [coder()],
-    }))
-    .unwrap();
-    let routing = to_routing(&stored);
-    let provider = routing.provider("extra-coder").unwrap();
-    assert_eq!(provider.locality, Locality::Cloud);
-    assert_eq!(provider.models[0].id, "code-xl");
-}
-
-#[test]
-fn display_order_is_saved_and_repaired() {
-    let legacy = StoredModels::from_value(json!({"local": local(), "extra": [coder()]})).unwrap();
-    assert_eq!(legacy.order, ["local", "cloud", "coder"]);
-    let stored = StoredModels::from_value(json!({
-        "local": local(), "extra": [coder()],
-        "order": ["coder", "ghost", "coder", "local"],
-    }))
-    .unwrap();
-    assert_eq!(stored.order, ["coder", "local", "cloud"]);
+fn models_are_validated() {
+    let error = |models| stored(models).unwrap_err();
+    assert!(error(vec![with(local("a"), json!({"id": "Bad Id"}))]).contains("match pattern"));
+    let same_id = with(local("a"), json!({"id": "one"}));
+    assert!(
+        error(vec![same_id.clone(), with(same_id, json!({"model": "b"}))])
+            .contains("must be different")
+    );
+    assert_eq!(
+        error(vec![
+            cloud("big"),
+            with(cloud("x"), json!({"alias": "big"}))
+        ]),
+        "Two cloud models are called 'big'; give one of them another name"
+    );
+    assert!(stored(vec![cloud("big"), local("big")]).is_ok());
+    assert!(
+        error(vec![with(
+            cloud("big"),
+            json!({"input_cost_per_million": -1})
+        )])
+        .contains("greater than")
+    );
+    let many = (0..51).map(|n| local(&format!("m{n}"))).collect();
+    assert!(error(many).contains("at most 50"));
 }
 
 #[test]
 fn public_view_never_contains_keys() {
-    let stored = StoredModels::from_value(json!({
-        "local": local(), "cloud_enabled": true, "cloud": cloud(), "extra": [coder()],
-    }))
-    .unwrap();
+    let stored = stored(vec![local("small"), cloud("big")]).unwrap();
     let view = public_view(&stored);
-    let text = view.to_string();
-    assert!(!text.contains("sk-test-1234567890") && !text.contains("sk-coder-key-0001"));
-    assert_eq!(view["cloud"]["has_api_key"], true);
-    assert_eq!(view["cloud"]["api_key_hint"], "…7890");
-    assert_eq!(view["local"]["has_api_key"], false);
+    assert!(!view.to_string().contains("sk-test-1234567890"));
+    assert_eq!(view["models"][0]["has_api_key"], false);
+    assert_eq!(view["models"][1]["has_api_key"], true);
+    assert_eq!(view["models"][1]["api_key_hint"], "…7890");
+    assert!(view["models"][1].get("api_key").is_none());
 }
 
 #[test]
-fn extra_models_are_validated() {
-    let mut bad = coder();
-    bad["id"] = json!("Bad Id");
-    assert!(StoredModels::from_value(json!({"local": local(), "extra": [bad]})).is_err());
-    let duplicate = StoredModels::from_value(json!({
-        "local": local(), "extra": [coder(), coder()],
-    }));
-    assert!(duplicate.unwrap_err().contains("must be different"));
+fn settings_from_before_the_list_are_carried_over() {
+    let old = json!({
+        "local": {"base_url": "http://localhost:11434/v1", "api_key": "", "model": "qwen3:8b",
+                  "alias": "", "reasoning": {"level": "off"},
+                  "analysis_model": "qwen3:1.7b", "embedding_model": "nomic"},
+        "cloud_enabled": true,
+        "cloud": {"base_url": "https://api.example.com/v1", "api_key": "sk-1", "model": "big",
+                  "input_cost_per_million": 0.3, "output_cost_per_million": 2.5},
+        "analysis_mode": "llm",
+        "show_thinking": false,
+        "extra": [
+            {"id": "coder", "name": "Code model", "locality": "cloud", "api_key": "sk-2",
+             "base_url": "https://code.example.com/v1", "model": "code-xl", "alias": ""},
+            {"id": "same", "name": "Model", "locality": "cloud", "api_key": "sk-3",
+             "base_url": "https://other.example.com/v1", "model": "big"},
+            {"id": "server", "name": "Server", "locality": "local",
+             "base_url": "http://server:8000/v1", "model": "llama", "alias": "Llama"},
+        ],
+        "order": ["same", "cloud", "local", "coder"],
+    });
+    let new = StoredModels::from_value(old).unwrap();
+    let routing = to_routing(&new);
+    routing.validate().unwrap();
+    assert_eq!(chain(&routing, Locality::Local), ["qwen3:8b", "Llama"]);
+    assert_eq!(
+        chain(&routing, Locality::Cloud),
+        ["big", "big 2", "Code model"]
+    );
+    let shown: Vec<_> = new
+        .models
+        .iter()
+        .map(|m| (m.id.as_str(), m.model.as_str(), m.purpose))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("local", "qwen3:8b", Purpose::Chat),
+            ("cloud", "big", Purpose::Chat),
+            ("same", "big", Purpose::Chat),
+            ("coder", "code-xl", Purpose::Chat),
+            ("server", "llama", Purpose::Chat),
+            ("qwen3-1-7b", "qwen3:1.7b", Purpose::Analysis),
+            ("nomic", "nomic", Purpose::Embedding),
+        ]
+    );
+    assert_eq!(new.find("cloud").unwrap().output_cost_per_million, 2.5);
+    assert_eq!(new.find("coder").unwrap().api_key, "sk-2");
+    assert_eq!(new.models[5].base_url, "http://localhost:11434/v1");
+    assert!(!new.show_thinking);
+
+    // Once saved it is a list, and stays the same.
+    let saved = serde_json::to_value(&new).unwrap();
+    assert!(saved.get("local").is_none());
+    assert_eq!(StoredModels::from_value(saved).unwrap(), new);
+}
+
+#[test]
+fn an_unfinished_old_cloud_model_is_kept_but_off() {
+    let old = |cloud: Value| {
+        StoredModels::from_value(json!({
+            "local": {"base_url": "http://localhost:11434/v1", "model": "qwen", "analysis_model": "qwen"},
+            "cloud_enabled": false, "cloud": cloud, "extra": [], "order": ["local", "cloud"],
+        }))
+        .unwrap()
+    };
+    assert_eq!(old(json!({})).models.len(), 1);
+    let draft = old(json!({"base_url": "https://api.example.com/v1", "model": "big"}));
+    assert_eq!(draft.models.len(), 2);
+    assert!(!draft.models[1].enabled);
 }

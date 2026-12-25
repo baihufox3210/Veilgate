@@ -2,7 +2,12 @@ mod analyze;
 mod classify;
 mod generate;
 mod helpers;
+mod learned;
 mod measured;
+mod prepared;
+mod private;
+mod readiness;
+mod record;
 mod types;
 
 use std::collections::HashMap;
@@ -13,46 +18,45 @@ use async_stream::try_stream;
 use futures_util::StreamExt;
 use futures_util::stream::BoxStream;
 use serde_json::{Map, Value, json};
-use veilgate_config::routing::{RoutingConfig, config_from_settings};
-use veilgate_config::settings::{AnalysisMode, InjectionAction, OutputPiiAction, Settings};
+use veilgate_config::routing::RoutingConfig;
+use veilgate_config::settings::{InjectionAction, OutputPiiAction, Settings};
 use veilgate_core::error::GatewayError;
 use veilgate_core::id::new_uuid;
-use veilgate_core::message::ChatMessage;
 use veilgate_core::model::Locality;
 use veilgate_privacy::cache::AnalysisCache;
 use veilgate_privacy::guard::{OutputGuard, check_injection};
-use veilgate_privacy::pii::{
-    CustomFinder, FindOptions, find_personal_data, has_slow_finders, matched_custom_types,
-    supported_types,
-};
-use veilgate_privacy::prompts::MEMORY_SYSTEM_PROMPT;
+use veilgate_privacy::pii::{has_slow_finders, matched_custom_types};
 use veilgate_privacy::redaction::RedactionVault;
-use veilgate_privacy::redaction::placeholder::PLACEHOLDER_INSTRUCTION;
 use veilgate_privacy::schemas::RequestAnalysis;
-use veilgate_privacy::thinking::strip_thinking;
-use veilgate_providers::embeddings::prompt_tokens;
-use veilgate_providers::{ChatRequest as ProviderRequest, Provider};
-use veilgate_routing::{CircuitBreaker, Route, RuleEngine};
+use veilgate_providers::Provider;
+use veilgate_routing::{Route, RuleEngine, Selection};
 use veilgate_store::Store;
 use veilgate_store::repo::api_keys::Principal;
-use veilgate_store::repo::usage::{UsageRecord, token_cost};
+use veilgate_store::repo::usage::{Scope, UsageRecord};
 
-use crate::analyzer::Analyzer;
-use crate::pricing::{Price, PriceBook};
+use crate::analyzer::{Analyzer, RequestAnalyzer};
+use crate::health::Health;
+use crate::pricing::PriceBook;
 
 pub use classify::{
     AttachmentReference, CandidateAssessment, CandidateStatus, Context, Disposition, Intent,
     IntentSource, Operation, RequestClassification, Requirement, classify as classify_request,
 };
 pub use helpers::{ANALYSIS_BATCH_SEPARATOR, message_texts, user_texts};
+use learned::TrackRecord;
+use prepared::PreparedChat;
+use record::note_route;
 pub use types::{
-    ChatRequest, ChatResponse, GatewayEvent, PerformanceStats, Redaction, RoutingInfo, UsageStats,
+    ChatRequest, ChatResponse, FailedModel, GatewayEvent, PerformanceStats, Redaction, RoutingInfo,
+    UsageStats,
 };
 
-pub const READINESS_CACHE_SECONDS: f64 = 10.0;
 pub const MAX_TOOL_CALLS: usize = 8;
 pub const TOOL_PREVIEW_CHARS: usize = 2000;
 pub const MAX_ANALYSIS_INPUT_CHARACTERS: usize = 32_000;
+
+const UNCONFIGURED: &str =
+    "No local model is configured; an administrator can set one on the Models page";
 
 type SharedVault = Arc<Mutex<RedactionVault>>;
 type SharedGuard = Arc<Mutex<OutputGuard>>;
@@ -71,125 +75,13 @@ fn with_record<R>(record: &SharedRecord, f: impl FnOnce(&mut UsageRecord) -> R) 
 
 pub struct GatewayParts {
     pub settings: Settings,
-    pub local_provider: Arc<dyn Provider>,
-    pub cloud_provider: Option<Arc<dyn Provider>>,
-    pub analyzer: Arc<dyn Analyzer>,
-    pub routing: Option<RoutingConfig>,
-    pub providers: Option<HashMap<String, Arc<dyn Provider>>>,
+    /// Without a local default nothing can be answered yet.
+    pub routing: RoutingConfig,
+    /// The working providers of `routing`, by name.
+    pub providers: HashMap<String, Arc<dyn Provider>>,
+    /// Without one the models of `routing.analysis` are asked.
+    pub analyzer: Option<Arc<dyn Analyzer>>,
     pub usage_store: Option<Store>,
-}
-
-#[derive(Clone)]
-pub(crate) struct PreparedChat {
-    pub analysis: RequestAnalysis,
-    pub route: Route,
-    pub provider: Arc<dyn Provider>,
-    pub messages: Vec<ChatMessage>,
-    pub vault: SharedVault,
-}
-
-impl PreparedChat {
-    pub fn locality(&self) -> Locality {
-        self.route.locality()
-    }
-
-    pub fn model(&self) -> &str {
-        &self.route.model.id
-    }
-
-    pub fn public_model(&self) -> &str {
-        self.route.model.public_id()
-    }
-
-    fn vault_len(&self) -> usize {
-        locked(&self.vault).len()
-    }
-
-    fn upstream_preview(
-        &self,
-        request: &ChatRequest,
-        options: &Map<String, Value>,
-    ) -> Option<Result<String, &'static str>> {
-        if !request.include_upstream_preview {
-            return None;
-        }
-        Some(self.preview_text(request, options))
-    }
-
-    fn preview_text(
-        &self,
-        request: &ChatRequest,
-        options: &Map<String, Value>,
-    ) -> Result<String, &'static str> {
-        if self
-            .route
-            .model
-            .reasoning
-            .thinking(request.generation_effort(), false)
-            .is_some()
-        {
-            return Err("reasoning");
-        }
-        if options.contains_key("messages")
-            || options
-                .get("extra_body")
-                .and_then(Value::as_object)
-                .is_some_and(|body| body.contains_key("messages"))
-        {
-            return Err("custom_messages");
-        }
-        if request
-            .toolset
-            .as_ref()
-            .is_some_and(|tools| !tools.is_empty())
-        {
-            return Err("tools");
-        }
-        if request.messages.len() <= request.trusted_messages {
-            return Err("no_user_text");
-        }
-        let input = request
-            .messages
-            .last()
-            .filter(|message| message.role == "user")
-            .and_then(|message| message.content.as_str())
-            .ok_or("no_user_text")?;
-        let sent = self
-            .messages
-            .last()
-            .filter(|message| message.role == "user")
-            .and_then(|message| message.content.as_str())
-            .ok_or("no_user_text")?;
-        if sent == input {
-            return Err("unchanged");
-        }
-        let vault = locked(&self.vault);
-        if vault
-            .entries()
-            .iter()
-            .any(|entry| sent.contains(&entry.value))
-            || self
-                .analysis
-                .personal_data_values
-                .iter()
-                .any(|value| !value.is_empty() && sent.contains(value))
-        {
-            return Err("unsafe");
-        }
-        Ok(sent.to_owned())
-    }
-
-    fn redactions(&self) -> Vec<Redaction> {
-        locked(&self.vault)
-            .entries()
-            .iter()
-            .map(|e| Redaction {
-                placeholder: e.placeholder.clone(),
-                kind: e.kind.clone(),
-                value: e.value.clone(),
-            })
-            .collect()
-    }
 }
 
 pub struct GatewayService {
@@ -197,10 +89,11 @@ pub struct GatewayService {
     usage_store: Option<Store>,
     prices: RwLock<PriceBook>,
     analyzer: Arc<dyn Analyzer>,
-    configured: bool,
     providers: HashMap<String, Arc<dyn Provider>>,
     engine: RuleEngine,
-    breakers: Mutex<HashMap<String, CircuitBreaker>>,
+    health: Arc<Health>,
+    record_of: RwLock<TrackRecord>,
+    learned_at: Mutex<Instant>,
     readiness: Mutex<(Option<Instant>, Option<String>)>,
     analysis_cache: Mutex<AnalysisCache>,
 }
@@ -229,28 +122,23 @@ impl GatewayService {
     pub async fn new(parts: GatewayParts) -> Arc<Self> {
         let GatewayParts {
             settings,
-            local_provider,
-            cloud_provider,
-            analyzer,
             routing,
             providers,
+            analyzer,
             usage_store,
         } = parts;
-        let configured = routing.is_some() || !settings.local_model.is_empty();
-        let (routing, providers) = match routing {
-            Some(routing) => (routing, providers.unwrap_or_default()),
-            None => {
-                let routing = config_from_settings(&settings, cloud_provider.is_some());
-                let mut map: HashMap<String, Arc<dyn Provider>> = HashMap::new();
-                map.insert("local".into(), local_provider);
-                if let Some(cloud) = cloud_provider {
-                    map.insert("cloud".into(), cloud);
-                }
-                (routing, map)
-            }
-        };
         let engine = RuleEngine::with_available(routing, providers.keys().cloned().collect());
+        let health = Health::new(&settings, providers.clone());
+        let analyzer = analyzer.unwrap_or_else(|| {
+            let models = (engine.config().analysis.iter())
+                .filter_map(|target| engine.resolve(target))
+                .filter_map(|route| Some((providers.get(&route.provider.name)?.clone(), route)))
+                .map(|(provider, route)| (route, provider))
+                .collect();
+            Arc::new(RequestAnalyzer::new(models, &settings, health.clone()))
+        });
         let prices = PriceBook::load(usage_store.as_ref()).await;
+        let record_of = TrackRecord::load(usage_store.as_ref()).await;
         let cache = AnalysisCache::new(
             settings.analysis_cache_size as usize,
             settings.analysis_cache_ttl_seconds,
@@ -260,10 +148,11 @@ impl GatewayService {
             usage_store,
             prices: RwLock::new(prices),
             analyzer,
-            configured,
             providers,
             engine,
-            breakers: Mutex::new(HashMap::new()),
+            health,
+            record_of: RwLock::new(record_of),
+            learned_at: Mutex::new(Instant::now()),
             readiness: Mutex::new((None, None)),
             analysis_cache: Mutex::new(cache),
         })
@@ -281,162 +170,10 @@ impl GatewayService {
         *self.prices.write().unwrap_or_else(|p| p.into_inner()) = prices;
     }
 
+    /// Every request needs a model on this machine: it answers whatever may
+    /// not leave.
     pub fn configured(&self) -> bool {
-        self.configured
-    }
-
-    pub fn embedding_model(&self) -> &str {
-        &self.settings.embedding_model
-    }
-
-    pub async fn readiness(&self) -> bool {
-        self.readiness_problem().await.is_none()
-    }
-
-    pub async fn readiness_problem(&self) -> Option<String> {
-        if !self.configured {
-            return Some("No local model is configured; set one on the Models page".into());
-        }
-        {
-            let (checked_at, problem) = &*locked(&self.readiness);
-            if let Some(at) = checked_at
-                && at.elapsed() < Duration::from_secs_f64(READINESS_CACHE_SECONDS)
-            {
-                return problem.clone();
-            }
-        }
-        let problem = self.check_providers().await;
-        *locked(&self.readiness) = (Some(Instant::now()), problem.clone());
-        problem
-    }
-
-    async fn check_providers(&self) -> Option<String> {
-        for (name, provider) in &self.providers {
-            if let Err(error) = provider.health_check().await {
-                tracing::warn!("Provider {name} is not reachable: {error}");
-                return Some(format!(
-                    "Provider '{name}' is not reachable; see the server logs"
-                ));
-            }
-        }
-        None
-    }
-
-    pub async fn embed(
-        &self,
-        input: Value,
-        options: Map<String, Value>,
-        principal: &Principal,
-    ) -> Result<Value, GatewayError> {
-        let model = self.embedding_model().to_string();
-        if model.is_empty() {
-            return Err(GatewayError::Configuration(
-                "No embedding model is configured; an administrator can set one on the Models page"
-                    .into(),
-            ));
-        }
-        let route = self.engine.default_route(Locality::Local).ok_or_else(|| {
-            GatewayError::ProviderUnavailable("Local provider is unavailable".into())
-        })?;
-        let provider = self.provider_for(&route)?;
-        let mut record = UsageRecord::new(new_uuid());
-        record.api_key_id = principal.api_key_id.clone();
-        record.user_id = principal.user_id.clone();
-        record.provider = Some("local".into());
-        record.provider_name = Some(route.provider.name.clone());
-        record.model = Some(model.clone());
-        let started = Instant::now();
-        match provider.embed(&model, input, options).await {
-            Err(error) => {
-                record.status = "error".into();
-                record.error = Some(error.name().into());
-                self.save(&record).await;
-                let message = format!("Embedding request failed: {error}");
-                Err(if error.is_outage() {
-                    GatewayError::ProviderOutage {
-                        message,
-                        status_code: error.status_code(),
-                    }
-                } else {
-                    GatewayError::ProviderRequest {
-                        message,
-                        status_code: error.status_code(),
-                    }
-                })
-            }
-            Ok(result) => {
-                record.prompt_tokens = prompt_tokens(&result) as i64;
-                let ms = started.elapsed().as_secs_f64() * 1000.0;
-                record.generation_ms = ms;
-                record.total_ms = ms;
-                self.save(&record).await;
-                Ok(result)
-            }
-        }
-    }
-
-    pub async fn summarize_memory(
-        &self,
-        previous: &str,
-        messages: &[(String, String)],
-    ) -> Result<String, GatewayError> {
-        if !self.configured {
-            return Err(GatewayError::Configuration(
-                "No local model is configured; an administrator can set one on the Models page"
-                    .into(),
-            ));
-        }
-        let route = self.engine.default_route(Locality::Local).ok_or_else(|| {
-            GatewayError::ProviderUnavailable("Local provider is unavailable".into())
-        })?;
-        let transcript = messages
-            .iter()
-            .map(|(role, content)| format!("{}: {content}", role.to_uppercase()))
-            .collect::<Vec<_>>()
-            .join("\n\n");
-        let shown = if previous.is_empty() {
-            "(empty)"
-        } else {
-            previous
-        };
-        let mut request = ProviderRequest::new(
-            route.model.id.clone(),
-            vec![
-                ChatMessage::text("system", MEMORY_SYSTEM_PROMPT),
-                ChatMessage::text(
-                    "user",
-                    &format!("Current memory:\n{shown}\n\nOlder messages:\n{transcript}"),
-                ),
-            ],
-        );
-        request.temperature = 0.2;
-        request.thinking = route.model.reasoning.thinking(None, true);
-        let completion = self
-            .provider_for(&route)?
-            .complete(request)
-            .await
-            .map_err(|error| {
-                let message = format!("Updating the memory failed: {error}");
-                if error.is_outage() {
-                    GatewayError::ProviderOutage {
-                        message,
-                        status_code: error.status_code(),
-                    }
-                } else {
-                    GatewayError::ProviderRequest {
-                        message,
-                        status_code: error.status_code(),
-                    }
-                }
-            })?;
-        let content = completion.content().map(strip_thinking);
-        match content {
-            Some(text) if !text.trim().is_empty() => Ok(text.trim().to_string()),
-            _ => Err(GatewayError::ProviderRequest {
-                message: "The local model returned an empty memory".into(),
-                status_code: None,
-            }),
-        }
+        !self.routing().defaults.local.is_empty()
     }
 
     pub async fn chat(
@@ -511,25 +248,6 @@ impl GatewayService {
         })
     }
 
-    async fn save(&self, record: &UsageRecord) {
-        let Some(store) = &self.usage_store else {
-            return;
-        };
-        let saved = async {
-            store.record(record).await?;
-            store
-                .append_audit(
-                    &format!("request.{}", record.status),
-                    Some(&record.id),
-                    &Value::Object(helpers::audit_detail(record)),
-                )
-                .await
-        };
-        if let Err(error) = saved.await {
-            tracing::error!("Could not record usage: {error}");
-        }
-    }
-
     fn run(
         self: Arc<Self>,
         request: ChatRequest,
@@ -541,7 +259,10 @@ impl GatewayService {
         try_stream! {
             let total_started = Instant::now();
             let mut request = request;
-            self.validated_user_input(&request)?;
+            self.check_input(&request)?;
+            self.learn_when_due();
+            request.background.person = person(&principal);
+            request.background.not_again = self.note_replaced(&request, &principal).await;
             let injection_action = self.settings.injection_action;
             let mut force_local = self.key_restriction(&principal).await;
             if injection_action != InjectionAction::Off {
@@ -568,8 +289,7 @@ impl GatewayService {
                 }
             }
             if force_local.is_some() {
-                request.provider_selection = veilgate_routing::Selection::Local;
-                request.model = None;
+                self.keep_here(&mut request);
             }
 
             yield GatewayEvent::new("analysis_started", json!({"request_id": with_record(&record, |r| r.id.clone())}));
@@ -588,20 +308,10 @@ impl GatewayService {
                 };
                 Err(GatewayError::ClarificationRequired(question.into()))?;
             }
+            request.background.stays_here = self.stays_here(&request, &classification);
             let (mut analysis, analysis_ms, analysis_source) =
                 self.analyze_classified(&request, &classification).await?;
-            let keep_local = &self.engine.config().privacy.never_cloud;
-            if !keep_local.is_empty() {
-                let trusted = request.trusted_messages.min(request.messages.len());
-                let texts = helpers::message_texts(&request.messages[trusted..]);
-                let matched = matched_custom_types(texts.iter().map(String::as_str), keep_local);
-                for kind in keep_local {
-                    if matched.contains(kind) && !analysis.personal_data_types.contains(kind) {
-                        analysis.personal_data_types.push(kind.clone());
-                    }
-                }
-                analysis.contains_personal_data |= !matched.is_empty();
-            }
+            self.add_custom_types(&request, &mut analysis);
             classification.apply_model_intent(analysis.semantic_intent.as_deref());
             yield GatewayEvent::new("analysis_completed", json!({
                 "classification": classification,
@@ -615,17 +325,14 @@ impl GatewayService {
                 r.analysis_source = Some(analysis_source.to_string());
                 r.personal_data_types = analysis.personal_data_types.clone();
                 r.analysis_ms = analysis_ms;
+                r.task = learned::task(&request, &classification).map(str::to_string);
+                r.context_chars = classification.context_chars as i64;
             });
 
-            let mut prepared = if has_slow_finders() {
-                let (service, req, ana, off) = (self.clone(), request.clone(), analysis.clone(), principal.redact_off.clone());
-                let request_classification = classification.clone();
-                tokio::task::spawn_blocking(move || service.prepare(&req, &ana, &off, &request_classification))
-                    .await
-                    .map_err(|e| GatewayError::Unexpected(e.to_string()))??
-            } else {
-                self.prepare(&request, &analysis, &principal.redact_off, &classification)?
-            };
+            let mut prepared = self
+                .clone()
+                .prepare_masked(&request, &analysis, &principal, &classification)
+                .await?;
             if let Some((reason, rule)) = &force_local
                 && prepared.route.rule.as_deref() != Some("privacy.never_cloud")
             {
@@ -667,95 +374,87 @@ impl GatewayService {
             }
 
             let generation_started = Instant::now();
-            let mut attempt: Option<PreparedChat> = Some(prepared.clone());
-            let mut fallback_from: Option<Locality> = None;
-            let mut result: Option<generate::Generated> = None;
             let mut first_text_ms = None;
-            while let Some(current) = attempt.take() {
-                let prepare_fallback = || {
-                    if fallback_from.is_none() {
-                        self.fallback_for(&request, &current).map(|next| {
-                            next.filter(|attempt| !self.settings.enforce_model_capabilities
-                                || classification.incompatible_payload(&attempt.route.model).is_none())
-                        })
-                    } else {
-                        Ok(None)
-                    }
+            let mut failed: Vec<Route> = Vec::new();
+            let result = loop {
+                let name = &prepared.route.provider.name;
+                let mut emitted = false;
+                // While another model can take over, nobody waits for this one.
+                let hurry = self
+                    .next_route(&request, &classification, &prepared.route, &failed, |r| self.health.responds(r))
+                    .map(|_| Duration::from_secs_f64(self.settings.fallback_after_seconds));
+                let ask = match hurry {
+                    Some(_) => self.health.responds(&prepared.route),
+                    None => self.health.worth_a_try(&prepared.route),
                 };
-                if !self.breaker_allows(&current.route.provider.name) {
-                    let Some(next) = prepare_fallback()? else {
-                        Err(GatewayError::ProviderUnavailable(format!(
-                            "The {} provider is temporarily unavailable",
-                            current.route.provider.name
-                        )))?;
-                        unreachable!()
-                    };
-                    fallback_from = Some(current.locality());
-                    yield fallback_event(&current, &next, "circuit open");
-                    note_route(&record, &next);
-                    with_record(&record, |r| r.fallback_from = Some(current.locality().as_str().into()));
-                    attempt = Some(next);
-                    continue;
-                }
+                let (error, reason) = if ask {
+                    yield GatewayEvent::new("generation_started", json!({
+                        "provider": prepared.locality(),
+                        "provider_name": name,
+                        "model": prepared.public_model(),
+                    }));
+                    let mut outcome = Err(GatewayError::Unexpected("Model provider returned no result".into()));
+                    {
+                        let mut generating = Box::pin(self.generate(prepared.clone(), request.clone(), stream, options.clone(), guard.clone(), hurry));
+                        while let Some(item) = generating.next().await {
+                            match item {
+                                Ok(generate::Item::Done(done)) => outcome = Ok(done),
+                                Ok(generate::Item::Event(event)) => {
+                                    // Tool calls may have side effects, so they must not be replayed.
+                                    emitted |= matches!(event.kind.as_str(), "delta" | "tool_call" | "tool_result");
+                                    if stream && event.kind == "delta" && first_text_ms.is_none()
+                                        && event.data.get("content").and_then(Value::as_str).is_some_and(|text| !text.is_empty())
+                                    {
+                                        first_text_ms = Some(total_started.elapsed().as_secs_f64() * 1000.0);
+                                    }
+                                    if event.kind == "tool_result" {
+                                        self.audit_tool(&record, &event.data).await;
+                                    }
+                                    yield event;
+                                }
+                                Err(error) => {
+                                    outcome = Err(error);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    match outcome {
+                        Ok(done) => {
+                            self.health.worked(&prepared.route);
+                            break done;
+                        }
+                        Err(error) if is_outage(&error) => {
+                            self.health.failed(&prepared.route, &error);
+                            let reason = Some(error.to_string());
+                            (error, reason)
+                        }
+                        Err(error) => Err(error)?,
+                    }
+                } else {
+                    let error = GatewayError::ProviderUnavailable(format!(
+                        "The {name} provider is temporarily unavailable"
+                    ));
+                    (error, None)
+                };
 
-                yield GatewayEvent::new("generation_started", json!({
-                    "provider": current.locality(),
-                    "provider_name": current.route.provider.name,
-                    "model": current.public_model(),
-                }));
-                let mut emitted_text = false;
-                let mut failure: Option<GatewayError> = None;
-                {
-                    let mut generating = Box::pin(self.generate(current.clone(), request.clone(), stream, options.clone(), guard.clone()));
-                    while let Some(item) = generating.next().await {
-                        match item {
-                            Ok(generate::Item::Done(done)) => result = Some(done),
-                            Ok(generate::Item::Event(event)) => {
-                                // Tool calls may have side effects, so they must not be replayed.
-                                emitted_text |= matches!(event.kind.as_str(), "delta" | "tool_call" | "tool_result");
-                                if stream && event.kind == "delta" && first_text_ms.is_none()
-                                    && event.data.get("content").and_then(Value::as_str).is_some_and(|text| !text.is_empty())
-                                {
-                                    first_text_ms = Some(total_started.elapsed().as_secs_f64() * 1000.0);
-                                }
-                                if event.kind == "tool_result" {
-                                    self.audit_tool(&record, &event.data).await;
-                                }
-                                yield event;
-                            }
-                            Err(error) => {
-                                failure = Some(error);
-                                break;
-                            }
-                        }
-                    }
+                failed.push(prepared.route.clone());
+                let next = if emitted { None } else { self.next_attempt(&request, &classification, &prepared, &failed)? };
+                let next = match next {
+                    Some(next) => next,
+                    None => Err(error)?,
+                };
+                if let Some(g) = &guard {
+                    locked(g).discard_pending();
                 }
-                if let Some(error) = failure {
-                    if matches!(error, GatewayError::ProviderOutage { .. } | GatewayError::ProviderTimeout(_)) {
-                        self.breaker_failure(&current.route.provider.name);
-                        let next = if emitted_text { None } else { prepare_fallback()? };
-                        let Some(next) = next else {
-                            Err(error)?;
-                            unreachable!()
-                        };
-                        if let Some(g) = &guard {
-                            locked(g).discard_pending();
-                        }
-                        fallback_from = Some(current.locality());
-                        yield GatewayEvent::bare("reset");
-                        yield fallback_event(&current, &next, &error.to_string());
-                        note_route(&record, &next);
-                        with_record(&record, |r| r.fallback_from = Some(current.locality().as_str().into()));
-                        attempt = Some(next);
-                        continue;
-                    }
-                    Err(error)?;
+                if reason.is_some() {
+                    yield GatewayEvent::bare("reset");
                 }
-                self.breaker_success(&current.route.provider.name);
-                prepared = current;
-                break;
-            }
-            let result = result.ok_or_else(|| GatewayError::Unexpected("Model provider returned no result".into()))?;
+                yield fallback_event(&prepared, &next, reason.as_deref().unwrap_or("circuit open"));
+                note_route(&record, &next);
+                with_record(&record, |r| r.fallback_from = Some(failed[0].locality().as_str().into()));
+                prepared = next;
+            };
             let content = result.content;
             let resolved_model = prepared.route.model.alias.clone().unwrap_or(result.model);
             let generation_ms = generation_started.elapsed().as_secs_f64() * 1000.0;
@@ -794,7 +493,8 @@ impl GatewayService {
                     redacted_values: prepared.vault_len(),
                     redactions: prepared.redactions(),
                     analysis_source: analysis_source.to_string(),
-                    fallback_from,
+                    fallback_from: failed.first().map(Route::locality),
+                    failed_models: failed.iter().map(FailedModel::from).collect(),
                     injection_signals,
                     output_findings,
                 },
@@ -806,8 +506,10 @@ impl GatewayService {
                     total_ms: total_started.elapsed().as_secs_f64() * 1000.0,
                 }),
             };
+            let limited = ["max_tokens", "max_completion_tokens"].iter().any(|key| options.contains_key(*key));
             let snapshot = with_record(&record, |r| {
                 self.fill_record(r, &response, &prepared);
+                r.truncated = !limited && response.finish_reason.as_deref() == Some("length");
                 r.clone()
             });
             self.save(&snapshot).await;
@@ -815,195 +517,129 @@ impl GatewayService {
         }
     }
 
+    /// Only a local model may answer. The one that was asked for still may,
+    /// if it is one.
+    fn keep_here(&self, request: &mut ChatRequest) {
+        request.provider_selection = Selection::Local;
+        request.model = request
+            .model
+            .take()
+            .filter(|name| self.engine.named(name, Some(Locality::Local)).is_some());
+    }
+
+    /// Kinds that a custom rule finds, when they decide where the request goes.
+    fn add_custom_types(&self, request: &ChatRequest, analysis: &mut RequestAnalysis) {
+        let keep_local = &self.engine.config().privacy.never_cloud;
+        if keep_local.is_empty() {
+            return;
+        }
+        let trusted = request.trusted_messages.min(request.messages.len());
+        let texts = helpers::message_texts(&request.messages[trusted..]);
+        let matched = matched_custom_types(texts.iter().map(String::as_str), keep_local);
+        for kind in keep_local {
+            if matched.contains(kind) && !analysis.personal_data_types.contains(kind) {
+                analysis.personal_data_types.push(kind.clone());
+            }
+        }
+        analysis.contains_personal_data |= !matched.is_empty();
+    }
+
+    /// Slow custom rules run on a thread of their own.
+    async fn prepare_masked(
+        self: Arc<Self>,
+        request: &ChatRequest,
+        analysis: &RequestAnalysis,
+        principal: &Principal,
+        classification: &RequestClassification,
+    ) -> Result<PreparedChat, GatewayError> {
+        if !has_slow_finders() {
+            return self.prepare(request, analysis, &principal.redact_off, classification);
+        }
+        let (request, analysis) = (request.clone(), analysis.clone());
+        let (off, classification) = (principal.redact_off.clone(), classification.clone());
+        tokio::task::spawn_blocking(move || {
+            self.prepare(&request, &analysis, &off, &classification)
+        })
+        .await
+        .map_err(|e| GatewayError::Unexpected(e.to_string()))?
+    }
+
+    /// The first substitute that was not tried yet and can take the request.
+    fn next_route(
+        &self,
+        request: &ChatRequest,
+        classification: &RequestClassification,
+        route: &Route,
+        failed: &[Route],
+        ready: impl Fn(&Route) -> bool,
+    ) -> Option<Route> {
+        self.substitutes(request, classification, route)
+            .into_iter()
+            .find(|other| {
+                !failed.iter().any(|tried| tried.same_model(other))
+                    && (!self.settings.enforce_model_capabilities
+                        || classification.incompatible_payload(&other.model).is_none())
+                    && ready(other)
+            })
+    }
+
+    /// The same request for the next model that may answer it: one that
+    /// responds, or else one that did not fail too often.
+    fn next_attempt(
+        &self,
+        request: &ChatRequest,
+        classification: &RequestClassification,
+        prepared: &PreparedChat,
+        failed: &[Route],
+    ) -> Result<Option<PreparedChat>, GatewayError> {
+        let next = |ready: &dyn Fn(&Route) -> bool| {
+            self.next_route(request, classification, &prepared.route, failed, ready)
+        };
+        let next = next(&|route| self.health.responds(route))
+            .or_else(|| next(&|route| self.health.worth_a_try(route)));
+        let Some(mut route) = next else {
+            return Ok(None);
+        };
+        let names: Vec<_> = failed.iter().map(|other| other.model.public_id()).collect();
+        route.reason = format!(
+            "{} could not answer; fell back to {}.",
+            names.join(", "),
+            route.model.public_id()
+        );
+        let provider = self.provider_for(&route)?;
+        Ok(Some(PreparedChat {
+            route,
+            provider,
+            ..prepared.clone()
+        }))
+    }
+
+    /// An answer that is asked for again was not good enough. The model that
+    /// gave it, so that another one is asked.
+    async fn note_replaced(
+        &self,
+        request: &ChatRequest,
+        principal: &Principal,
+    ) -> Option<(String, String)> {
+        let (store, id) = (self.usage_store.as_ref()?, request.replaces.as_ref()?);
+        let (api_key_id, user_id) = principal.usage_scope();
+        let scope = Scope {
+            api_key_id,
+            user_id,
+        };
+        store.mark_replaced(id, scope).await.unwrap_or_else(|e| {
+            tracing::error!("Could not note a repeated request: {e}");
+            None
+        })
+    }
+
     async fn key_restriction(&self, principal: &Principal) -> Option<(String, String)> {
         crate::budget::key_restriction(self.usage_store.as_ref(), principal).await
     }
 
-    fn fill_record(
-        &self,
-        record: &mut UsageRecord,
-        response: &ChatResponse,
-        prepared: &PreparedChat,
-    ) {
-        let usage = response.usage.and_then(|u| u.generation);
-        let prompt_tokens = usage.map_or(0, |u| u.prompt_tokens);
-        let completion_tokens = usage.map_or(0, |u| u.completion_tokens);
-        let model = &prepared.route.model;
-        let config = self.engine.config();
-        let baseline = config.defaults.cloud.as_ref();
-        let baseline_model = baseline
-            .and_then(|target| config.resolve(target))
-            .map(|(_, m)| m);
-        let prices = self.prices.read().unwrap_or_else(|p| p.into_inner());
-        let price = prices.resolve(
-            &[
-                &model.id,
-                model.alias.as_deref().unwrap_or(""),
-                &response.model,
-            ],
-            prepared.locality() == Locality::Local,
-            model.input_cost_per_million,
-            model.output_cost_per_million,
-        );
-        let baseline_price = match baseline_model {
-            Some(m) => prices.resolve(
-                &[&m.id, m.alias.as_deref().unwrap_or("")],
-                false,
-                m.input_cost_per_million,
-                m.output_cost_per_million,
-            ),
-            None => Price::default(),
-        };
-        record.provider = Some(prepared.locality().as_str().into());
-        record.provider_name = Some(prepared.route.provider.name.clone());
-        record.model = Some(response.model.clone());
-        record.rule = prepared.route.rule.clone();
-        record.fallback_from = response.routing.fallback_from.map(|l| l.as_str().into());
-        record.prompt_tokens = prompt_tokens as i64;
-        record.completion_tokens = completion_tokens as i64;
-        if let Some(p) = &response.performance {
-            record.generation_ms = p.generation_ms;
-            record.total_ms = p.total_ms;
-        }
-        record.cost_usd = token_cost(prompt_tokens, completion_tokens, price.input, price.output);
-        record.baseline_cost_usd = token_cost(
-            prompt_tokens,
-            completion_tokens,
-            baseline_price.input,
-            baseline_price.output,
-        );
-        if !price.known() {
-            record.baseline_cost_usd = record.cost_usd;
-        }
-        record.price_source = Some(price.label());
-        record.price_model = Some(model.id.clone());
-        record.price_match = price.matched.clone();
-        record.baseline_source = Some(if baseline_model.is_some() {
-            baseline_price.label()
-        } else {
-            "none".into()
-        });
-        record.baseline_model = baseline_price
-            .matched
-            .clone()
-            .or_else(|| baseline_model.map(|m| m.id.clone()));
-    }
-
-    async fn audit_tool(&self, record: &SharedRecord, data: &Map<String, Value>) {
-        let Some(store) = &self.usage_store else {
-            return;
-        };
-        let (id, user_id, api_key_id) = with_record(record, |r| {
-            (r.id.clone(), r.user_id.clone(), r.api_key_id.clone())
-        });
-        let detail = json!({
-            "tool": data.get("name"),
-            "ok": data.get("ok"),
-            "ms": data.get("ms"),
-            "user_id": user_id,
-            "api_key_id": api_key_id,
-        });
-        if let Err(error) = store.append_audit("tool.call", Some(&id), &detail).await {
-            tracing::error!("Could not audit a tool call: {error}");
-        }
-    }
-
-    fn allowed_output_values(
-        &self,
-        request: &ChatRequest,
-        analysis: &RequestAnalysis,
-        prepared: &PreparedChat,
-    ) -> Vec<String> {
-        let mut allowed: Vec<String> = Vec::new();
-        for text in helpers::message_texts(&request.messages) {
-            for found in find_personal_data(&text, &FindOptions::default()) {
-                allowed.push(found.value);
-            }
-        }
-        allowed.extend(analysis.personal_data_values.iter().cloned());
-        allowed.extend(locked(&prepared.vault).values());
-        allowed
-    }
-
-    fn breaker_allows(&self, provider: &str) -> bool {
-        self.with_breaker(provider, |b| b.allow())
-    }
-
-    fn breaker_failure(&self, provider: &str) {
-        self.with_breaker(provider, |b| b.record_failure());
-    }
-
-    fn breaker_success(&self, provider: &str) {
-        self.with_breaker(provider, |b| b.record_success());
-    }
-
-    fn with_breaker<R>(&self, provider: &str, f: impl FnOnce(&mut CircuitBreaker) -> R) -> R {
-        let mut breakers = locked(&self.breakers);
-        let breaker = breakers.entry(provider.to_string()).or_insert_with(|| {
-            CircuitBreaker::new(
-                self.settings.circuit_failure_threshold,
-                Duration::from_secs_f64(self.settings.circuit_cooldown_seconds.max(0.0)),
-            )
-        });
-        f(breaker)
-    }
-
-    pub fn provider_status(&self) -> Vec<(String, String)> {
-        let mut names: Vec<&String> = self.providers.keys().collect();
-        names.sort();
-        names
-            .into_iter()
-            .map(|name| {
-                let state = self.with_breaker(name, |b| b.state().as_str().to_string());
-                (name.clone(), state)
-            })
-            .collect()
-    }
-
-    fn fallback_for(
-        &self,
-        request: &ChatRequest,
-        prepared: &PreparedChat,
-    ) -> Result<Option<PreparedChat>, GatewayError> {
-        if request.provider_selection != veilgate_routing::Selection::Auto {
-            return Ok(None);
-        }
-        if prepared.locality() == Locality::Cloud {
-            let Some(mut route) = self.engine.default_route(Locality::Local) else {
-                return Ok(None);
-            };
-            if !self.settings.fallback_to_local {
-                return Ok(None);
-            }
-            route.reason = "Cloud provider unavailable; fell back to the local model.".into();
-            let provider = self.provider_for(&route)?;
-            return Ok(Some(PreparedChat {
-                route,
-                provider,
-                ..prepared.clone()
-            }));
-        }
-        Ok(None)
-    }
-
-    fn provider_for(&self, route: &Route) -> Result<Arc<dyn Provider>, GatewayError> {
-        self.providers
-            .get(&route.provider.name)
-            .cloned()
-            .ok_or_else(|| {
-                GatewayError::ProviderUnavailable(format!(
-                    "The {} provider is unavailable",
-                    route.provider.name
-                ))
-            })
-    }
-
-    fn validated_user_input(&self, request: &ChatRequest) -> Result<String, GatewayError> {
-        if !self.configured {
-            return Err(GatewayError::Configuration(
-                "No local model is configured; an administrator can set one on the Models page"
-                    .into(),
-            ));
+    fn check_input(&self, request: &ChatRequest) -> Result<(), GatewayError> {
+        if !self.configured() {
+            return Err(GatewayError::Configuration(UNCONFIGURED.into()));
         }
         let user_input = helpers::user_texts(&request.messages).join("\n");
         if user_input.is_empty() {
@@ -1016,137 +652,14 @@ impl GatewayService {
                 "User text exceeds the {MAX_ANALYSIS_INPUT_CHARACTERS}-character limit"
             )));
         }
-        Ok(user_input)
-    }
-
-    fn route(
-        &self,
-        request: &ChatRequest,
-        analysis: &RequestAnalysis,
-    ) -> Result<Route, GatewayError> {
-        self.engine.decide(
-            analysis,
-            request.provider_selection,
-            request.model.as_deref(),
-        )
-    }
-
-    fn prepare(
-        &self,
-        request: &ChatRequest,
-        analysis: &RequestAnalysis,
-        redact_off: &[String],
-        classification: &RequestClassification,
-    ) -> Result<PreparedChat, GatewayError> {
-        let mut route = self.route(request, analysis)?;
-        if route.locality() == Locality::Cloud && !redactable(analysis) {
-            let local = self.engine.default_route(Locality::Local).ok_or_else(|| {
-                GatewayError::PrivacyRedaction(
-                    "Detected personal data could not be safely redacted".into(),
-                )
-            })?;
-            route = Route {
-                provider: local.provider,
-                model: local.model,
-                reason: "Personal data could not be redacted reliably; kept on the local model."
-                    .into(),
-                rule: Some("privacy.unredactable".into()),
-            };
-        }
-        let route = measured::select(
-            &self.engine,
-            request,
-            classification,
-            route,
-            self.cloud_allowed(analysis),
-        );
-        let provider = self.provider_for(&route)?;
-        let mut vault = RedactionVault::new(
-            &analysis.personal_data_values,
-            CustomFinder::Installed,
-            redact_off,
-        );
-        let messages = self.redacted_messages(request, &mut vault);
-        Ok(PreparedChat {
-            analysis: analysis.clone(),
-            route,
-            provider,
-            messages,
-            vault: Arc::new(Mutex::new(vault)),
-        })
-    }
-
-    fn cloud_allowed(&self, analysis: &RequestAnalysis) -> bool {
-        redactable(analysis)
-            && !self
-                .engine
-                .config()
-                .privacy
-                .never_cloud
-                .iter()
-                .any(|kind| analysis.personal_data_types.contains(kind))
-    }
-
-    fn redacted_messages(
-        &self,
-        request: &ChatRequest,
-        vault: &mut RedactionVault,
-    ) -> Vec<ChatMessage> {
-        let all = helpers::message_texts(&request.messages);
-        vault.reserve(all.iter().map(String::as_str));
-        let trusted_count = request.trusted_messages.min(request.messages.len());
-        let trusted_texts = helpers::message_texts(&request.messages[..trusted_count]);
-        vault.allow_words(trusted_texts.iter().map(String::as_str));
-        let mut messages = Vec::with_capacity(request.messages.len());
-        for (position, message) in request.messages.iter().enumerate() {
-            let trusted = position < request.trusted_messages;
-            let mut redacted = message.clone();
-            match &message.content {
-                Value::String(text) => {
-                    redacted.content = Value::String(vault.redact(text, trusted));
-                }
-                Value::Array(parts) => {
-                    let mut out = Vec::with_capacity(parts.len());
-                    for part in parts {
-                        let mut part = part.clone();
-                        if let Some(object) = part.as_object_mut()
-                            && let Some(Value::String(text)) = object.get("text")
-                        {
-                            let replaced = vault.redact(&text.clone(), trusted);
-                            object.insert("text".into(), Value::String(replaced));
-                        }
-                        out.push(part);
-                    }
-                    redacted.content = Value::Array(out);
-                }
-                _ => {}
-            }
-            messages.push(redacted);
-        }
-        let mut messages = helpers::merged_system_messages(messages);
-        if !vault.is_empty() {
-            messages = helpers::with_system_instruction(messages, PLACEHOLDER_INSTRUCTION);
-        }
-        messages
+        Ok(())
     }
 }
 
-fn redactable(analysis: &RequestAnalysis) -> bool {
-    if has_slow_finders() {
-        return true;
-    }
-    let mut covered = supported_types();
-    covered.remove("address");
-    let unredactable_types = analysis
-        .personal_data_types
-        .iter()
-        .any(|t| !covered.contains(&t.to_lowercase()));
-    if unredactable_types && analysis.personal_data_values.is_empty() {
-        return false;
-    }
-    !(analysis.contains_personal_data
-        && analysis.personal_data_types.is_empty()
-        && analysis.personal_data_values.is_empty())
+/// Who asks, the way it is noted in the usage records.
+pub fn person(principal: &Principal) -> String {
+    let id = principal.user_id.as_ref().or(principal.api_key_id.as_ref());
+    id.cloned().unwrap_or_default()
 }
 
 fn default_principal() -> Principal {
@@ -1162,13 +675,12 @@ fn default_principal() -> Principal {
     }
 }
 
-fn note_route(record: &SharedRecord, prepared: &PreparedChat) {
-    with_record(record, |r| {
-        r.provider = Some(prepared.locality().as_str().into());
-        r.provider_name = Some(prepared.route.provider.name.clone());
-        r.model = Some(prepared.public_model().to_string());
-        r.rule = prepared.route.rule.clone();
-    });
+/// Another model may do better.
+fn is_outage(error: &GatewayError) -> bool {
+    matches!(
+        error,
+        GatewayError::ProviderOutage { .. } | GatewayError::ProviderTimeout(_)
+    )
 }
 
 fn fallback_event(failed: &PreparedChat, fallback: &PreparedChat, reason: &str) -> GatewayEvent {
@@ -1179,6 +691,8 @@ fn fallback_event(failed: &PreparedChat, fallback: &PreparedChat, reason: &str) 
             "to": fallback.locality(),
             "from_provider": failed.route.provider.name,
             "to_provider": fallback.route.provider.name,
+            "from_model": failed.public_model(),
+            "to_model": fallback.public_model(),
             "reason": reason,
         }),
     )
@@ -1198,14 +712,5 @@ fn output_action_name(action: OutputPiiAction) -> &'static str {
         OutputPiiAction::Off => "off",
         OutputPiiAction::Flag => "flag",
         OutputPiiAction::Redact => "redact",
-    }
-}
-
-#[allow(dead_code)]
-fn analysis_mode_name(mode: AnalysisMode) -> &'static str {
-    match mode {
-        AnalysisMode::Llm => "llm",
-        AnalysisMode::Rules => "rules",
-        AnalysisMode::Hybrid => "hybrid",
     }
 }

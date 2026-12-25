@@ -393,11 +393,9 @@ async fn routed_env() -> Env {
     };
     let service = GatewayService::new(GatewayParts {
         settings: settings.clone(),
-        local_provider: local.clone(),
-        cloud_provider: None,
-        analyzer: Arc::new(SimpleAnalyzer),
-        routing: Some(routing_config()),
-        providers: Some(providers),
+        analyzer: Some(Arc::new(SimpleAnalyzer)),
+        routing: routing_config(),
+        providers,
         usage_store: None,
     })
     .await;

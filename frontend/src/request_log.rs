@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-use crate::types::{ChatResult, Redaction};
+use crate::types::{no_response, ChatResult, Redaction};
 use crate::util::now_ms;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -344,9 +344,9 @@ pub fn apply_event(mut entry: LogEntry, event: &Value) -> LogEntry {
             "fallback",
             format!(
                 "{} → {} ({}) · {}",
-                upper(&field(event, "from")),
-                upper(&field(event, "to")),
-                field(event, "to_provider"),
+                field(event, "from_model"),
+                field(event, "to_model"),
+                field(event, "to"),
                 field(event, "reason")
             ),
         )),
@@ -406,12 +406,8 @@ pub fn finish_entry(mut entry: LogEntry, result: &ChatResult) -> LogEntry {
             ),
         ));
     }
-    if let Some(from) = &result.routing.fallback_from {
-        entry.lines.push(line(
-            Tone::Warn,
-            "fallback",
-            format!("the first choice ({from}) failed"),
-        ));
+    if let Some(text) = no_response(&result.routing.failed()) {
+        entry.lines.push(line(Tone::Warn, "fallback", text));
     }
     if let Some(findings) = result
         .routing

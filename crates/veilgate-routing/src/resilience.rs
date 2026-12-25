@@ -49,8 +49,14 @@ impl CircuitBreaker {
         self.state_at(Instant::now())
     }
 
-    pub fn allow(&self) -> bool {
-        self.state() != CircuitState::Open
+    /// Whether it did not fail too often, or long enough ago.
+    pub fn worth_a_try(&self) -> bool {
+        self.failures < self.failure_threshold || self.state() != CircuitState::Open
+    }
+
+    /// Leaves it alone for a while, however often it failed.
+    pub fn rest(&mut self) {
+        self.opened_at = Some(Instant::now());
     }
 
     pub fn record_success(&mut self) {
