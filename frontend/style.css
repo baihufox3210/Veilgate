@@ -170,6 +170,21 @@ input:not([type=checkbox],[type=radio],[type=range],[type=search]),select,textar
 textarea{width:100%;line-height:1.55;resize:vertical}
 ::placeholder{color:var(--ink-3);opacity:1}
 input:not([type=checkbox],[type=radio],[type=range]):focus-visible,select:focus-visible,textarea:focus-visible{border-color:var(--ink);outline:1px solid var(--ink);outline-offset:0}
+/* A list to choose from looks like the menus. Browsers that cannot style it
+   show their own. */
+@supports (appearance:base-select){
+  select,::picker(select){appearance:base-select}
+  select{align-items:center;justify-content:space-between;gap:8px;cursor:pointer}
+  select:hover:not(:disabled){background:var(--hover)}
+  select::picker-icon{content:"";flex:none;width:7px;height:7px;margin:-4px 3px 0 0;border:solid var(--ink-2);border-width:0 1.6px 1.6px 0;transform:rotate(45deg);transition:transform var(--quick),margin var(--quick)}
+  select:open::picker-icon{margin-top:4px;transform:rotate(225deg)}
+  ::picker(select){position-area:block-end span-inline-start;position-try-fallbacks:flip-block,flip-inline,flip-block flip-inline;min-width:max(anchor-size(self-inline),150px);max-width:calc(100vw - 32px);max-height:min(50vh,360px);margin:6px 0;border:1px solid var(--line);border-radius:14px;padding:6px;background:var(--raised);color:var(--ink);box-shadow:var(--shadow);opacity:0;transform:scale(.97);transition:opacity var(--quick),transform var(--quick),display var(--quick) allow-discrete,overlay var(--quick) allow-discrete}
+  select:open::picker(select){opacity:1;transform:none}
+  @starting-style{select:open::picker(select){opacity:0;transform:scale(.97)}}
+  option{display:flex;align-items:center;gap:10px;min-height:38px;border-radius:9px;padding:7px 10px;cursor:pointer;overflow-wrap:anywhere}
+  option:hover,option:focus-visible{background:var(--hover);outline:0}
+  option::checkmark{content:"";order:1;flex:none;width:6px;height:11px;margin:-3px 4px 0 auto;border:solid;border-width:0 1.6px 1.6px 0;transform:rotate(45deg)}
+}
 input[type=checkbox],input[type=radio],input[type=range]{accent-color:var(--ink)}
 input[type=checkbox],input[type=radio]{flex:none;width:16px;height:16px;margin:0}
 
@@ -635,7 +650,7 @@ button.row{border-width:1px 0 0;border-color:var(--line);background:none}
   .drawer-scrim{position:fixed;inset:0;z-index:29;display:block;visibility:hidden;background:#0007;opacity:0;animation:none;transition:opacity var(--move),visibility 0s var(--move)}
   .drawer-open>.drawer-scrim{visibility:visible;opacity:1;transition:opacity var(--move),visibility 0s}
   .icon-button{width:42px;height:42px}
-  .chat-link,.sidebar-nav button,.menu button{min-height:44px}
+  .chat-link,.sidebar-nav button,.menu button,option{min-height:44px}
   .topbar{padding:4px 6px}
   .topbar-title{flex:1;text-align:center;padding:0}
   .thread{padding-inline:16px;scrollbar-gutter:auto}
