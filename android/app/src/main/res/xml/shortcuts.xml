@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="server"
+        android:icon="@drawable/ic_mark"
+        android:shortcutShortLabel="@string/change_server">
+        <intent
+            android:action="io.github.kiriailabs.veilgate.CHANGE_SERVER"
+            android:targetPackage="io.github.kiriailabs.veilgate"
+            android:targetClass="io.github.kiriailabs.veilgate.MainActivity" />
+    </shortcut>
+</shortcuts>

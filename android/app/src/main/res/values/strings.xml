@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">Veilgate</string>
+    <string name="change_server">Change server</string>
+    <string name="server_title">Your server</string>
+    <string name="server_hint" translatable="false">https://veilgate.example.com</string>
+    <string name="connect">Connect</string>
+    <string name="connecting">Connecting…</string>
+    <string name="not_https">Enter an address that starts with https://</string>
+    <string name="not_veilgate">There is no Veilgate at this address</string>
+    <string name="offline">Cannot reach the server</string>
+    <string name="page_failed">The page stopped working</string>
+    <string name="old_web_view">Update “Android System WebView” in the Play Store, then try again</string>
+    <string name="retry">Try again</string>
+    <string name="no_app">No app on this phone can open this</string>
+    <string name="saved">Saved</string>
+    <string name="not_saved">Could not save the file</string>
+</resources>

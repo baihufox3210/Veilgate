@@ -102,6 +102,7 @@ impl Provider {
                 "https://testserver/v1/veilgate/auth/oidc/callback",
                 "browser-1",
                 "",
+                "",
             )
             .await
             .unwrap();
