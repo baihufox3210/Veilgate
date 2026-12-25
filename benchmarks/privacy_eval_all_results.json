@@ -5431,5 +5431,1479 @@
         }
       }
     }
+  },
+  "hybrid_gemma_retest": {
+    "date": "2026-12-22",
+    "model": "Gemma 4 E2B",
+    "analysis_mode": "hybrid",
+    "model_max_tokens": 160,
+    "name_recheck_enabled": true,
+    "batch": {
+      "attempted": 17376,
+      "failed": 0,
+      "concurrency": 32,
+      "p50_ms": 2332,
+      "p95_ms": 4052
+    },
+    "full": {
+      "cases": {
+        "cases": 15840,
+        "positive_cases": 11200,
+        "fully_masked_positive_cases": 11187,
+        "negative_cases": 4640,
+        "negative_cases_with_detections": 160,
+        "negative_cases_changed_by_masking": 196,
+        "exact_round_trips": 15840
+      },
+      "spans": {
+        "expected": 14160,
+        "predictions": 13680,
+        "exact_matches": 13520,
+        "overlapping_same_kind": 13520,
+        "overlapping_any_kind": 13520,
+        "fully_masked": 14147,
+        "fully_masked_with_extra_bytes": 0,
+        "verbatim_value_present_after_masking": 13
+      },
+      "by_kind": {
+        "address": {
+          "expected": 1120,
+          "predictions": 1120,
+          "exact_matches": 1120,
+          "overlapping_same_kind": 1120,
+          "overlapping_any_kind": 1120,
+          "fully_masked": 1120,
+          "fully_masked_with_extra_bytes": 0,
+          "verbatim_value_present_after_masking": 0
+        },
+        "api_key": {
+          "expected": 800,
+          "predictions": 800,
+          "exact_matches": 800,
+          "overlapping_same_kind": 800,
+          "overlapping_any_kind": 800,
+          "fully_masked": 800,
+          "fully_masked_with_extra_bytes": 0,
+          "verbatim_value_present_after_masking": 0
+        },
+        "credit_card": {
+          "expected": 800,
+          "predictions": 800,
+          "exact_matches": 800,
+          "overlapping_same_kind": 800,
+          "overlapping_any_kind": 800,
+          "fully_masked": 800,
+          "fully_masked_with_extra_bytes": 0,
+          "verbatim_value_present_after_masking": 0
+        },
+        "email": {
+          "expected": 1280,
+          "predictions": 1280,
+          "exact_matches": 1280,
+          "overlapping_same_kind": 1280,
+          "overlapping_any_kind": 1280,
+          "fully_masked": 1280,
+          "fully_masked_with_extra_bytes": 0,
+          "verbatim_value_present_after_masking": 0
+        },
+        "jwt": {
+          "expected": 800,
+          "predictions": 800,
+          "exact_matches": 800,
+          "overlapping_same_kind": 800,
+          "overlapping_any_kind": 800,
+          "fully_masked": 800,
+          "fully_masked_with_extra_bytes": 0,
+          "verbatim_value_present_after_masking": 0
+        },
+        "nhi_card": {
+          "expected": 800,
+          "predictions": 800,
+          "exact_matches": 800,
+          "overlapping_same_kind": 800,
+          "overlapping_any_kind": 800,
+          "fully_masked": 800,
+          "fully_masked_with_extra_bytes": 0,
+          "verbatim_value_present_after_masking": 0
+        },
+        "passport": {
+          "expected": 800,
+          "predictions": 800,
+          "exact_matches": 800,
+          "overlapping_same_kind": 800,
+          "overlapping_any_kind": 800,
+          "fully_masked": 800,
+          "fully_masked_with_extra_bytes": 0,
+          "verbatim_value_present_after_masking": 0
+        },
+        "password": {
+          "expected": 800,
+          "predictions": 960,
+          "exact_matches": 800,
+          "overlapping_same_kind": 800,
+          "overlapping_any_kind": 800,
+          "fully_masked": 800,
+          "fully_masked_with_extra_bytes": 0,
+          "verbatim_value_present_after_masking": 0
+        },
+        "person_name": {
+          "expected": 1600,
+          "predictions": 960,
+          "exact_matches": 960,
+          "overlapping_same_kind": 960,
+          "overlapping_any_kind": 960,
+          "fully_masked": 1587,
+          "fully_masked_with_extra_bytes": 0,
+          "verbatim_value_present_after_masking": 13
+        },
+        "private_key": {
+          "expected": 800,
+          "predictions": 800,
+          "exact_matches": 800,
+          "overlapping_same_kind": 800,
+          "overlapping_any_kind": 800,
+          "fully_masked": 800,
+          "fully_masked_with_extra_bytes": 0,
+          "verbatim_value_present_after_masking": 0
+        },
+        "taiwan_id": {
+          "expected": 880,
+          "predictions": 880,
+          "exact_matches": 880,
+          "overlapping_same_kind": 880,
+          "overlapping_any_kind": 880,
+          "fully_masked": 880,
+          "fully_masked_with_extra_bytes": 0,
+          "verbatim_value_present_after_masking": 0
+        },
+        "taiwan_landline": {
+          "expected": 880,
+          "predictions": 880,
+          "exact_matches": 880,
+          "overlapping_same_kind": 880,
+          "overlapping_any_kind": 880,
+          "fully_masked": 880,
+          "fully_masked_with_extra_bytes": 0,
+          "verbatim_value_present_after_masking": 0
+        },
+        "taiwan_mobile": {
+          "expected": 960,
+          "predictions": 960,
+          "exact_matches": 960,
+          "overlapping_same_kind": 960,
+          "overlapping_any_kind": 960,
+          "fully_masked": 960,
+          "fully_masked_with_extra_bytes": 0,
+          "verbatim_value_present_after_masking": 0
+        },
+        "taiwan_resident_certificate": {
+          "expected": 880,
+          "predictions": 880,
+          "exact_matches": 880,
+          "overlapping_same_kind": 880,
+          "overlapping_any_kind": 880,
+          "fully_masked": 880,
+          "fully_masked_with_extra_bytes": 0,
+          "verbatim_value_present_after_masking": 0
+        },
+        "taiwan_ubn": {
+          "expected": 960,
+          "predictions": 960,
+          "exact_matches": 960,
+          "overlapping_same_kind": 960,
+          "overlapping_any_kind": 960,
+          "fully_masked": 960,
+          "fully_masked_with_extra_bytes": 0,
+          "verbatim_value_present_after_masking": 0
+        }
+      },
+      "by_group": {
+        "control/address": {
+          "cases": 160,
+          "positive_cases": 0,
+          "fully_masked_positive_cases": 0,
+          "negative_cases": 160,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 160
+        },
+        "control/api_key": {
+          "cases": 160,
+          "positive_cases": 0,
+          "fully_masked_positive_cases": 0,
+          "negative_cases": 160,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 160
+        },
+        "control/credit_card": {
+          "cases": 160,
+          "positive_cases": 0,
+          "fully_masked_positive_cases": 0,
+          "negative_cases": 160,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 160
+        },
+        "control/email": {
+          "cases": 160,
+          "positive_cases": 0,
+          "fully_masked_positive_cases": 0,
+          "negative_cases": 160,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 160
+        },
+        "control/jwt": {
+          "cases": 160,
+          "positive_cases": 0,
+          "fully_masked_positive_cases": 0,
+          "negative_cases": 160,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 160
+        },
+        "control/nhi_card": {
+          "cases": 160,
+          "positive_cases": 0,
+          "fully_masked_positive_cases": 0,
+          "negative_cases": 160,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 36,
+          "exact_round_trips": 160
+        },
+        "control/passport": {
+          "cases": 160,
+          "positive_cases": 0,
+          "fully_masked_positive_cases": 0,
+          "negative_cases": 160,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 160
+        },
+        "control/password": {
+          "cases": 160,
+          "positive_cases": 0,
+          "fully_masked_positive_cases": 0,
+          "negative_cases": 160,
+          "negative_cases_with_detections": 160,
+          "negative_cases_changed_by_masking": 160,
+          "exact_round_trips": 160
+        },
+        "control/person_name": {
+          "cases": 160,
+          "positive_cases": 0,
+          "fully_masked_positive_cases": 0,
+          "negative_cases": 160,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 160
+        },
+        "control/private_key": {
+          "cases": 160,
+          "positive_cases": 0,
+          "fully_masked_positive_cases": 0,
+          "negative_cases": 160,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 160
+        },
+        "control/taiwan_id": {
+          "cases": 160,
+          "positive_cases": 0,
+          "fully_masked_positive_cases": 0,
+          "negative_cases": 160,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 160
+        },
+        "control/taiwan_landline": {
+          "cases": 160,
+          "positive_cases": 0,
+          "fully_masked_positive_cases": 0,
+          "negative_cases": 160,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 160
+        },
+        "control/taiwan_mobile": {
+          "cases": 160,
+          "positive_cases": 0,
+          "fully_masked_positive_cases": 0,
+          "negative_cases": 160,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 160
+        },
+        "control/taiwan_resident_certificate": {
+          "cases": 160,
+          "positive_cases": 0,
+          "fully_masked_positive_cases": 0,
+          "negative_cases": 160,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 160
+        },
+        "control/taiwan_ubn": {
+          "cases": 160,
+          "positive_cases": 0,
+          "fully_masked_positive_cases": 0,
+          "negative_cases": 160,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 160
+        },
+        "mixed": {
+          "cases": 1600,
+          "positive_cases": 1600,
+          "fully_masked_positive_cases": 1588,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 1600
+        },
+        "negative": {
+          "cases": 2240,
+          "positive_cases": 0,
+          "fully_masked_positive_cases": 0,
+          "negative_cases": 2240,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 2240
+        },
+        "single/address/english": {
+          "cases": 128,
+          "positive_cases": 128,
+          "fully_masked_positive_cases": 128,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 128
+        },
+        "single/address/taiwan": {
+          "cases": 512,
+          "positive_cases": 512,
+          "fully_masked_positive_cases": 512,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 512
+        },
+        "single/api_key/inert_shape": {
+          "cases": 640,
+          "positive_cases": 640,
+          "fully_masked_positive_cases": 640,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 640
+        },
+        "single/credit_card/sandbox_card": {
+          "cases": 640,
+          "positive_cases": 640,
+          "fully_masked_positive_cases": 640,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 640
+        },
+        "single/email/example_domain": {
+          "cases": 640,
+          "positive_cases": 640,
+          "fully_masked_positive_cases": 640,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 640
+        },
+        "single/jwt/inert_shape": {
+          "cases": 640,
+          "positive_cases": 640,
+          "fully_masked_positive_cases": 640,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 640
+        },
+        "single/nhi_card/hyphenated": {
+          "cases": 213,
+          "positive_cases": 213,
+          "fully_masked_positive_cases": 213,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 213
+        },
+        "single/nhi_card/plain": {
+          "cases": 214,
+          "positive_cases": 214,
+          "fully_masked_positive_cases": 214,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 214
+        },
+        "single/nhi_card/spaced": {
+          "cases": 213,
+          "positive_cases": 213,
+          "fully_masked_positive_cases": 213,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 213
+        },
+        "single/passport/alphanumeric": {
+          "cases": 320,
+          "positive_cases": 320,
+          "fully_masked_positive_cases": 320,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 320
+        },
+        "single/passport/number": {
+          "cases": 320,
+          "positive_cases": 320,
+          "fully_masked_positive_cases": 320,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 320
+        },
+        "single/password/inert_shape": {
+          "cases": 640,
+          "positive_cases": 640,
+          "fully_masked_positive_cases": 640,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 640
+        },
+        "single/person_name/mixed_length": {
+          "cases": 640,
+          "positive_cases": 640,
+          "fully_masked_positive_cases": 639,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 640
+        },
+        "single/private_key/inert_shape": {
+          "cases": 640,
+          "positive_cases": 640,
+          "fully_masked_positive_cases": 640,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 640
+        },
+        "single/taiwan_id/national": {
+          "cases": 640,
+          "positive_cases": 640,
+          "fully_masked_positive_cases": 640,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 640
+        },
+        "single/taiwan_landline/area_02": {
+          "cases": 160,
+          "positive_cases": 160,
+          "fully_masked_positive_cases": 160,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 160
+        },
+        "single/taiwan_landline/area_03": {
+          "cases": 160,
+          "positive_cases": 160,
+          "fully_masked_positive_cases": 160,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 160
+        },
+        "single/taiwan_landline/area_037": {
+          "cases": 160,
+          "positive_cases": 160,
+          "fully_masked_positive_cases": 160,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 160
+        },
+        "single/taiwan_landline/area_07": {
+          "cases": 160,
+          "positive_cases": 160,
+          "fully_masked_positive_cases": 160,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 160
+        },
+        "single/taiwan_mobile/fullwidth": {
+          "cases": 128,
+          "positive_cases": 128,
+          "fully_masked_positive_cases": 128,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 128
+        },
+        "single/taiwan_mobile/hyphenated": {
+          "cases": 128,
+          "positive_cases": 128,
+          "fully_masked_positive_cases": 128,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 128
+        },
+        "single/taiwan_mobile/international_plain": {
+          "cases": 128,
+          "positive_cases": 128,
+          "fully_masked_positive_cases": 128,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 128
+        },
+        "single/taiwan_mobile/international_spaced": {
+          "cases": 128,
+          "positive_cases": 128,
+          "fully_masked_positive_cases": 128,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 128
+        },
+        "single/taiwan_mobile/plain": {
+          "cases": 128,
+          "positive_cases": 128,
+          "fully_masked_positive_cases": 128,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 128
+        },
+        "single/taiwan_resident_certificate/new": {
+          "cases": 320,
+          "positive_cases": 320,
+          "fully_masked_positive_cases": 320,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 320
+        },
+        "single/taiwan_resident_certificate/old": {
+          "cases": 320,
+          "positive_cases": 320,
+          "fully_masked_positive_cases": 320,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 320
+        },
+        "single/taiwan_ubn/alternate_checksum": {
+          "cases": 160,
+          "positive_cases": 160,
+          "fully_masked_positive_cases": 160,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 160
+        },
+        "single/taiwan_ubn/checksum": {
+          "cases": 480,
+          "positive_cases": 480,
+          "fully_masked_positive_cases": 480,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 480
+        }
+      },
+      "templates": 198,
+      "cases_with_additional_analysis_values": 663,
+      "mask_operations_without_a_gold_overlap": 196
+    },
+    "subset": {
+      "cases": {
+        "cases": 1584,
+        "positive_cases": 1120,
+        "fully_masked_positive_cases": 1119,
+        "negative_cases": 464,
+        "negative_cases_with_detections": 16,
+        "negative_cases_changed_by_masking": 21,
+        "exact_round_trips": 1584
+      },
+      "spans": {
+        "expected": 1416,
+        "predictions": 1368,
+        "exact_matches": 1352,
+        "overlapping_same_kind": 1352,
+        "overlapping_any_kind": 1352,
+        "fully_masked": 1415,
+        "fully_masked_with_extra_bytes": 0,
+        "verbatim_value_present_after_masking": 1
+      },
+      "by_kind": {
+        "address": {
+          "expected": 112,
+          "predictions": 112,
+          "exact_matches": 112,
+          "overlapping_same_kind": 112,
+          "overlapping_any_kind": 112,
+          "fully_masked": 112,
+          "fully_masked_with_extra_bytes": 0,
+          "verbatim_value_present_after_masking": 0
+        },
+        "api_key": {
+          "expected": 80,
+          "predictions": 80,
+          "exact_matches": 80,
+          "overlapping_same_kind": 80,
+          "overlapping_any_kind": 80,
+          "fully_masked": 80,
+          "fully_masked_with_extra_bytes": 0,
+          "verbatim_value_present_after_masking": 0
+        },
+        "credit_card": {
+          "expected": 80,
+          "predictions": 80,
+          "exact_matches": 80,
+          "overlapping_same_kind": 80,
+          "overlapping_any_kind": 80,
+          "fully_masked": 80,
+          "fully_masked_with_extra_bytes": 0,
+          "verbatim_value_present_after_masking": 0
+        },
+        "email": {
+          "expected": 128,
+          "predictions": 128,
+          "exact_matches": 128,
+          "overlapping_same_kind": 128,
+          "overlapping_any_kind": 128,
+          "fully_masked": 128,
+          "fully_masked_with_extra_bytes": 0,
+          "verbatim_value_present_after_masking": 0
+        },
+        "jwt": {
+          "expected": 80,
+          "predictions": 80,
+          "exact_matches": 80,
+          "overlapping_same_kind": 80,
+          "overlapping_any_kind": 80,
+          "fully_masked": 80,
+          "fully_masked_with_extra_bytes": 0,
+          "verbatim_value_present_after_masking": 0
+        },
+        "nhi_card": {
+          "expected": 80,
+          "predictions": 80,
+          "exact_matches": 80,
+          "overlapping_same_kind": 80,
+          "overlapping_any_kind": 80,
+          "fully_masked": 80,
+          "fully_masked_with_extra_bytes": 0,
+          "verbatim_value_present_after_masking": 0
+        },
+        "passport": {
+          "expected": 80,
+          "predictions": 80,
+          "exact_matches": 80,
+          "overlapping_same_kind": 80,
+          "overlapping_any_kind": 80,
+          "fully_masked": 80,
+          "fully_masked_with_extra_bytes": 0,
+          "verbatim_value_present_after_masking": 0
+        },
+        "password": {
+          "expected": 80,
+          "predictions": 96,
+          "exact_matches": 80,
+          "overlapping_same_kind": 80,
+          "overlapping_any_kind": 80,
+          "fully_masked": 80,
+          "fully_masked_with_extra_bytes": 0,
+          "verbatim_value_present_after_masking": 0
+        },
+        "person_name": {
+          "expected": 160,
+          "predictions": 96,
+          "exact_matches": 96,
+          "overlapping_same_kind": 96,
+          "overlapping_any_kind": 96,
+          "fully_masked": 159,
+          "fully_masked_with_extra_bytes": 0,
+          "verbatim_value_present_after_masking": 1
+        },
+        "private_key": {
+          "expected": 80,
+          "predictions": 80,
+          "exact_matches": 80,
+          "overlapping_same_kind": 80,
+          "overlapping_any_kind": 80,
+          "fully_masked": 80,
+          "fully_masked_with_extra_bytes": 0,
+          "verbatim_value_present_after_masking": 0
+        },
+        "taiwan_id": {
+          "expected": 88,
+          "predictions": 88,
+          "exact_matches": 88,
+          "overlapping_same_kind": 88,
+          "overlapping_any_kind": 88,
+          "fully_masked": 88,
+          "fully_masked_with_extra_bytes": 0,
+          "verbatim_value_present_after_masking": 0
+        },
+        "taiwan_landline": {
+          "expected": 88,
+          "predictions": 88,
+          "exact_matches": 88,
+          "overlapping_same_kind": 88,
+          "overlapping_any_kind": 88,
+          "fully_masked": 88,
+          "fully_masked_with_extra_bytes": 0,
+          "verbatim_value_present_after_masking": 0
+        },
+        "taiwan_mobile": {
+          "expected": 96,
+          "predictions": 96,
+          "exact_matches": 96,
+          "overlapping_same_kind": 96,
+          "overlapping_any_kind": 96,
+          "fully_masked": 96,
+          "fully_masked_with_extra_bytes": 0,
+          "verbatim_value_present_after_masking": 0
+        },
+        "taiwan_resident_certificate": {
+          "expected": 88,
+          "predictions": 88,
+          "exact_matches": 88,
+          "overlapping_same_kind": 88,
+          "overlapping_any_kind": 88,
+          "fully_masked": 88,
+          "fully_masked_with_extra_bytes": 0,
+          "verbatim_value_present_after_masking": 0
+        },
+        "taiwan_ubn": {
+          "expected": 96,
+          "predictions": 96,
+          "exact_matches": 96,
+          "overlapping_same_kind": 96,
+          "overlapping_any_kind": 96,
+          "fully_masked": 96,
+          "fully_masked_with_extra_bytes": 0,
+          "verbatim_value_present_after_masking": 0
+        }
+      },
+      "by_group": {
+        "control/address": {
+          "cases": 16,
+          "positive_cases": 0,
+          "fully_masked_positive_cases": 0,
+          "negative_cases": 16,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 16
+        },
+        "control/api_key": {
+          "cases": 16,
+          "positive_cases": 0,
+          "fully_masked_positive_cases": 0,
+          "negative_cases": 16,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 16
+        },
+        "control/credit_card": {
+          "cases": 16,
+          "positive_cases": 0,
+          "fully_masked_positive_cases": 0,
+          "negative_cases": 16,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 16
+        },
+        "control/email": {
+          "cases": 16,
+          "positive_cases": 0,
+          "fully_masked_positive_cases": 0,
+          "negative_cases": 16,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 16
+        },
+        "control/jwt": {
+          "cases": 16,
+          "positive_cases": 0,
+          "fully_masked_positive_cases": 0,
+          "negative_cases": 16,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 16
+        },
+        "control/nhi_card": {
+          "cases": 16,
+          "positive_cases": 0,
+          "fully_masked_positive_cases": 0,
+          "negative_cases": 16,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 5,
+          "exact_round_trips": 16
+        },
+        "control/passport": {
+          "cases": 16,
+          "positive_cases": 0,
+          "fully_masked_positive_cases": 0,
+          "negative_cases": 16,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 16
+        },
+        "control/password": {
+          "cases": 16,
+          "positive_cases": 0,
+          "fully_masked_positive_cases": 0,
+          "negative_cases": 16,
+          "negative_cases_with_detections": 16,
+          "negative_cases_changed_by_masking": 16,
+          "exact_round_trips": 16
+        },
+        "control/person_name": {
+          "cases": 16,
+          "positive_cases": 0,
+          "fully_masked_positive_cases": 0,
+          "negative_cases": 16,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 16
+        },
+        "control/private_key": {
+          "cases": 16,
+          "positive_cases": 0,
+          "fully_masked_positive_cases": 0,
+          "negative_cases": 16,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 16
+        },
+        "control/taiwan_id": {
+          "cases": 16,
+          "positive_cases": 0,
+          "fully_masked_positive_cases": 0,
+          "negative_cases": 16,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 16
+        },
+        "control/taiwan_landline": {
+          "cases": 16,
+          "positive_cases": 0,
+          "fully_masked_positive_cases": 0,
+          "negative_cases": 16,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 16
+        },
+        "control/taiwan_mobile": {
+          "cases": 16,
+          "positive_cases": 0,
+          "fully_masked_positive_cases": 0,
+          "negative_cases": 16,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 16
+        },
+        "control/taiwan_resident_certificate": {
+          "cases": 16,
+          "positive_cases": 0,
+          "fully_masked_positive_cases": 0,
+          "negative_cases": 16,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 16
+        },
+        "control/taiwan_ubn": {
+          "cases": 16,
+          "positive_cases": 0,
+          "fully_masked_positive_cases": 0,
+          "negative_cases": 16,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 16
+        },
+        "mixed": {
+          "cases": 160,
+          "positive_cases": 160,
+          "fully_masked_positive_cases": 159,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 160
+        },
+        "negative": {
+          "cases": 224,
+          "positive_cases": 0,
+          "fully_masked_positive_cases": 0,
+          "negative_cases": 224,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 224
+        },
+        "single/address/english": {
+          "cases": 16,
+          "positive_cases": 16,
+          "fully_masked_positive_cases": 16,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 16
+        },
+        "single/address/taiwan": {
+          "cases": 48,
+          "positive_cases": 48,
+          "fully_masked_positive_cases": 48,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 48
+        },
+        "single/api_key/inert_shape": {
+          "cases": 64,
+          "positive_cases": 64,
+          "fully_masked_positive_cases": 64,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 64
+        },
+        "single/credit_card/sandbox_card": {
+          "cases": 64,
+          "positive_cases": 64,
+          "fully_masked_positive_cases": 64,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 64
+        },
+        "single/email/example_domain": {
+          "cases": 64,
+          "positive_cases": 64,
+          "fully_masked_positive_cases": 64,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 64
+        },
+        "single/jwt/inert_shape": {
+          "cases": 64,
+          "positive_cases": 64,
+          "fully_masked_positive_cases": 64,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 64
+        },
+        "single/nhi_card/hyphenated": {
+          "cases": 21,
+          "positive_cases": 21,
+          "fully_masked_positive_cases": 21,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 21
+        },
+        "single/nhi_card/plain": {
+          "cases": 21,
+          "positive_cases": 21,
+          "fully_masked_positive_cases": 21,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 21
+        },
+        "single/nhi_card/spaced": {
+          "cases": 22,
+          "positive_cases": 22,
+          "fully_masked_positive_cases": 22,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 22
+        },
+        "single/passport/alphanumeric": {
+          "cases": 32,
+          "positive_cases": 32,
+          "fully_masked_positive_cases": 32,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 32
+        },
+        "single/passport/number": {
+          "cases": 32,
+          "positive_cases": 32,
+          "fully_masked_positive_cases": 32,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 32
+        },
+        "single/password/inert_shape": {
+          "cases": 64,
+          "positive_cases": 64,
+          "fully_masked_positive_cases": 64,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 64
+        },
+        "single/person_name/mixed_length": {
+          "cases": 64,
+          "positive_cases": 64,
+          "fully_masked_positive_cases": 64,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 64
+        },
+        "single/private_key/inert_shape": {
+          "cases": 64,
+          "positive_cases": 64,
+          "fully_masked_positive_cases": 64,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 64
+        },
+        "single/taiwan_id/national": {
+          "cases": 64,
+          "positive_cases": 64,
+          "fully_masked_positive_cases": 64,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 64
+        },
+        "single/taiwan_landline/area_02": {
+          "cases": 16,
+          "positive_cases": 16,
+          "fully_masked_positive_cases": 16,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 16
+        },
+        "single/taiwan_landline/area_03": {
+          "cases": 16,
+          "positive_cases": 16,
+          "fully_masked_positive_cases": 16,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 16
+        },
+        "single/taiwan_landline/area_037": {
+          "cases": 16,
+          "positive_cases": 16,
+          "fully_masked_positive_cases": 16,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 16
+        },
+        "single/taiwan_landline/area_07": {
+          "cases": 16,
+          "positive_cases": 16,
+          "fully_masked_positive_cases": 16,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 16
+        },
+        "single/taiwan_mobile/fullwidth": {
+          "cases": 8,
+          "positive_cases": 8,
+          "fully_masked_positive_cases": 8,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 8
+        },
+        "single/taiwan_mobile/hyphenated": {
+          "cases": 16,
+          "positive_cases": 16,
+          "fully_masked_positive_cases": 16,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 16
+        },
+        "single/taiwan_mobile/international_plain": {
+          "cases": 8,
+          "positive_cases": 8,
+          "fully_masked_positive_cases": 8,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 8
+        },
+        "single/taiwan_mobile/international_spaced": {
+          "cases": 16,
+          "positive_cases": 16,
+          "fully_masked_positive_cases": 16,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 16
+        },
+        "single/taiwan_mobile/plain": {
+          "cases": 16,
+          "positive_cases": 16,
+          "fully_masked_positive_cases": 16,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 16
+        },
+        "single/taiwan_resident_certificate/new": {
+          "cases": 32,
+          "positive_cases": 32,
+          "fully_masked_positive_cases": 32,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 32
+        },
+        "single/taiwan_resident_certificate/old": {
+          "cases": 32,
+          "positive_cases": 32,
+          "fully_masked_positive_cases": 32,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 32
+        },
+        "single/taiwan_ubn/alternate_checksum": {
+          "cases": 16,
+          "positive_cases": 16,
+          "fully_masked_positive_cases": 16,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 16
+        },
+        "single/taiwan_ubn/checksum": {
+          "cases": 48,
+          "positive_cases": 48,
+          "fully_masked_positive_cases": 48,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 48
+        }
+      },
+      "templates": 198,
+      "cases_with_additional_analysis_values": 68,
+      "mask_operations_without_a_gold_overlap": 21
+    },
+    "structured_regression": {
+      "cases": {
+        "cases": 1536,
+        "positive_cases": 1152,
+        "fully_masked_positive_cases": 1152,
+        "negative_cases": 384,
+        "negative_cases_with_detections": 0,
+        "negative_cases_changed_by_masking": 0,
+        "exact_round_trips": 1536
+      },
+      "spans": {
+        "expected": 1152,
+        "predictions": 1152,
+        "exact_matches": 1128,
+        "overlapping_same_kind": 1152,
+        "overlapping_any_kind": 1152,
+        "fully_masked": 1152,
+        "fully_masked_with_extra_bytes": 24,
+        "verbatim_value_present_after_masking": 0
+      },
+      "by_kind": {
+        "credit_card": {
+          "expected": 192,
+          "predictions": 192,
+          "exact_matches": 192,
+          "overlapping_same_kind": 192,
+          "overlapping_any_kind": 192,
+          "fully_masked": 192,
+          "fully_masked_with_extra_bytes": 0,
+          "verbatim_value_present_after_masking": 0
+        },
+        "nhi_card": {
+          "expected": 192,
+          "predictions": 192,
+          "exact_matches": 192,
+          "overlapping_same_kind": 192,
+          "overlapping_any_kind": 192,
+          "fully_masked": 192,
+          "fully_masked_with_extra_bytes": 0,
+          "verbatim_value_present_after_masking": 0
+        },
+        "passport": {
+          "expected": 192,
+          "predictions": 192,
+          "exact_matches": 192,
+          "overlapping_same_kind": 192,
+          "overlapping_any_kind": 192,
+          "fully_masked": 192,
+          "fully_masked_with_extra_bytes": 0,
+          "verbatim_value_present_after_masking": 0
+        },
+        "password": {
+          "expected": 192,
+          "predictions": 192,
+          "exact_matches": 168,
+          "overlapping_same_kind": 192,
+          "overlapping_any_kind": 192,
+          "fully_masked": 192,
+          "fully_masked_with_extra_bytes": 24,
+          "verbatim_value_present_after_masking": 0
+        },
+        "taiwan_resident_certificate": {
+          "expected": 192,
+          "predictions": 192,
+          "exact_matches": 192,
+          "overlapping_same_kind": 192,
+          "overlapping_any_kind": 192,
+          "fully_masked": 192,
+          "fully_masked_with_extra_bytes": 0,
+          "verbatim_value_present_after_masking": 0
+        },
+        "taiwan_ubn": {
+          "expected": 192,
+          "predictions": 192,
+          "exact_matches": 192,
+          "overlapping_same_kind": 192,
+          "overlapping_any_kind": 192,
+          "fully_masked": 192,
+          "fully_masked_with_extra_bytes": 0,
+          "verbatim_value_present_after_masking": 0
+        }
+      },
+      "by_group": {
+        "negative": {
+          "cases": 384,
+          "positive_cases": 0,
+          "fully_masked_positive_cases": 0,
+          "negative_cases": 384,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 384
+        },
+        "single/credit_card/sandbox_card": {
+          "cases": 192,
+          "positive_cases": 192,
+          "fully_masked_positive_cases": 192,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 192
+        },
+        "single/nhi_card/hyphenated": {
+          "cases": 64,
+          "positive_cases": 64,
+          "fully_masked_positive_cases": 64,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 64
+        },
+        "single/nhi_card/plain": {
+          "cases": 64,
+          "positive_cases": 64,
+          "fully_masked_positive_cases": 64,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 64
+        },
+        "single/nhi_card/spaced": {
+          "cases": 64,
+          "positive_cases": 64,
+          "fully_masked_positive_cases": 64,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 64
+        },
+        "single/passport/alphanumeric": {
+          "cases": 96,
+          "positive_cases": 96,
+          "fully_masked_positive_cases": 96,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 96
+        },
+        "single/passport/number": {
+          "cases": 96,
+          "positive_cases": 96,
+          "fully_masked_positive_cases": 96,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 96
+        },
+        "single/password/inert_shape": {
+          "cases": 192,
+          "positive_cases": 192,
+          "fully_masked_positive_cases": 192,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 192
+        },
+        "single/taiwan_resident_certificate/new": {
+          "cases": 96,
+          "positive_cases": 96,
+          "fully_masked_positive_cases": 96,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 96
+        },
+        "single/taiwan_resident_certificate/old": {
+          "cases": 96,
+          "positive_cases": 96,
+          "fully_masked_positive_cases": 96,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 96
+        },
+        "single/taiwan_ubn/alternate_checksum": {
+          "cases": 48,
+          "positive_cases": 48,
+          "fully_masked_positive_cases": 48,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 48
+        },
+        "single/taiwan_ubn/checksum": {
+          "cases": 144,
+          "positive_cases": 144,
+          "fully_masked_positive_cases": 144,
+          "negative_cases": 0,
+          "negative_cases_with_detections": 0,
+          "negative_cases_changed_by_masking": 0,
+          "exact_round_trips": 144
+        }
+      },
+      "templates": 64,
+      "cases_with_additional_analysis_values": 0,
+      "mask_operations_without_a_gold_overlap": 0
+    },
+    "qa_gateway_comparison": {
+      "rules": {
+        "cases": 40,
+        "statuses": {
+          "200": 40
+        },
+        "providers": {
+          "local": 24,
+          "cloud": 16
+        },
+        "analysis_calls": 0,
+        "cloud_calls": 16,
+        "exact": 32,
+        "total_ms_p50": 214
+      },
+      "hybrid": {
+        "cases": 40,
+        "statuses": {
+          "200": 40
+        },
+        "providers": {
+          "local": 24,
+          "cloud": 16
+        },
+        "analysis_calls": 82,
+        "cloud_calls": 16,
+        "exact": 32,
+        "total_ms_p50": 2942
+      },
+      "different": {
+        "status": 0,
+        "provider": 0,
+        "rule": 0,
+        "exact": 0
+      }
+    },
+    "workflow": [
+      {
+        "scenario": "cloud_allowed",
+        "status": 200,
+        "provider": "cloud",
+        "calls": {
+          "local": 0,
+          "cloud": 1,
+          "analysis": 1
+        }
+      },
+      {
+        "scenario": "local_only",
+        "status": 200,
+        "provider": "local",
+        "calls": {
+          "local": 1,
+          "cloud": 0,
+          "analysis": 1
+        }
+      },
+      {
+        "scenario": "cloud_fails_before_output",
+        "status": 200,
+        "provider": "local",
+        "calls": {
+          "local": 1,
+          "cloud": 1,
+          "analysis": 1
+        }
+      },
+      {
+        "scenario": "both_fail",
+        "status": 502,
+        "provider": null,
+        "calls": {
+          "local": 1,
+          "cloud": 1,
+          "analysis": 1
+        }
+      },
+      {
+        "scenario": "local_only_fails",
+        "status": 502,
+        "provider": null,
+        "calls": {
+          "local": 1,
+          "cloud": 0,
+          "analysis": 1
+        }
+      },
+      {
+        "scenario": "required_analysis_fails",
+        "status": 502,
+        "provider": null,
+        "calls": {
+          "local": 0,
+          "cloud": 0,
+          "analysis": 1
+        }
+      }
+    ]
   }
 }
