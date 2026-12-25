@@ -8,6 +8,8 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use common::{Env, PASSWORD, Reply, run};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use tower::ServiceExt;
 use veilgate_services::oidc::OidcSettings;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
@@ -694,5 +696,85 @@ fn password_less_accounts_cannot_unlink() {
             .user_delete("/v1/veilgate/auth/me/sso", &token)
             .await;
         assert_eq!(refused.code(), 409);
+    });
+}
+
+const APP_SECRET: &str = "app-secret-app-secret-app-secret-app-secret";
+
+fn challenge() -> String {
+    URL_SAFE_NO_PAD.encode(Sha256::digest(APP_SECRET))
+}
+
+/// What the app does with the address the browser gave it.
+async fn pick_up(env: &SsoEnv, address: &str, secret: &str) -> HashMap<String, String> {
+    let code = query_of(address)["code"].clone();
+    let form = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("code", &code)
+        .append_pair("verifier", secret)
+        .finish();
+    let request = axum::http::Request::post("/v1/veilgate/auth/oidc/app")
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(axum::body::Body::from(form))
+        .unwrap();
+    let response = env.env.app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), 303);
+    fragment_of(response.headers()["location"].to_str().unwrap())
+}
+
+async fn app_sign_in(env: &SsoEnv, code: &str) -> String {
+    let start = env
+        .start(&format!("browser={BROWSER}&app={}", challenge()), "")
+        .await;
+    let query = query_of(&location(&start));
+    *env.provider.nonce.lock().unwrap() = query["nonce"].clone();
+    location(&env.callback(code, &query["state"], "").await)
+}
+
+#[test]
+fn the_app_trades_a_code_for_its_sign_in() {
+    run(async {
+        let env = SsoEnv::new().await;
+        let admin = env.env.token("alice").await;
+        env.configure(&admin, json!({})).await;
+
+        let address = app_sign_in(&env, "good-code").await;
+        assert!(address.starts_with("veilgate://sso?code="), "{address}");
+        assert!(!address.contains("sso="), "{address}");
+        let result = pick_up(&env, &address, APP_SECRET).await;
+        assert_eq!(result["browser"], BROWSER);
+        assert_eq!(env.me(&result["sso"]).await["email"], "dana@corp.example");
+        let again = pick_up(&env, &address, APP_SECRET).await;
+        assert!(again.contains_key("sso_error") && !again.contains_key("sso"));
+    });
+}
+
+#[test]
+fn another_app_cannot_use_a_caught_code() {
+    run(async {
+        let env = SsoEnv::new().await;
+        let admin = env.env.token("alice").await;
+        env.configure(&admin, json!({})).await;
+        let address = app_sign_in(&env, "good-code").await;
+        for secret in ["guess", APP_SECRET] {
+            let result = pick_up(&env, &address, secret).await;
+            assert!(!result.contains_key("sso"), "{secret}");
+        }
+    });
+}
+
+#[test]
+fn a_failed_sign_in_goes_back_to_the_app_too() {
+    run(async {
+        let env = SsoEnv::new().await;
+        let admin = env.env.token("alice").await;
+        let not_set_up = env
+            .start(&format!("browser={BROWSER}&app={}", challenge()), "")
+            .await;
+        let result = pick_up(&env, &location(&not_set_up), APP_SECRET).await;
+        assert!(result["sso_error"].contains("not set up"));
+        env.configure(&admin, json!({})).await;
+        let refused = app_sign_in(&env, "bad-code").await;
+        let result = pick_up(&env, &refused, APP_SECRET).await;
+        assert!(result["sso_error"].contains("refused"));
     });
 }

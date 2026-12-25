@@ -18,6 +18,8 @@ pub const GOOGLE_ISSUER: &str = "https://accounts.google.com";
 pub const CALLBACK_PATH: &str = "/v1/veilgate/auth/oidc/callback";
 pub const PENDING_TTL_SECONDS: f64 = 600.0;
 pub const LINK_TTL_SECONDS: f64 = 300.0;
+/// The app picks this up right after the browser hands it over.
+const APP_TTL_SECONDS: f64 = 120.0;
 const MAX_PENDING: usize = 1000;
 const DISCOVERY_TTL_SECONDS: f64 = 3600.0;
 
@@ -177,6 +179,15 @@ struct Pending {
     expires_at: f64,
     browser: String,
     link_user: String,
+    app: String,
+}
+
+/// Where a sign-in started by the mobile app goes on, kept until the app shows
+/// the secret behind `challenge`.
+struct AppHandover {
+    challenge: String,
+    location: String,
+    expires_at: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -222,6 +233,7 @@ struct State {
     discovery: HashMap<String, (f64, Value)>,
     link_tickets: HashMap<String, (String, f64)>,
     link_results: HashMap<String, (String, Identity, f64)>,
+    handovers: HashMap<String, AppHandover>,
 }
 
 pub struct OidcClient {
@@ -296,6 +308,7 @@ impl OidcClient {
         redirect_uri: &str,
         browser: &str,
         link_user: &str,
+        app: &str,
     ) -> Result<String, OidcError> {
         let document = self.discover(&settings.issuer, false).await?;
         let moment = now();
@@ -319,6 +332,7 @@ impl OidcClient {
                     expires_at: moment + PENDING_TTL_SECONDS,
                     browser: browser.to_string(),
                     link_user: link_user.to_string(),
+                    app: app.to_string(),
                 },
             );
         }
@@ -362,6 +376,39 @@ impl OidcClient {
             .get(state)
             .map(|p| p.link_user.clone())
             .unwrap_or_default()
+    }
+
+    pub fn app_for(&self, state: &str) -> String {
+        locked(&self.state)
+            .pending
+            .get(state)
+            .map(|p| p.app.clone())
+            .unwrap_or_default()
+    }
+
+    /// Keeps `location`, which may hold a session, and returns the code the
+    /// app trades for it. Another app that catches the code cannot use it.
+    pub fn hand_to_app(&self, challenge: &str, location: &str) -> String {
+        let moment = now();
+        let mut state = locked(&self.state);
+        state.handovers.retain(|_, h| h.expires_at > moment);
+        let code = random_base64url(32);
+        state.handovers.insert(
+            code.clone(),
+            AppHandover {
+                challenge: challenge.to_string(),
+                location: location.to_string(),
+                expires_at: moment + APP_TTL_SECONDS,
+            },
+        );
+        code
+    }
+
+    /// Works once, whether or not the secret is right.
+    pub fn redeem_handover(&self, code: &str, verifier: &str) -> Option<String> {
+        let handover = locked(&self.state).handovers.remove(code)?;
+        let shown = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+        (handover.expires_at > now() && shown == handover.challenge).then_some(handover.location)
     }
 
     pub fn issue_link_ticket(&self, user_id: &str) -> String {
