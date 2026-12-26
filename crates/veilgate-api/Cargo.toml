@@ -21,7 +21,6 @@ tower-http = { workspace = true }
 tokio = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-rust-embed = { workspace = true }
 tracing = { workspace = true }
 thiserror = { workspace = true }
 futures-util = { workspace = true }

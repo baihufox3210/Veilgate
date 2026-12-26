@@ -8,10 +8,8 @@ publish = false
 [lints]
 workspace = true
 
-[dependencies]
-tokio = { workspace = true }
-
 [dev-dependencies]
+tokio = { workspace = true }
 veilgate-api = { path = "../veilgate-api" }
 veilgate-config = { path = "../veilgate-config" }
 axum = { workspace = true }

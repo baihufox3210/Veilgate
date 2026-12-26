@@ -251,7 +251,7 @@ Not ported yet (need the HTTP layer; stages 8–9): the route halves of test_oid
 Decisions and deviations:
 
 - **Default port is 7126** (`veilgate serve`, flags/env `--host`/`HOST`, `--port`/`PORT`). The Python code hardcodes 7632 in `main.py` and the Dockerfile; change `PORT` to keep the old one. `veilgate` with no subcommand serves.
-- **Static files** are served from disk (`STATIC_DIR`, default `frontend/dist`, only when it holds `index.html`) with Starlette's `StaticFiles(html=True)` semantics, instead of embedding with rust-embed. The frontend stays unchanged, so a rebuilt dashboard needs no recompile. (`rust-embed` stays a dependency of the API crate for the later Docker stage.)
+- **Static files** are served from disk (`STATIC_DIR`, default `frontend/dist`, only when it holds `index.html`) with Starlette's `StaticFiles(html=True)` semantics, instead of embedding with rust-embed. The frontend stays unchanged, so a rebuilt dashboard needs no recompile.
 - **No `/docs`, `/redoc`, `/openapi.json`.** FastAPI generated them; they are not part of the product API. The CSP exception for them is dropped with them (`test_api_docs_can_load_swagger_but_nothing_else_relaxes` is not applicable).
 - **Validation errors (422)** keep FastAPI's shape (`{"detail":[{type,loc,msg,input}]}`) for the fields the dashboard shows, but the `msg`/`type` wording of pydantic is approximated. The frontend only reads `detail` as a string or `detail[0].msg`.
 - **Error formats**: `{"detail": ...}` everywhere, except `/v1/chat/completions`, `/v1/embeddings` (`{"error": {message, type, code}}`) exactly as in Python. Authentication failures on the OpenAI routes keep Python's `{"detail": ...}`.

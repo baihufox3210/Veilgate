@@ -127,4 +127,4 @@ python3 benchmarks/prepare_privacy_eval.py \
 
 ## 全類型擴充驗收
 
-後續將測試擴到 15 種內建個資與憑證格式，逐類結果及重跑方式另見[全類型驗收報告](privacy_eval_all_report.md)。
+後續將測試擴到 15 種內建個資與憑證格式。
