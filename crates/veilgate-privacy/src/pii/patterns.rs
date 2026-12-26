@@ -22,7 +22,6 @@ pub const TAIWAN_ARC_PATTERN: &str =
 pub const TAIWAN_OLD_ARC_PATTERN: &str = r#"(?i)(?:(?:居留證|居留|統一證號|\bARC\b|\bUI No\b|\bresiden(?:t|ce)[ \t]+(?:permit|certificate)(?:[ \t]+(?:no\.?|number)(?:[ \t]+recorded[ \t]+for[ \t]+the[ \t]+(?:holder|contractor|employee|applicant)[ \t]+(?:is|was))?)?)[^\n]{0,24}?|\b(?:arc|resident_certificate)_(?:no|number)\b[ \t]*(?:[|][ \t]*value[ \t]*)?[:=][ \t]*)(?<![A-Za-z0-9])(?P<value>[A-Z][A-D]\d{8})(?![A-Za-z0-9_]|\d)"#;
 pub const CREDIT_CARD_PATTERN: &str = r#"(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)"#;
 
-// Accept field wrappers and explicit assignment words without searching arbitrary nearby text.
 macro_rules! identifier_value_separator {
     () => {
         r#"[ \t]*[)）]?[ \t]*(?:(?:欄位[ \t]*)?(?:已登錄|登錄為|已填入|填入|填寫|輸入|記為|為|是|field[ \t]+(?:changed[ \t]+to|is)|(?:on[ \t]+file[ \t]+)?(?:is|was)\b)|(?:欄位[ \t]*)?(?:[0-9]{1,2}[ \t]*碼[ \t]*)?格式(?:驗證|測試)[，,：:][ \t]*輸入)?[ \t]*[:：#=]?[ \t]*"#
@@ -38,7 +37,6 @@ pub const PASSPORT_PATTERN: &str = concat!(
     r#"(?i)(?:(?:護照(?:號碼|號)?|\bpassport(?:[ \t]+(?:no\.?|number))?)"#,
     identifier_value_separator!(),
     r#"|\bpassport_(?:no|number)\b[ \t]*(?:[|][ \t]*(?:value[ \t]*[:=][ \t]*)?|[:=][ \t]*)"#,
-    // ICAO Doc 9303 uses P as the document-code prefix. Also require issuer context.
     r#"|\bdocument[ \t]+(?:type|code)[ \t]*[:=][ \t]*P[PEDORTSLMU]?[ \t]*[,;|][ \t]*document[ \t]+(?:no\b\.?|number\b)[ \t]*[:=][ \t]*(?=[A-Z0-9]{6,9}[ \t]*[,;|][ \t]*issuing[ \t]+(?:country|state)[ \t]*[:=][ \t]*[A-Z]{3}\b)"#,
     r#")(?P<value>(?=[A-Z0-9]{0,8}[0-9])[A-Z0-9]{6,9})(?![A-Za-z0-9_])"#,
 );
@@ -88,7 +86,7 @@ pub const CHINESE_CONTACT_MARK: &str =
 pub const CHINESE_CONTACT_GAP: &str = r"[^\n。！？!?；;]{0,12}?";
 pub const CHINESE_RELATION: &str = "(?:太太|先生|老婆|老公|配偶|丈夫|妻子|媽媽|爸爸|母親|父親|兒子|女兒|姊姊|姐姐|哥哥|弟弟|妹妹|孩子|同事|主管|朋友|家人|鄰居|房東|房客|室友|導師|老闆|上司|助理|秘書)";
 pub const CHINESE_PERSONAL_ACTION: &str = "(?:來電|致電|回電|打電話|來信|親自|本人|臨櫃|報到|到場|簽收|取件|領取|掛號|回診|看診|報名|入住|退房|出院|入院|請假|離職|到職|報案|投訴|反映|索取|詢問|表示|說明|提出|同意|拒絕|出席|缺席|簽名|蓋章|繳費|付款|匯款|申請|辦理|登記|預約)";
-pub const CHINESE_SENTENCE_START: &str = r"(?:^|[\n。！？!?；;，,、「『（(\[【:：])\s*";
+pub const CHINESE_SENTENCE_START: &str = r"(?:^|[\n。！？!?；;，,、「『（(\[【:：])[^\S\n]*";
 pub const CHINESE_NAME_COMMON: &[&str] = &[
     "馬上", "簡單", "簡訊", "曾經", "嚴重", "嚴格", "溫度", "溫暖", "溫泉", "黃金", "夏天", "夏令",
     "周末", "週末", "周年", "王牌", "紀錄", "紀念", "施工", "何時", "藍牙", "沈默", "高速", "朱古",
