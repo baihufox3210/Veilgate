@@ -149,7 +149,7 @@ fn is_full_person_name(value: &str) -> bool {
 
 static CONTACT_NAME: LazyLock<Regex> = LazyLock::new(|| {
     compile(&format!(
-        r"(?:^|[\n。！？!?；;，,、:：「『（(\[【\s]){CHINESE_NOT_ORG}(?P<value>{CHINESE_SURNAME}{CHINESE_GIVEN_NAME_LAZY})(?P<gap>\s*[（(，,、:：/|｜\s]*(?P<label>{CONTACT_LABEL})?\s*[:：]?\s*[（(]?)(?=\+?[0-9０-９＋]|[A-Za-z0-9_.+-]+@)"
+        r"(?:^|[\n。！？!?；;，,、:：「『（(\[【\s]){CHINESE_NOT_ORG}(?P<value>{CHINESE_SURNAME}{CHINESE_GIVEN_NAME_LAZY})(?P<gap>(?>[（(，,、:：/|｜\s]*)(?:(?P<label>{CONTACT_LABEL})(?>\s*)[:：]?(?>\s*)[（(]?)?)(?=\+?[0-9０-９＋]|[A-Za-z0-9_.+-]+@)"
     ))
 });
 
@@ -299,7 +299,7 @@ pub static DETECTORS: LazyLock<Vec<Detector>> = LazyLock::new(|| {
             "person_name",
             "PERSON_NAME",
             &format!(
-                r"{CHINESE_NAME_CUE}\s*[:：]?\s*{CHINESE_NOT_ORG}(?P<value>{CHINESE_SURNAME}{CHINESE_GIVEN_NAME})"
+                r"{CHINESE_NAME_CUE}(?>\s*)(?:[:：](?>\s*))?{CHINESE_NOT_ORG}(?P<value>{CHINESE_SURNAME}{CHINESE_GIVEN_NAME})"
             ),
             None,
         ),
@@ -315,7 +315,7 @@ pub static DETECTORS: LazyLock<Vec<Detector>> = LazyLock::new(|| {
             "person_name",
             "PERSON_NAME",
             &format!(
-                r"{ENGLISH_NAME_LABEL}\s*[:：]?\s*{CHINESE_NOT_ORG}(?P<value>{CHINESE_SURNAME}{CHINESE_GIVEN_NAME}){CHINESE_NAME_END}"
+                r"{ENGLISH_NAME_LABEL}(?>\s*)(?:[:：](?>\s*))?{CHINESE_NOT_ORG}(?P<value>{CHINESE_SURNAME}{CHINESE_GIVEN_NAME}){CHINESE_NAME_END}"
             ),
             Some(is_plausible_person_name),
         ),
@@ -345,7 +345,7 @@ pub static DETECTORS: LazyLock<Vec<Detector>> = LazyLock::new(|| {
             "person_name",
             "PERSON_NAME",
             &format!(
-                r"(?<![\x{{4e00}}-\x{{9fff}}])(?P<value>{CHINESE_SURNAME}{CHINESE_GIVEN_NAME})(?=\s*[，,、]?\s*{CHINESE_NAME_GREETING})"
+                r"(?<![\x{{4e00}}-\x{{9fff}}])(?P<value>{CHINESE_SURNAME}{CHINESE_GIVEN_NAME})(?=(?>\s*)(?:[，,、](?>\s*))?{CHINESE_NAME_GREETING})"
             ),
             Some(is_plausible_person_name),
         ),
@@ -377,7 +377,7 @@ pub static DETECTORS: LazyLock<Vec<Detector>> = LazyLock::new(|| {
             "person_name",
             "PERSON_NAME",
             &format!(
-                r"(?:(?:{ENGLISH_NAME_SALUTATION})\s*[,，:：]?\s*|(?:{ENGLISH_NAME_ROLE})\s*(?:[:：]|\bis\b)\s*){CHINESE_NOT_ORG}(?P<value>{CHINESE_SURNAME}{CHINESE_GIVEN_NAME}){CHINESE_NAME_END}"
+                r"(?:(?:{ENGLISH_NAME_SALUTATION})(?>\s*)(?:[,，:：](?>\s*))?|(?:{ENGLISH_NAME_ROLE})\s*(?:[:：]|\bis\b)\s*){CHINESE_NOT_ORG}(?P<value>{CHINESE_SURNAME}{CHINESE_GIVEN_NAME}){CHINESE_NAME_END}"
             ),
             Some(is_contextual_person_name),
         ),
@@ -385,7 +385,7 @@ pub static DETECTORS: LazyLock<Vec<Detector>> = LazyLock::new(|| {
             "person_name",
             "PERSON_NAME",
             &format!(
-                r"{CHINESE_RECIPIENT_VERB}\s*{CHINESE_NOT_ORG}(?P<value>{CHINESE_SURNAME}{CHINESE_GIVEN_NAME})(?=\s*[，,、]?\s*(?:{CHINESE_RECIPIENT_FOLLOW}|的?{CHINESE_RELATION}|{CHINESE_CONTACT_GAP}{CHINESE_CONTACT_MARK}))"
+                r"{CHINESE_RECIPIENT_VERB}\s*{CHINESE_NOT_ORG}(?P<value>{CHINESE_SURNAME}{CHINESE_GIVEN_NAME})(?=(?>\s*)(?:[，,、](?>\s*))?(?:{CHINESE_RECIPIENT_FOLLOW}|的?{CHINESE_RELATION}|{CHINESE_CONTACT_GAP}{CHINESE_CONTACT_MARK}))"
             ),
             Some(is_contextual_person_name),
         ),
@@ -441,7 +441,7 @@ pub static DETECTORS: LazyLock<Vec<Detector>> = LazyLock::new(|| {
             "person_name",
             "PERSON_NAME",
             &format!(
-                r"{CHINESE_STAFF_FIELD}\s*(?:[:：是為]\s*)?{CHINESE_NOT_ORG}(?P<value>{CHINESE_SURNAME}{CHINESE_GIVEN_NAME_LAZY})(?=\s*[，,、]?\s*(?:{CHINESE_NAME_ACTION}|{CHINESE_POSSESSIVE_PRIVATE}))"
+                r"{CHINESE_STAFF_FIELD}(?>\s*)(?:[:：是為](?>\s*))?{CHINESE_NOT_ORG}(?P<value>{CHINESE_SURNAME}{CHINESE_GIVEN_NAME_LAZY})(?=(?>\s*)(?:[，,、](?>\s*))?(?:{CHINESE_NAME_ACTION}|{CHINESE_POSSESSIVE_PRIVATE}))"
             ),
             Some(is_contextual_person_name),
         ),

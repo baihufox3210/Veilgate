@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import secrets
 import subprocess
 import time
 import unicodedata
@@ -684,6 +685,23 @@ def qa_identity(args, fixture):
     }
 
 
+def critical_review_items(rows, cases):
+    cases_by_id = {case["id"]: case for case in cases}
+    items = []
+    for row in rows:
+        review_id = secrets.token_hex(16)
+        row["critical_review_id"] = review_id
+        case = cases_by_id[row["case"]]
+        items.append({
+            "id": review_id,
+            "messages": case_messages(case, ""),
+            "expected": case["expected"],
+            "answer": row.pop("answer", None),
+            "critical_findings": None,
+        })
+    return sorted(items, key=lambda item: item["id"])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", default="http://127.0.0.1:7126")
@@ -695,6 +713,7 @@ def main():
     parser.add_argument("--local-generation-usd-per-hour", type=float)
     parser.add_argument("--save-answers", action="store_true", help="Include raw output in the report for synthetic development cases")
     parser.add_argument("--issue-review-output", type=Path, help="Write blinded issue candidates for synthetic fixtures")
+    parser.add_argument("--critical-review-output", type=Path, help="Write blinded answers for synthetic held-out tickets")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if args.warmup < 0 or args.repeats < 1:
@@ -726,13 +745,19 @@ def main():
         parser.error("--issue-review-output applies to ticket fixtures")
     if kind == "qa" and not args.gateway_build:
         parser.error("--gateway-build is required for QA fixtures")
+    if args.critical_review_output and (kind != "ticket" or split != "heldout"):
+        parser.error("--critical-review-output is for synthetic held-out ticket fixtures")
     if args.save_answers and (kind != "ticket" or split != "development"):
         parser.error("--save-answers is for synthetic development fixtures")
     paths = [args.fixture.resolve(), args.output.resolve()]
     if args.issue_review_output:
         paths.append(args.issue_review_output.resolve())
+    if args.critical_review_output:
+        paths.append(args.critical_review_output.resolve())
     if len(set(paths)) != len(paths):
-        parser.error("fixture, report, and issue review paths must differ")
+        parser.error("fixture, report, and review paths must differ")
+    if args.critical_review_output and args.critical_review_output.exists():
+        parser.error("critical review output already exists")
     for repeat in range(args.warmup):
         for case in cases:
             for mode in MODES:
@@ -743,10 +768,14 @@ def main():
             offset = (index + repeat) % len(MODES)
             for mode in MODES[offset:] + MODES[:offset]:
                 rows.append(request_case(
-                    args.url, mode, case, repeat, prompt, kind=kind, save_answers=args.save_answers,
+                    args.url, mode, case, repeat, prompt, kind=kind,
+                    save_answers=args.save_answers or bool(args.critical_review_output),
                     review_issues=args.issue_review_output is not None,
                 ))
     candidates = make_packet(rows, cases) if args.issue_review_output else None
+    critical_items = (
+        critical_review_items(rows, cases) if args.critical_review_output else None
+    )
     cost_error = None
     try:
         add_costs(args.url, rows)
@@ -800,6 +829,10 @@ def main():
         report.update(qa_identity(args, fixture))
     report_bytes = encode(report)
     args.output.write_bytes(report_bytes)
+    if args.critical_review_output:
+        fd = os.open(args.critical_review_output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as review_file:
+            review_file.write(encode({"report_sha256": digest(report_bytes), "items": critical_items}))
     if args.issue_review_output:
         args.issue_review_output.write_bytes(encode({"report_sha256": digest(report_bytes), "candidates": candidates}))
     return 0 if report["summary"]["paired_case_ids"] else 1

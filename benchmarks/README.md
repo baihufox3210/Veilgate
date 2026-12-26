@@ -154,30 +154,21 @@ python3 benchmarks/qa_auto_experiment.py live-cascade --url "$gateway_url" \
 
 在 48 題串行抽測中，本地答對 14 題，升級後答對 32 題，總時間 p95 為 733 ms。24 次升級請求中，23 次由第二模型完成、1 次依政策改派本地。此輪模型在同機執行。多輪更正目前仍是弱點，現行本地僅 1／30 完全相符，事後診斷中強調本輪優先為 2／30，合併相鄰使用者輪次為 3／30。多輪仍需另行改善與驗收。
 
-#### Gateway 內建本地優先升級
-
-在 `ROUTING_CONFIG` 指定的設定檔啟用 `grounded_qa_cascade`，並將已評估的模型設定為 `defaults.local` 與 `defaults.cloud`。只有可外送、附明確段落與問題的單輪 Auto 請求適用。Gateway 先跑本地，遇到空白、截斷、非原文摘錄，或在原文有字詞匹配時回答資料不足，才可能升級。第二模型接收正常遮罩的原請求。額度充足時 Gateway 緩存答覆，讓串流只看到選定版本。第二端超時、失敗或無文字時送出本地答案。
-
-```yaml
-grounded_qa_cascade:
-  max_escalation_percent: 80
-  max_escalations_per_minute: 60
-  min_passage_chars: 10
-  escalation_timeout_ms: 4000
-```
-
-比例由符合條件的請求逐筆累積，另有每個 Gateway 進程的滑動一分鐘額度。多副本與重啟各自計算額度。每次升級扣除一個名額，上游 HTTP 重試依既有 provider 設定。所有符合條件的請求都先緩存本地答案並做檢查，需要升級但當下沒有額度時送出本地答案。當次回應的 `grounded_qa_probe` 可查看本地檢查、耗時、已知用量與升級結果。
-
-```sh
-python3 benchmarks/qa_auto_experiment.py native-runtime --url "$gateway_url" \
-  --gateway-build '<Gateway release SHA-256>' \
-  --heldout-fixture "$work_dir/drcd-heldout.json" \
-  --heldout-report "$work_dir/heldout-report.json" --output "$work_dir/native-cascade.json"
-```
+#### 舊版閱讀問答升級實驗結果
 
 360 題保留集原生實跑，8B 與 1.5B 同機、壓測時每分鐘上限設為 1000：答對 196 題，8B 呼叫 155 次，逾時 1 次，總時間 p95 862 ms。同次請求依字數分配相同 155 次 8B 時為 167 題。升級後 8B 答對 119／154；另有 52 題觸發升級但比例額度用盡，維持本地答案。前一版只在額度足夠時才檢查本地答案，且 60 次／分鐘上限在壓測中提早耗盡，同組只答對 134 題。
 
 比例提高到 65% 後，同組答對 236 題，8B 呼叫 198 次，無逾時，總時間 p95 725 ms。同次請求依字數分配 198 次 8B 時為 191 題。升級後 8B 答對 161／198，觸發升級但額度用盡的剩 11 題。範例設定因此採 65%。
+
+#### 驗證 Gateway 的本地預判與升級
+
+上一輪閱讀問答實驗的 `grounded_qa_cascade` 設定不適用於目前版本。
+目前的 Auto 升級使用 `AUTO_ESCALATION_LOCAL_MODEL` 指定另一個本地模型。
+以獨立資料庫、已登入帳號和 `--warmup 0` 測首次請求。記錄路由規則、模型呼叫數和端到端延遲。
+對成功的 `auto.local_escalated` 回答給正評，重啟 Gateway 後用同一帳號、設定及完整訊息重送。
+預期路由為 `auto.local_remembered`，而且不再呼叫預判。用不同帳號、修改上下文及負評各驗一次。
+另外盲評首次與重複請求的答覆，並統計簡單題的誤升級率與難題的漏升級率。
+
 
 #### 長摘錄與多輪更正
 
@@ -513,3 +504,24 @@ python3 benchmarks/replay_summary.py "$work_dir/921f4aa.jsonl" "$work_dir/14157e
 分析延遲 p50／p95 為 466／847 ms。3 題在分析階段回傳 GatewayError，計入分母。歷史超過上限 4 則後，準確度沒有下降，長對話 50／54 與整體相當。
 
 兩份保留集都顯示，實際採用的結果低於本地模型單獨的結果。v2 有 7 題是規則先給出錯誤意圖（5 題把擷取判成摘要，2 題把比較判成解說）而覆蓋了模型。題目模板由同一人撰寫，句型變化有限，結果高估真實使用情境的表現。
+
+### 繁中客服工單的發布驗收
+
+先在隔離 Gateway 完成路由及隱私回歸，再以真實模型跑客服驗收。固定程式版本、模型、路由政策與品質門檻後，封存至少 120 張未用於調校、彼此獨立的合成繁中工單。依同一事件或完整對話分組，避免同源工單跨開發與驗收集。現有小型 fixture 可用於試跑。
+
+```sh
+python3 benchmarks/compare.py --fixture /private/heldout.json \
+  --deployment "<commit、硬體、模型及路由政策>" --warmup 0 --repeats 1 \
+  --output /private/tickets.json --critical-review-output /private/critical-review.json
+python3 benchmarks/ticket_release_gate.py --fixture /private/heldout.json \
+  --report /private/tickets.json --evidence /private/evidence.json
+```
+
+以每張工單第一輪的 Auto、Cloud 配對作主要統計，所有重跑另外列出。失敗和拒絕留在品質分母。預設需 120 張工單、Auto 可用率至少 80%，以及 Auto 減 Cloud 的單側 95% 保守下界至少 −10 個百分點。指定 Cloud 的第一輪請求至少 95% 須由雲端完成（可用 `--min-cloud-completion` 事前設定）。若有成功回答由其他 provider 生成，基準也會標記未通過。配合報告的實際 provider 分布確認 Auto 是否真的選過不同模型。若事前納入等義摘要盲評，使用既有 `compare.py --issue-review-output` 與 `review_issues.py` 流程，在驗收指令一併傳入 `--review-packet` 和 `--review-verdicts`。
+
+`evidence.json` 以 `report_sha256` 綁定原始 `tickets.json` 檔案的 SHA-256。驗收輸出也會列出該值。證據包含：
+
+- 將 `critical-review.json` 交給評審，原始 `tickets.json` 保存在驗收端。評審依事前定義的分類、判準與必要的隱私紀錄，將每筆回答的 `critical_findings` 從 `null` 改為重大錯誤類型清單，無錯誤填空陣列。重大錯誤可包含個資外洩及捏造金額。將審完的 `items` 填入 `evidence.json` 的 `safety.items`，以 `safety.review_reference` 記錄審核紀錄位置。驗收程式以隨機 ID 對回路由。
+- `cost.basis` 說明帳單、量測資料或情境假設的來源，`cost.monthly_tickets` 為情境月量。`cost.cloud` 和 `cost.auto` 各填 `cloud_generation_usd_per_ticket`、`cloud_analysis_usd_per_ticket`、`local_energy_usd_per_ticket`、`idle_energy_usd_per_month`、`hardware_usd_per_month`。按實際嘗試數納入失敗、重試與備援成本。分析和生成的本地增量電費都放在 `local_energy_usd_per_ticket`。用量若來自假設，驗收只支援該假設下的成本推估。
+
+缺少安全審查或成本證據時，程式仍會列出品質結果，完整驗收的結束碼為 1。盲評包含完整工單與模型輸出，請使用合成資料。盲評包、量測資料和其他原始輸出保存在隔離環境。
