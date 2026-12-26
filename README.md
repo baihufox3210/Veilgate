@@ -61,8 +61,15 @@ profiles with `ROUTING_CONFIG=routing.yaml` (see `routing.example.yaml`).
 Auto uses the local default when no measured profile qualifies. With
 "Learn from answers" on the Models page (`measured_auto.learn` in a routing file)
 the profiles are measured from the chats themselves: ratings, answers that were
-asked for again, broke off or were kept, by model and kind of task. Auto may then use
-the cloud, with masked text, for tasks the local models did badly at. Ratings count in
+asked for again or broke off, by model and kind of task. Auto starts with the local
+model and may then use the cloud, with masked text, for tasks the local models did
+badly at. A model is given up only when its record rules out `min_quality` with 95%
+confidence, and untried cloud models are tried from the lowest list price up. For
+extraction requests the local answer is checked before it is shown: when it is empty,
+only says that nothing was found, or is not a quote although one was asked for, the
+cheapest suitable cloud model answers instead (`auto.answer_check`). If that fails, the
+local answer is kept. These requests get the full privacy check first and are shown
+once complete rather than word by word. Ratings count in
 full for whoever gave them; nobody decides alone for the others. Provider selection
 and privacy settings apply to manual and automatic requests. See
 [the benchmark and profile format](benchmarks/README.md).

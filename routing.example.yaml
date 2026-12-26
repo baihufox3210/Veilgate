@@ -44,7 +44,7 @@ defaults:
 
 # Auto picks by what the models have shown at each kind of task. Good ones
 # come first and the cheapest of equally good ones; local models are tried before
-# cloud ones (optional).
+# cloud ones, and untried cloud ones from the lowest price up (optional).
 # measured_auto:
 #   learn: true                  # measure from past answers; profiles are then optional
 #   min_samples: 5

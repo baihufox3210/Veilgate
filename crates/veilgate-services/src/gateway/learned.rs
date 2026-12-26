@@ -1,6 +1,3 @@
-//! Measures every model at every kind of task by what became of its answers,
-//! so that the measured selection needs no profiles written by hand.
-
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -18,19 +15,15 @@ use super::{
     ChatRequest, Context, GatewayService, Intent, RequestClassification, classify, locked,
 };
 
-/// An explicit rating carries more weight than a retry or an interrupted answer.
 const REDONE: f64 = 0.5;
-/// After this many days an answer counts half, so that a model that did badly
-/// gets another chance.
+const CONFIDENCE: f64 = 1.645;
 const HALF_LIFE_DAYS: f64 = 30.0;
 const REMEMBERED_DAYS: f64 = 120.0;
 const REMEMBERED_ANSWERS: i64 = 5000;
 const LEARN_EVERY: Duration = Duration::from_secs(60);
-/// Conversations grow, so what was seen says something about twice as much.
 const LEAST_CONTEXT: usize = 8000;
 
-/// The kinds of task that a model can be measured at.
-const TASKS: [(Intent, &str); 7] = [
+const TASKS: [(Intent, &str); 8] = [
     (Intent::Summarize, "summarize"),
     (Intent::Translate, "translate"),
     (Intent::Rewrite, "rewrite"),
@@ -38,6 +31,7 @@ const TASKS: [(Intent, &str); 7] = [
     (Intent::Explain, "explain"),
     (Intent::Create, "create"),
     (Intent::Compare, "compare"),
+    (Intent::Other, "other"),
 ];
 
 fn task_of(intent: Intent) -> Option<&'static str> {
@@ -45,9 +39,15 @@ fn task_of(intent: Intent) -> Option<&'static str> {
         .iter()
         .find(|(i, _)| *i == intent)
         .map(|(_, name)| *name)
+        .or(Some("other"))
 }
 
-/// The kind of task of a request. "Go on" is the same kind as what it follows.
+fn best_plausible(quality: f64, samples: f64) -> f64 {
+    let spread = CONFIDENCE * CONFIDENCE / samples;
+    let deviation = (quality * (1.0 - quality) / samples + spread / (4.0 * samples)).sqrt();
+    (quality + spread / 2.0 + CONFIDENCE * deviation) / (1.0 + spread)
+}
+
 pub(super) fn task(
     request: &ChatRequest,
     classification: &RequestClassification,
@@ -62,7 +62,6 @@ pub(super) fn task(
     task_of(classify::classify(&earlier).intent)
 }
 
-/// What one person made of the answers.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 struct Voice {
     good: f64,
@@ -82,7 +81,6 @@ impl Voice {
         }
     }
 
-    /// For comparing models: a few answers do not yet prove much.
     fn careful_quality(self) -> f64 {
         (self.good + 1.5) / (self.samples() + 2.0)
     }
@@ -128,13 +126,10 @@ impl Tally {
                 self.truncated += 1;
                 voice.bad += weight * REDONE;
             }
-            // Displaying an answer provides no evidence of its quality.
             None => {}
         }
     }
 
-    /// What counts for one person: all that they said themselves, and of
-    /// anybody else at most `most`.
     fn heard_by(&self, person: &str, most: f64) -> Voice {
         let mut heard = Voice::default();
         for (name, voice) in &self.voices {
@@ -168,7 +163,6 @@ impl Tally {
     }
 }
 
-/// How a model does at one kind of task.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(super) enum Standing {
@@ -194,7 +188,6 @@ const UNTESTED: Measured = Measured {
 
 type Key = (String, String, String);
 
-/// What became of the answers of every model, by provider, model and task.
 #[derive(Debug, Default)]
 pub(super) struct TrackRecord(HashMap<Key, Tally>);
 
@@ -219,7 +212,6 @@ impl TrackRecord {
         record
     }
 
-    /// Past answers, or else a profile that was written by hand.
     fn measure(
         &self,
         config: &MeasuredAuto,
@@ -238,13 +230,11 @@ impl TrackRecord {
         };
         let key = (provider.clone(), model.clone(), task.to_string());
         let enough = config.min_samples as f64;
-        // Nobody decides alone for the others.
         let known = self
             .0
             .get(&key)
             .map(|t| (t, t.heard_by(person, enough / 2.0)));
         if let Some((tally, voice)) = known
-            // An answer from today counts a hair less than one.
             && voice.samples().round() >= enough
         {
             let measured = Measured {
@@ -254,7 +244,11 @@ impl TrackRecord {
                 rank_first_text: tally.median_first_text(),
             };
             let seen = (tally.context * 2).max(LEAST_CONTEXT);
+            let undecided = voice.quality() < config.min_quality
+                && best_plausible(voice.quality(), voice.samples()) >= config.min_quality
+                && tally.first_text_p95() <= config.max_first_text_p95_ms;
             return match measured.standing {
+                Standing::Weak if undecided => UNTESTED,
                 Standing::Good if context > seen => UNTESTED,
                 _ => measured,
             };
@@ -274,23 +268,16 @@ impl TrackRecord {
                 standing: standing(p.quality, p.first_text_p95_ms),
                 quality: p.quality,
                 cost: p.generation_cost_usd,
-                // Hand-authored profiles only provide the tail measurement.
                 rank_first_text: p.first_text_p95_ms,
             })
     }
 }
 
-/// How much better a cloud model has to be when none is good.
 const HOME_ADVANTAGE: f64 = 0.1;
-/// Models that are this close in quality differ in what they cost.
 const AS_GOOD: f64 = 0.1;
 
-/// A model that may answer and how it does at the task.
 type Candidate = (Route, Measured);
 
-/// Good ones first: of those that are about as good as the best, the cheapest
-/// and then the fastest. A model here that nobody has tried goes before any in
-/// the cloud. Weak ones come last, by how they did. Equal ones keep their order.
 fn rank(models: &mut [Candidate]) {
     let good = |m: &Measured| m.standing == Standing::Good;
     let best_on = |side: Locality| {
@@ -328,13 +315,10 @@ fn rank(models: &mut [Candidate]) {
     });
 }
 
-/// The model that should answer, and what led to it.
-struct Picked {
-    route: Route,
-    standing: Standing,
-    /// Another one did badly at this kind of task.
+pub(super) struct Picked {
+    pub route: Route,
+    pub standing: Standing,
     some_weak: bool,
-    /// The last answer is asked for again.
     another: bool,
 }
 
@@ -343,19 +327,17 @@ fn is_named(request: &ChatRequest) -> bool {
     name.is_some_and(|name| !name.is_empty())
 }
 
-/// Whether this model gave the answer that was not good enough.
 fn was_given_by(request: &ChatRequest, route: &Route) -> bool {
     let before = request.background.not_again.as_ref();
     before.is_some_and(|(p, m)| *p == route.provider.name && *m == route.model.id)
 }
 
 impl GatewayService {
-    fn learns(&self) -> Option<&MeasuredAuto> {
+    pub(super) fn learns(&self) -> Option<&MeasuredAuto> {
         let config = self.routing().measured_auto.as_ref();
         config.filter(|config| config.learn)
     }
 
-    /// Looks again at what became of the answers.
     pub async fn learn(&self) {
         if self.learns().is_none() {
             return;
@@ -373,6 +355,25 @@ impl GatewayService {
         }
     }
 
+    fn list_price(&self, route: &Route) -> f64 {
+        let model = &route.model;
+        let price = self
+            .prices
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .resolve(
+                &[&model.id, model.alias.as_deref().unwrap_or("")],
+                false,
+                model.input_cost_per_million,
+                model.output_cost_per_million,
+            );
+        if price.known() {
+            price.input + price.output
+        } else {
+            f64::INFINITY
+        }
+    }
+
     fn measured(
         &self,
         config: &MeasuredAuto,
@@ -387,16 +388,18 @@ impl GatewayService {
         routes
             .into_iter()
             .map(|route| {
-                let measured = task.map_or(UNTESTED, |task| {
+                let mut measured = task.map_or(UNTESTED, |task| {
                     record.measure(config, &route, task, context, person)
                 });
+                if measured.standing == Standing::Untested && route.locality() == Locality::Cloud {
+                    measured.cost = self.list_price(&route);
+                }
                 (route, measured)
             })
             .collect()
     }
 
-    /// The best model of these sides for this kind of task.
-    fn pick(
+    pub(super) fn pick(
         &self,
         config: &MeasuredAuto,
         request: &ChatRequest,
@@ -430,8 +433,6 @@ impl GatewayService {
         })
     }
 
-    /// Whether nothing can come of a request that would send it out, so that
-    /// it needs no more than the quick check.
     pub(super) fn stays_here(
         &self,
         request: &ChatRequest,
@@ -440,7 +441,6 @@ impl GatewayService {
         let Some(config) = self.learns() else {
             return false;
         };
-        // A tool may send out what a model here puts into it.
         if request.toolset.as_ref().is_some_and(|t| !t.is_empty()) {
             return false;
         }
@@ -449,10 +449,8 @@ impl GatewayService {
             Selection::Auto if !is_named(request) => {}
             Selection::Auto | Selection::Cloud => return false,
         }
-        // The analysis may still find out what an unclear request is about.
         let tasks: Vec<Option<&str>> = if classification.intent == Intent::Unknown {
-            let any = TASKS.iter().map(|(_, task)| Some(*task));
-            any.chain([None]).collect()
+            TASKS.iter().map(|(_, task)| Some(*task)).collect()
         } else {
             vec![task(request, classification)]
         };
@@ -463,8 +461,6 @@ impl GatewayService {
         })
     }
 
-    /// Substitutes that do well at this kind of task go first, those on `side`
-    /// before the others. The ones that do badly are the last resort.
     pub(super) fn best_first(
         &self,
         request: &ChatRequest,
@@ -485,8 +481,6 @@ impl GatewayService {
         models.into_iter().map(|(route, _)| route).collect()
     }
 
-    /// The model that has done best at this kind of task. `default` is what
-    /// the measured profiles or the order came to.
     pub(super) fn by_record(
         &self,
         request: &ChatRequest,
@@ -545,8 +539,6 @@ impl GatewayService {
         }
     }
 
-    /// How every chat model does at each kind of task, by provider. The counts
-    /// are everybody's; the standing is the one that decides for this person.
     pub async fn abilities(&self, person: &str) -> Value {
         let unused = MeasuredAuto::learned();
         let config = self.learns().unwrap_or(&unused);

@@ -1,6 +1,3 @@
-//! The measured selection with several models, fed by what became of earlier
-//! answers.
-
 mod common;
 
 use std::collections::HashMap;
@@ -33,12 +30,10 @@ struct Setup {
 }
 
 impl Setup {
-    /// `small` and `large` run here, `flash` and `pro` in the cloud.
     async fn new() -> Self {
         Self::with(learning(), None).await
     }
 
-    /// With an analyzer the requests are checked in hybrid mode.
     async fn with(measured_auto: Value, analyzer: Option<Arc<FakeAnalyzer>>) -> Self {
         let model = |name: &str, locality: &str| json!({"name": name, "locality": locality, "api_key": "k", "models": [{"id": name}]});
         let routing = RoutingConfig::from_value(json!({
@@ -84,7 +79,6 @@ impl Setup {
         }
     }
 
-    /// `count` answers from some days ago, all rated the same or left alone.
     async fn history(&self, model: &str, task: &str, days: f64, rating: Option<i64>, count: usize) {
         self.past(model, task, days, rating, count, |_| {}).await;
     }
@@ -151,8 +145,6 @@ fn without_a_record_the_order_decides() {
     run(async {
         let setup = Setup::new().await;
         assert_eq!(setup.auto(EXPLAIN).await, "small");
-        // One that did well in the cloud does not go before one here that
-        // nobody has tried.
         setup.history("pro", "explain", 1.0, Some(1), 9).await;
         assert_eq!(setup.auto(EXPLAIN).await, "small");
         assert_eq!(setup.ask(Selection::Cloud, EXPLAIN).await.content, "pro");
@@ -181,6 +173,21 @@ fn a_model_that_does_badly_loses_that_kind_of_task_only() {
 }
 
 #[test]
+fn a_few_bad_answers_are_not_enough_to_give_up_a_model() {
+    run(async {
+        let setup = Setup::new().await;
+        setup.history("small", "explain", 1.0, Some(1), 3).await;
+        setup.history("small", "explain", 1.0, Some(-1), 2).await;
+        assert_eq!(setup.ability("small").await["standing"], "untested");
+        assert_eq!(setup.auto(EXPLAIN).await, "small");
+        setup.history("small", "explain", 1.0, Some(1), 27).await;
+        setup.history("small", "explain", 1.0, Some(-1), 28).await;
+        assert_eq!(setup.ability("small").await["standing"], "weak");
+        assert_eq!(setup.auto(EXPLAIN).await, "large");
+    });
+}
+
+#[test]
 fn of_equally_good_ones_the_cheapest_answers() {
     run(async {
         let setup = Setup::new().await;
@@ -192,7 +199,6 @@ fn of_equally_good_ones_the_cheapest_answers() {
         let answer = setup.ask(Selection::Cloud, EXPLAIN).await;
         assert_eq!(answer.content, "pro");
         assert_eq!(answer.routing.rule.as_deref(), Some("auto.learned"));
-        // Displaying unrated answers does not change the default model.
         setup.history("large", "explain", 1.0, None, 25).await;
         assert_eq!(setup.auto(EXPLAIN).await, "small");
     });
@@ -319,7 +325,6 @@ fn much_better_answers_go_before_a_lower_price() {
             .past("pro", "explain", 1.0, Some(1), 9, priced(0.02))
             .await;
         assert_eq!(setup.ask(Selection::Cloud, EXPLAIN).await.content, "pro");
-        // One bad answer more or less does not make up for the price.
         setup
             .past("flash", "explain", 1.0, Some(1), 20, priced(0.001))
             .await;
@@ -336,7 +341,6 @@ fn answers_that_break_off_count_against_a_model() {
         ]});
         *setup.providers["small"].completion.lock().unwrap() = long;
         setup.auto(EXPLAIN).await;
-        // Here whoever asked wanted it short.
         let limit = json!({"max_tokens": 5}).as_object().cloned();
         let short = request(Selection::Auto, EXPLAIN);
         setup.service.chat(short, limit, None).await.unwrap();
@@ -347,20 +351,18 @@ fn answers_that_break_off_count_against_a_model() {
         );
 
         let broke_off = |r: &mut UsageRecord| r.truncated = true;
-        // Somebody who likes such an answer knows better.
         setup
             .past("small", "explain", 0.5, Some(1), 5, broke_off)
             .await;
         assert_eq!(setup.ability("small").await["standing"], "good");
         setup
-            .past("small", "explain", 0.5, None, 10, broke_off)
+            .past("small", "explain", 0.5, None, 30, broke_off)
             .await;
         assert_eq!(setup.ability("small").await["standing"], "weak");
         assert_eq!(setup.auto(EXPLAIN).await, "large");
     });
 }
 
-/// Text whose kind of task the rules do not recognise.
 const UNCLEAR: &str = "彩虹,寫信給 ann@example.com";
 
 fn sees(intent: &str) -> Arc<FakeAnalyzer> {
@@ -397,7 +399,6 @@ fn only_what_may_go_out_waits_for_the_full_check() {
         setup.ask(Selection::Local, EXPLAIN).await;
         assert_eq!(checked(), 0);
 
-        // A tool may pass on what a model here writes.
         let settings = Arc::new(ToolSettings::from_settings(&Settings::default()));
         let mut toolset = Toolset::new(settings, 2, None);
         let spec = ToolSpec {
@@ -436,7 +437,6 @@ fn the_best_of_the_others_steps_in() {
         down("flash");
         assert_eq!(setup.auto(EXPLAIN).await, "pro");
 
-        // Now all did badly. One here goes first, and of those the better one.
         setup.all_bad(&["pro"]).await;
         setup.history("flash", "explain", 1.0, Some(1), 6).await;
         setup.history("large", "explain", 1.0, Some(1), 3).await;
