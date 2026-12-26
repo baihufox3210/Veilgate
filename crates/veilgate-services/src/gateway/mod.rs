@@ -1,4 +1,5 @@
 mod analyze;
+mod answer_check;
 mod charge;
 mod classify;
 mod escalate;
@@ -77,11 +78,8 @@ fn with_record<R>(record: &SharedRecord, f: impl FnOnce(&mut UsageRecord) -> R) 
 
 pub struct GatewayParts {
     pub settings: Settings,
-    /// Without a local default nothing can be answered yet.
     pub routing: RoutingConfig,
-    /// The working providers of `routing`, by name.
     pub providers: HashMap<String, Arc<dyn Provider>>,
-    /// Without one the models of `routing.analysis` are asked.
     pub analyzer: Option<Arc<dyn Analyzer>>,
     pub usage_store: Option<Store>,
 }
@@ -172,8 +170,6 @@ impl GatewayService {
         *self.prices.write().unwrap_or_else(|p| p.into_inner()) = prices;
     }
 
-    /// Every request needs a model on this machine: it answers whatever may
-    /// not leave.
     pub fn configured(&self) -> bool {
         !self.routing().defaults.local.is_empty()
     }
@@ -337,12 +333,17 @@ impl GatewayService {
             } else {
                 0.0
             };
-            request.background.stays_here = auto_choice.is_some() || self.stays_here(&request, &classification);
-            let (mut analysis, analysis_ms, analysis_source, unresolved) =
-                self.analyze_classified(&request, &classification).await?;
+            let local_first = auto_choice.is_some() || self.stays_here(&request, &classification);
+            request.background.stays_here = local_first
+                && (auto_choice.is_some() || !self.may_check_answer(&request, classification.intent));
+            let mut analyzed = self.analyze_classified(&request, &classification).await;
+            if analyzed.is_err() && local_first && !request.background.stays_here {
+                request.background.stays_here = true;
+                analyzed = self.analyze_classified(&request, &classification).await;
+            }
+            let (mut analysis, analysis_ms, analysis_source, unresolved) = analyzed?;
             let analysis_ms = analysis_ms + preflight_ms;
             if unresolved && force_local.is_none() {
-                // Keep the explanatory policy rule and prevent cloud selection by any router.
                 force_local = Some((
                     "Personal data could not be redacted reliably; kept on the local model.".into(),
                     "privacy.unredactable".into(),
@@ -441,10 +442,14 @@ impl GatewayService {
             let generation_started = Instant::now();
             let mut first_text_ms = None;
             let mut failed: Vec<Route> = Vec::new();
+            let mut first_answer = None;
             let result = loop {
                 let name = &prepared.route.provider.name;
                 let mut emitted = false;
-                // While another model can take over, nobody waits for this one.
+                let checked = first_answer.is_none()
+                    && self.checks_answer(&request, &prepared, classification.intent);
+                let hold = checked && classification.intent == Intent::Extract;
+                let mut held = Vec::new();
                 let hurry = self
                     .next_route(&request, &classification, &prepared.route, &failed, |r| self.health.responds(r))
                     .map(|_| Duration::from_secs_f64(self.settings.fallback_after_seconds));
@@ -472,8 +477,10 @@ impl GatewayService {
                         while let Some(item) = generating.next().await {
                             match item {
                                 Ok(generate::Item::Done(done)) => outcome = Ok(done),
+                                Ok(generate::Item::Event(event)) if hold && event.kind == "delta" => {
+                                    held.push(event);
+                                }
                                 Ok(generate::Item::Event(event)) => {
-                                    // Tool calls may have side effects, so they must not be replayed.
                                     emitted |= matches!(event.kind.as_str(), "delta" | "tool_call" | "tool_result");
                                     if stream && event.kind == "delta" && first_text_ms.is_none()
                                         && event.data.get("content").and_then(Value::as_str).is_some_and(|text| !text.is_empty())
@@ -495,10 +502,34 @@ impl GatewayService {
                     match outcome {
                         Ok(done) => {
                             self.health.worked(&prepared.route);
+                            let other = if checked && !emitted {
+                                self.second_opinion(&request, &classification, &prepared, &done.content)
+                            } else {
+                                None
+                            };
+                            if let Some(other) = other {
+                                if let Some(g) = &guard {
+                                    locked(g).discard_pending();
+                                }
+                                yield GatewayEvent::bare("reset");
+                                yield fallback_event(&prepared, &other, &other.route.reason);
+                                note_route(&record, &other);
+                                first_answer = Some((prepared, done, held));
+                                prepared = other;
+                                continue;
+                            }
+                            if stream && !held.is_empty() && first_text_ms.is_none() {
+                                first_text_ms = Some(total_started.elapsed().as_secs_f64() * 1000.0);
+                            }
+                            for event in held {
+                                yield event;
+                            }
                             break done;
                         }
-                        Err(error) if is_outage(&error) => {
-                            self.health.failed(&prepared.route, &error);
+                        Err(error) if is_outage(&error) || first_answer.is_some() => {
+                            if is_outage(&error) {
+                                self.health.failed(&prepared.route, &error);
+                            }
                             let reason = Some(error.to_string());
                             (error, reason)
                         }
@@ -512,6 +543,24 @@ impl GatewayService {
                 };
 
                 failed.push(prepared.route.clone());
+                if !emitted
+                    && let Some((first, done, events)) = first_answer.take()
+                {
+                    if let Some(g) = &guard {
+                        locked(g).discard_pending();
+                    }
+                    yield GatewayEvent::bare("reset");
+                    yield fallback_event(&prepared, &first, reason.as_deref().unwrap_or("circuit open"));
+                    note_route(&record, &first);
+                    prepared = first;
+                    if stream && !events.is_empty() {
+                        first_text_ms = Some(total_started.elapsed().as_secs_f64() * 1000.0);
+                    }
+                    for event in events {
+                        yield event;
+                    }
+                    break done;
+                }
                 let next = if emitted { None } else { self.next_attempt(&request, &classification, &prepared, &failed)? };
                 let next = match next {
                     Some(next) => next,
@@ -584,6 +633,9 @@ impl GatewayService {
                     && (principal.monthly_budget_usd.is_some() || self.settings.site_monthly_budget_usd.is_some()));
             let snapshot = with_record(&record, |r| {
                 self.fill_record(r, &response, &prepared);
+                if prepared.route.rule.as_deref() == Some("auto.answer_check") {
+                    r.task = None;
+                }
                 r.truncated = !limited && response.finish_reason.as_deref() == Some("length");
                 r.clone()
             });
@@ -603,8 +655,6 @@ impl GatewayService {
         }
     }
 
-    /// Only a local model may answer. The one that was asked for still may,
-    /// if it is one.
     fn keep_here(&self, request: &mut ChatRequest) {
         request.provider_selection = Selection::Local;
         request.model = request
@@ -613,7 +663,6 @@ impl GatewayService {
             .filter(|name| self.engine.named(name, Some(Locality::Local)).is_some());
     }
 
-    /// Kinds that a custom rule finds, when they decide where the request goes.
     fn add_custom_types(&self, request: &ChatRequest, analysis: &mut RequestAnalysis) {
         let keep_local = &self.engine.config().privacy.never_cloud;
         if keep_local.is_empty() {
@@ -630,7 +679,6 @@ impl GatewayService {
         analysis.contains_personal_data |= !matched.is_empty();
     }
 
-    /// Slow custom rules run on a thread of their own.
     async fn prepare_masked(
         self: Arc<Self>,
         request: &ChatRequest,
@@ -650,7 +698,6 @@ impl GatewayService {
         .map_err(|e| GatewayError::Unexpected(e.to_string()))?
     }
 
-    /// The first substitute that was not tried yet and can take the request.
     fn next_route(
         &self,
         request: &ChatRequest,
@@ -669,8 +716,6 @@ impl GatewayService {
             })
     }
 
-    /// The same request for the next model that may answer it: one that
-    /// responds, or else one that did not fail too often.
     fn next_attempt(
         &self,
         request: &ChatRequest,
@@ -700,8 +745,6 @@ impl GatewayService {
         }))
     }
 
-    /// An answer that is asked for again was not good enough. The model that
-    /// gave it, so that another one is asked.
     async fn note_replaced(
         &self,
         request: &ChatRequest,
@@ -763,7 +806,6 @@ impl GatewayService {
     }
 }
 
-/// Who asks, the way it is noted in the usage records.
 pub fn person(principal: &Principal) -> String {
     let id = principal.user_id.as_ref().or(principal.api_key_id.as_ref());
     id.cloned().unwrap_or_default()
@@ -782,7 +824,6 @@ fn default_principal() -> Principal {
     }
 }
 
-/// Another model may do better.
 fn is_outage(error: &GatewayError) -> bool {
     matches!(
         error,
