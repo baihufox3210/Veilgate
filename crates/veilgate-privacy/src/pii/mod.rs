@@ -7,14 +7,17 @@ pub mod taiwan;
 use std::collections::HashSet;
 use std::sync::{Arc, LazyLock, RwLock};
 
-use fancy_regex::Regex;
+use fancy_regex::{Regex, RegexBuilder};
 
 use patterns::*;
 
 pub const EVAL_CASES_JSON: &str = include_str!("../../data/pii_eval.json");
 
 pub(crate) fn compile(pattern: &str) -> Regex {
-    Regex::new(pattern).unwrap_or_else(|e| panic!("bad built-in pattern {pattern:?}: {e}"))
+    RegexBuilder::new(pattern)
+        .backtrack_limit(usize::MAX)
+        .build()
+        .unwrap_or_else(|e| panic!("bad built-in pattern {pattern:?}: {e}"))
 }
 
 pub(crate) fn digit_value(c: char) -> Option<u32> {
@@ -508,7 +511,6 @@ pub fn set_custom_finder(finder: Option<Finder>, types: impl IntoIterator<Item =
     reg.custom_types = types.into_iter().collect();
 }
 
-/// Find configured custom types for routing before overlapping masking spans are resolved.
 pub fn matched_custom_types<'a>(
     texts: impl IntoIterator<Item = &'a str>,
     selected: &[String],

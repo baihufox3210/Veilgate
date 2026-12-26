@@ -987,3 +987,16 @@ fn an_address_after_the_word_for_address_starts_at_the_city() {
         "地址[ADDRESS]"
     );
 }
+
+#[test]
+fn long_text_is_searched_to_the_end() {
+    for filler in ["這段程式還可以再整理一下。", "let value = 1;\n", "\n"] {
+        let text = format!("{}\n聯絡人：王小明", filler.repeat(30_000 / filler.len()));
+        let found = find_personal_data(&text, &FindOptions::structured_only());
+        assert!(
+            found
+                .iter()
+                .any(|m| m.kind == "person_name" && m.value == "王小明")
+        );
+    }
+}
