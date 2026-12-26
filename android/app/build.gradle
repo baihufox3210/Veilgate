@@ -1,0 +1,46 @@
+plugins { id 'com.android.application' }
+
+// Both stay out of the repository: see README.md.
+def signing = new Properties()
+def signingFile = file(findProperty('veilgateSigning') ?: rootProject.file('signing.properties'))
+if (signingFile.exists()) signingFile.withInputStream { signing.load(it) }
+def server = (findProperty('veilgateServer') ?: '').toString()
+
+android {
+    namespace 'io.github.kiriailabs.veilgate'
+    compileSdk 35
+    buildToolsVersion '35.0.0'
+
+    defaultConfig {
+        applicationId 'io.github.kiriailabs.veilgate'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '0.1.0'
+        buildConfigField 'String', 'SERVER', "\"${server}\""
+    }
+    buildFeatures { buildConfig true }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    signingConfigs {
+        if (!signing.isEmpty()) {
+            release {
+                storeFile file(signing.storeFile)
+                storePassword signing.storePassword
+                keyAlias signing.keyAlias
+                keyPassword signing.keyPassword
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (!signing.isEmpty()) signingConfig signingConfigs.release
+        }
+    }
+    lint { warningsAsErrors false; abortOnError true }
+}

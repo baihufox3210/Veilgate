@@ -5,7 +5,7 @@ use axum::extract::State;
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
-use axum::{Json, Router};
+use axum::{Form, Json, Router};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use regex::Regex;
@@ -153,6 +153,19 @@ static USERNAME_PATTERN: LazyLock<Regex> =
 static BROWSER_PATTERN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_-]{16,64}$").expect("valid pattern"));
 
+/// A SHA-256 digest, base64url without padding.
+static CHALLENGE_PATTERN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_-]{43}$").expect("valid pattern"));
+
+/// The address the Android app listens on.
+const APP_RETURN: &str = "veilgate://sso";
+
+#[derive(Deserialize)]
+pub struct Handover {
+    code: String,
+    verifier: String,
+}
+
 #[derive(Deserialize)]
 pub struct Credentials {
     username: String,
@@ -284,43 +297,80 @@ async fn auth_status(State(state): State<AppState>) -> ApiResult<Json<Value>> {
     })))
 }
 
+/// Sends a sign-in that the app started in the browser back to the app, with a
+/// code in place of the page it was about to open.
+fn back_to_app(state: &AppState, app: &str, response: Response) -> Response {
+    let Some(location) = response
+        .headers()
+        .get(header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+    else {
+        return response;
+    };
+    let code = state.oidc.hand_to_app(app, location);
+    redirect(&format!("{APP_RETURN}?code={code}"))
+}
+
 async fn oidc_start(
     State(state): State<AppState>,
     caller: Caller,
     params: Params,
 ) -> ApiResult<Response> {
-    require_store(&state)?;
-    limit_attempts(&state, &caller)?;
+    let app = params.text("app");
+    let app = if CHALLENGE_PATTERN.is_match(&app) {
+        app
+    } else {
+        String::new()
+    };
+    match begin_sso(&state, &caller, &params, &app).await? {
+        Ok(to_provider) => Ok(to_provider),
+        Err(failed) if app.is_empty() => Ok(failed),
+        Err(failed) => Ok(back_to_app(&state, &app, failed)),
+    }
+}
+
+/// The way to the provider, or else the page that says why not.
+async fn begin_sso(
+    state: &AppState,
+    caller: &Caller,
+    params: &Params,
+    app: &str,
+) -> ApiResult<Result<Response, Response>> {
+    require_store(state)?;
+    limit_attempts(state, caller)?;
     let settings = state.oidc_settings().await;
-    let redirect_uri = callback_url(&caller, &settings);
+    let redirect_uri = callback_url(caller, &settings);
     if !settings.ready() {
-        return Ok(sso_failed(&redirect_uri, "Single sign-on is not set up"));
+        return Ok(Err(sso_failed(
+            &redirect_uri,
+            "Single sign-on is not set up",
+        )));
     }
     let browser = params.text("browser");
     if !BROWSER_PATTERN.is_match(&browser) {
-        return Ok(sso_failed(
+        return Ok(Err(sso_failed(
             &redirect_uri,
             "Start signing in from the sign-in page",
-        ));
+        )));
     }
     let link = params.text("link");
     let mut link_user = String::new();
     if !link.is_empty() {
         link_user = state.oidc.redeem_link_ticket(&link).unwrap_or_default();
         if link_user.is_empty() {
-            return Ok(sso_failed(
+            return Ok(Err(sso_failed(
                 &redirect_uri,
                 "The link request expired; try again",
-            ));
+            )));
         }
     }
     match state
         .oidc
-        .authorization_url(&settings, &redirect_uri, &browser, &link_user)
+        .authorization_url(&settings, &redirect_uri, &browser, &link_user, app)
         .await
     {
-        Ok(target) => Ok(redirect(&target)),
-        Err(error) => Ok(sso_failed(&redirect_uri, &error.to_string())),
+        Ok(target) => Ok(Ok(redirect(&target))),
+        Err(error) => Ok(Err(sso_failed(&redirect_uri, &error.to_string()))),
     }
 }
 
@@ -329,7 +379,39 @@ async fn oidc_callback(
     caller: Caller,
     params: Params,
 ) -> ApiResult<Response> {
-    let store = require_store(&state)?;
+    let app = state.oidc.app_for(&params.text("state"));
+    let done = finish_sso(&state, &caller, &params).await?;
+    Ok(if app.is_empty() {
+        done
+    } else {
+        back_to_app(&state, &app, done)
+    })
+}
+
+/// The app opens the page its sign-in ended on.
+async fn oidc_app(
+    State(state): State<AppState>,
+    caller: Caller,
+    Form(body): Form<Handover>,
+) -> ApiResult<Response> {
+    require_store(&state)?;
+    limit_attempts(&state, &caller)?;
+    let location = state
+        .oidc
+        .redeem_handover(&body.code, &body.verifier)
+        .unwrap_or_else(|| {
+            let settings = OidcSettings::default();
+            let home = dashboard_url(&callback_url(&caller, &settings));
+            format!(
+                "{home}#sso_error={}",
+                quote("This sign-in expired; try again")
+            )
+        });
+    Ok((StatusCode::SEE_OTHER, [(header::LOCATION, location)]).into_response())
+}
+
+async fn finish_sso(state: &AppState, caller: &Caller, params: &Params) -> ApiResult<Response> {
+    let store = require_store(state)?;
     let settings = state.oidc_settings().await;
     let code = params.text("code");
     let oauth_state = params.text("state");
@@ -337,7 +419,7 @@ async fn oidc_callback(
     let redirect_uri = state
         .oidc
         .take_redirect_uri(&oauth_state)
-        .unwrap_or_else(|| callback_url(&caller, &settings));
+        .unwrap_or_else(|| callback_url(caller, &settings));
     let browser = state.oidc.browser_for(&oauth_state);
     let link_user = state.oidc.link_user_for(&oauth_state);
     if !error.is_empty() {
@@ -603,6 +685,7 @@ pub fn routes() -> Router<AppState> {
         .route("/v1/veilgate/auth/status", get(auth_status))
         .route("/v1/veilgate/auth/oidc/start", get(oidc_start))
         .route("/v1/veilgate/auth/oidc/callback", get(oidc_callback))
+        .route("/v1/veilgate/auth/oidc/app", post(oidc_app))
         .route("/v1/veilgate/auth/oidc/link", post(oidc_link_ticket))
         .route(
             "/v1/veilgate/auth/oidc/link/complete",

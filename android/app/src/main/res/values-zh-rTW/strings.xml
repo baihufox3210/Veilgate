@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="change_server">更換伺服器</string>
+    <string name="server_title">你的伺服器</string>
+    <string name="connect">連線</string>
+    <string name="connecting">連線中…</string>
+    <string name="not_https">請輸入 https:// 開頭的網址</string>
+    <string name="not_veilgate">這個網址沒有 Veilgate</string>
+    <string name="offline">連不上伺服器</string>
+    <string name="page_failed">頁面停止運作</string>
+    <string name="old_web_view">請先在 Play 商店更新「Android System WebView」，再重試</string>
+    <string name="retry">重試</string>
+    <string name="no_app">手機上沒有可以開啟的 App</string>
+    <string name="saved">已儲存</string>
+    <string name="not_saved">無法儲存檔案</string>
+</resources>
