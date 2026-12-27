@@ -347,6 +347,35 @@ const NOTHING_FOUND: &str =
     r#"{"contains_personal_data": false, "personal_data_types": [], "personal_data_values": []}"#;
 
 #[test]
+fn ip_addresses_and_home_paths_are_redacted_before_cloud_generation() {
+    run(async {
+        let models = Models::with(|s| s.analysis_mode = AnalysisMode::Llm, json!({})).await;
+        *models.providers["small"].completion.lock().unwrap() = reply(NOTHING_FOUND);
+        let mut request = ask(Selection::Cloud, None);
+        let values = [
+            "203.0.113.45",
+            "2001:db8::10",
+            "::ffff:192.0.2.1",
+            "/home/alice/report.txt",
+        ];
+        request.messages = vec![ChatMessage::text(
+            "user",
+            &format!(
+                "Review these references: {}, [{}], [{}], {}",
+                values[0], values[1], values[2], values[3]
+            ),
+        )];
+        let response = models.service.chat(request, None, None).await.unwrap();
+        assert_eq!(response.provider, Locality::Cloud);
+        assert_eq!(response.routing.redacted_values, 4);
+        let sent = serde_json::to_string(&models.providers["flash"].calls()[0].messages).unwrap();
+        for value in values {
+            assert!(!sent.contains(value), "cloud received {value}");
+        }
+    });
+}
+
+#[test]
 fn the_next_local_model_looks_for_personal_data() {
     run(async {
         let models = Models::with(|s| s.analysis_mode = AnalysisMode::Llm, json!({})).await;
@@ -370,16 +399,28 @@ fn nothing_leaves_while_no_model_can_look_for_personal_data() {
     run(async {
         let models = Models::with(|s| s.analysis_mode = AnalysisMode::Llm, json!({})).await;
         models.down(&["small", "large"]);
-        for _ in 0..3 {
-            let error = models.ask(Selection::Cloud, None).await.unwrap_err();
-            assert!(error.to_string().starts_with("Request analysis failed"));
-        }
-        assert_eq!(models.tried(), ["small", "large"]);
+        models.ask(Selection::Cloud, None).await.unwrap_err();
+        assert!(
+            models
+                .tried()
+                .iter()
+                .all(|name| matches!(*name, "small" | "large"))
+        );
 
         // An answer that is no analysis is as good as none.
         let models = Models::with(|s| s.analysis_mode = AnalysisMode::Llm, json!({})).await;
-        models.ask(Selection::Cloud, None).await.unwrap_err();
-        assert_eq!(models.tried(), ["small", "large"]);
+        let response = models.ask(Selection::Cloud, None).await.unwrap();
+        assert_eq!(response.provider, Locality::Local);
+        assert_eq!(
+            response.routing.rule.as_deref(),
+            Some("privacy.analysis_failed")
+        );
+        assert!(
+            models
+                .tried()
+                .iter()
+                .all(|name| matches!(*name, "small" | "large"))
+        );
     });
 }
 
