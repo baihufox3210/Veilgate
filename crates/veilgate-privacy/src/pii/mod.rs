@@ -253,6 +253,24 @@ pub static DETECTORS: LazyLock<Vec<Detector>> = LazyLock::new(|| {
         Detector::new("password", "PASSWORD", PASSWORD_PATTERN, None),
         Detector::new("email", "EMAIL", EMAIL_PATTERN, None),
         Detector::new(
+            "user_path",
+            "USER_PATH",
+            r#"(?<![A-Za-z0-9_/])/(?:home|Users)/[^/\s<>"'`|,;:()\[\]{}，。；：！？（）]+(?:/[^\s<>"'`|,;:()\[\]{}，。；：！？（）]*)?"#,
+            None,
+        ),
+        Detector::new(
+            "ip_address",
+            "IP_ADDRESS",
+            r"(?<![A-Za-z0-9_:])[a-fA-F0-9]{0,4}:(?:[a-fA-F0-9:]{0,38}[0-9]{1,3}(?:\.[0-9]{1,3}){3}|[a-fA-F0-9:]{0,38})(?![A-Za-z0-9_:]|\.[0-9])",
+            Some(|s| s.parse::<std::net::Ipv6Addr>().is_ok()),
+        ),
+        Detector::new(
+            "ip_address",
+            "IP_ADDRESS",
+            r"(?<![A-Za-z0-9_.])(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?![A-Za-z0-9_]|\.[0-9])",
+            Some(|s| s.parse::<std::net::Ipv4Addr>().is_ok()),
+        ),
+        Detector::new(
             "taiwan_mobile",
             "TAIWAN_MOBILE",
             TAIWAN_MOBILE_PATTERN,

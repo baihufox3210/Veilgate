@@ -336,12 +336,32 @@ impl GatewayService {
             let local_first = auto_choice.is_some() || self.stays_here(&request, &classification);
             request.background.stays_here = local_first
                 && (auto_choice.is_some() || !self.may_check_answer(&request, classification.intent));
+            let analysis_started = Instant::now();
             let mut analyzed = self.analyze_classified(&request, &classification).await;
             if analyzed.is_err() && local_first && !request.background.stays_here {
                 request.background.stays_here = true;
                 analyzed = self.analyze_classified(&request, &classification).await;
             }
-            let (mut analysis, analysis_ms, analysis_source, unresolved) = analyzed?;
+            let (mut analysis, analysis_ms, analysis_source, unresolved) = match analyzed {
+                Ok(result) => result,
+                Err(error) if self.engine.default_route(Locality::Local).is_some() => {
+                    tracing::warn!("Privacy analysis failed; trying local generation: {}", error.name());
+                    self.keep_here(&mut request);
+                    if force_local.is_none() {
+                        force_local = Some((
+                            "Privacy analysis failed; kept on the local model.".into(),
+                            "privacy.analysis_failed".into(),
+                        ));
+                    }
+                    (
+                        Self::analyze_local_fallback(&request),
+                        analysis_started.elapsed().as_secs_f64() * 1000.0,
+                        "rules_fallback",
+                        false,
+                    )
+                }
+                Err(error) => Err(error)?,
+            };
             let analysis_ms = analysis_ms + preflight_ms;
             if unresolved && force_local.is_none() {
                 force_local = Some((
