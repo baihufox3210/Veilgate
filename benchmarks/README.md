@@ -303,3 +303,77 @@ python3 benchmarks/ticket_release_gate.py --fixture /private/heldout.json \
 - `cost.basis` 說明帳單、量測資料或情境假設的來源，`cost.monthly_tickets` 為情境月量。`cost.cloud` 和 `cost.auto` 各填 `cloud_generation_usd_per_ticket`、`cloud_analysis_usd_per_ticket`、`local_energy_usd_per_ticket`、`idle_energy_usd_per_month`、`hardware_usd_per_month`。按實際嘗試數納入失敗、重試與備援成本。分析和生成的本地增量電費都放在 `local_energy_usd_per_ticket`。用量若來自假設，驗收只支援該假設下的成本推估。
 
 缺少安全審查或成本證據時，程式仍會列出品質結果，完整驗收的結束碼為 1。盲評包含完整工單與模型輸出，請使用合成資料。盲評包、量測資料和其他原始輸出保存在隔離環境。
+
+### 繁體中文問答：新版分流規則成本
+
+在以 DRCD 為基礎的問答資料中，本地使用 Gemma 4 E4B 與 Qwen3-8B 的設定各以 6 種順序回放，每種順序 500 題。新版經真實閘道處理，共 6,000 次請求，均正常完成。上游使用預先取得的答案，依標準答案逐題提供評價。舊規則在相同題目及順序下以離線程式重播，候選模型包含 Opus 5.5。
+
+| 設定 | 完全相符率 | 每千題雲端費用估算 |
+|---|---:|---:|
+| Gemma，舊規則 | 75.47% | US$3.1881 |
+| Gemma，新規則 | 74.30% | US$0.8560 |
+| Qwen3-8B，舊規則 | 79.10% | US$2.8414 |
+| Qwen3-8B，新規則 | 76.37% | US$0.0398 |
+| 全用 Haiku 5.5 | 75.37% | US$0.1988 |
+| 全用 Sonnet 5.5 | 79.57% | US$2.8442 |
+
+Gemma 新規則較舊規則省 73.1%，較全用 Sonnet 省 69.9%，費用仍高於全用 Haiku。Qwen3-8B 新規則較全用 Haiku 省約 80%。費用依採用的雲端答案詞元估算，不計本地推論與硬體；這是固定問答資料與回饋方式下的估算。
+
+### Single question and total API cost
+
+With Veilgate running and usage tracking enabled, ask one question using Auto routing:
+
+```sh
+python3 benchmarks/single_question.py --question '一個產品原價 240 元，打八折後再加 5% 稅，最後要付多少？'
+```
+
+Set `VEILGATE_BENCH_KEY` if the gateway requires a key. Use `--question-file`
+for a longer prompt, `--mode local` for a local-only run, or repeat
+`--model MODEL_ID` to send the same question once to each named model through the
+gateway. The output includes the answers, actual routes, token usage, and costs
+in USD. `--rate` lets you score each answer interactively. A partially correct
+answer is recorded in the report without sending negative feedback.
+
+The total covers API charges only. Local generation is counted as zero API
+cost. A missing price, usage record, or unaccounted cloud attempt leaves the total
+at `null`; the report still shows the available subtotal. A stored cloud budget
+reservation is shown as an estimate if the provider did not report actual usage.
+
+### Multi-turn website benchmark
+
+Quiet Shelf is one offline reading-list page revised across three user turns:
+create it, adapt the grid for narrower screens, then add keyboard-operable
+reading notes. Each turn uses the same Veilgate Auto endpoint and carries
+forward the last accepted HTML. Chromium checks the earlier requirements as
+well as the changes requested for that turn.
+
+```sh
+python -m pip install playwright
+python -m playwright install chromium
+python benchmarks/reading_list_multiturn.py --output ./quiet-shelf-run
+```
+
+Use `VEILGATE_BENCH_KEY` if the gateway requires a key. The output directory must
+be new. To use an existing Chromium binary, pass `--chromium PATH`.
+
+Each attempt is recorded in `scores.json` with the model, the per-check results,
+the percentage passed, and Veilgate's API cost estimate. A stage advances only
+after all its checks pass. A retry uses the previous request ID so Auto can
+choose another model, and successful checks are preserved across revisions.
+Partial results remain in the report without submitting negative feedback.
+The output includes each HTML attempt, screenshots of accepted versions, and
+`index.html` for the latest accepted version. Scores measure the functional
+rubric, with screenshots available for a separate visual review.
+
+To continue after an accepted round, pass `--resume` with the existing
+`--output` directory. The saved scores and cost subtotal are carried forward.
+
+To compare a single configured cloud model without storing the page or scores,
+add `--model MODEL_ID --cost-only`. All accepted revisions and retries still
+run through the same browser rubric. Only the cumulative gateway cost estimate
+is written to `cost.json`.
+
+Add `--interactive` to extend the same website to five turns. The extra turns
+implement a status filter and favorites that survive a reload. Interactive
+checks run in fresh browser contexts with an offline content security policy.
+Use `--cost-only` to run the checks without saving page versions or scores.

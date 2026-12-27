@@ -3578,7 +3578,6 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
- "tokio",
  "veilgate-config",
  "veilgate-core",
  "veilgate-privacy",

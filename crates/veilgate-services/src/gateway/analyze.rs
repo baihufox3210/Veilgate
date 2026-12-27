@@ -116,6 +116,18 @@ impl Results {
 }
 
 impl GatewayService {
+    pub(super) fn analyze_local_fallback(request: &ChatRequest) -> RequestAnalysis {
+        let trusted = request.trusted_messages.min(request.messages.len());
+        let mut texts = message_texts(&request.messages[trusted..]);
+        let latest = user_texts(&request.messages).pop().unwrap_or_default();
+        texts.push(latest.clone());
+        let rules: Vec<_> = dedup(texts)
+            .iter()
+            .map(|text| rule_analysis(text))
+            .collect();
+        merge(&rule_analysis(&latest), &rules)
+    }
+
     pub async fn analyze(
         &self,
         request: &ChatRequest,

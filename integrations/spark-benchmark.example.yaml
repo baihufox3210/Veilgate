@@ -1,0 +1,27 @@
+# Start a loopback SSH forward before using this isolated benchmark profile:
+# ssh -NT -L 127.0.0.1:18810:127.0.0.1:8001 spark-ts
+providers:
+  - name: gemma-local
+    locality: local
+    base_url: http://127.0.0.1:18797/v1
+    models:
+      - id: gemma-4-E4B-it
+        capabilities: []
+  - name: spark
+    # This machine is shared and external to the gateway's privacy boundary.
+    locality: cloud
+    base_url: http://127.0.0.1:18810/v1
+    api_key_env: VEILGATE_SPARK_PROXY_KEY
+    models:
+      - id: gemma-4-12b
+        alias: spark-gemma-4-12b
+        capabilities: []
+
+defaults:
+  local: {provider: gemma-local}
+  cloud: {provider: spark}
+
+analysis: {provider: gemma-local}
+
+privacy:
+  never_cloud: [taiwan_id, taiwan_resident_certificate, credit_card, private_key, password]

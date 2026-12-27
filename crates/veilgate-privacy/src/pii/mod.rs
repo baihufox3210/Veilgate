@@ -7,14 +7,17 @@ pub mod taiwan;
 use std::collections::HashSet;
 use std::sync::{Arc, LazyLock, RwLock};
 
-use fancy_regex::Regex;
+use fancy_regex::{Regex, RegexBuilder};
 
 use patterns::*;
 
 pub const EVAL_CASES_JSON: &str = include_str!("../../data/pii_eval.json");
 
 pub(crate) fn compile(pattern: &str) -> Regex {
-    Regex::new(pattern).unwrap_or_else(|e| panic!("bad built-in pattern {pattern:?}: {e}"))
+    RegexBuilder::new(pattern)
+        .backtrack_limit(usize::MAX)
+        .build()
+        .unwrap_or_else(|e| panic!("bad built-in pattern {pattern:?}: {e}"))
 }
 
 pub(crate) fn digit_value(c: char) -> Option<u32> {
@@ -249,6 +252,24 @@ pub static DETECTORS: LazyLock<Vec<Detector>> = LazyLock::new(|| {
         Detector::new("jwt", "TOKEN", JWT_PATTERN, None),
         Detector::new("password", "PASSWORD", PASSWORD_PATTERN, None),
         Detector::new("email", "EMAIL", EMAIL_PATTERN, None),
+        Detector::new(
+            "user_path",
+            "USER_PATH",
+            r#"(?<![A-Za-z0-9_/])/(?:home|Users)/[^/\s<>"'`|,;:()\[\]{}，。；：！？（）]+(?:/[^\s<>"'`|,;:()\[\]{}，。；：！？（）]*)?"#,
+            None,
+        ),
+        Detector::new(
+            "ip_address",
+            "IP_ADDRESS",
+            r"(?<![A-Za-z0-9_:])[a-fA-F0-9]{0,4}:(?:[a-fA-F0-9:]{0,38}[0-9]{1,3}(?:\.[0-9]{1,3}){3}|[a-fA-F0-9:]{0,38})(?![A-Za-z0-9_:]|\.[0-9])",
+            Some(|s| s.parse::<std::net::Ipv6Addr>().is_ok()),
+        ),
+        Detector::new(
+            "ip_address",
+            "IP_ADDRESS",
+            r"(?<![A-Za-z0-9_.])(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?![A-Za-z0-9_]|\.[0-9])",
+            Some(|s| s.parse::<std::net::Ipv4Addr>().is_ok()),
+        ),
         Detector::new(
             "taiwan_mobile",
             "TAIWAN_MOBILE",
@@ -508,7 +529,6 @@ pub fn set_custom_finder(finder: Option<Finder>, types: impl IntoIterator<Item =
     reg.custom_types = types.into_iter().collect();
 }
 
-/// Find configured custom types for routing before overlapping masking spans are resolved.
 pub fn matched_custom_types<'a>(
     texts: impl IntoIterator<Item = &'a str>,
     selected: &[String],
