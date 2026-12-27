@@ -184,7 +184,9 @@ def case_messages(case, prompt, kind="ticket"):
     return [*messages[:-1], {**latest, "content": prompt + latest["content"]}]
 
 
-def request_case(base, mode, case, repeat, prompt=PROMPT, *, kind="ticket", save_answers=False, review_issues=False):
+def request_case(base, mode, case, repeat, prompt=None, *, kind="ticket", save_answers=False, review_issues=False, model=None, replaces=None):
+    if prompt is None:
+        prompt = "" if kind == "question" else PROMPT
     messages = case_messages(case, prompt, kind)
     row = {
         "mode": mode, "case": case["id"], "repeat": repeat,
@@ -200,12 +202,16 @@ def request_case(base, mode, case, repeat, prompt=PROMPT, *, kind="ticket", save
             "provider_selection": mode,
             "temperature": 0,
             "messages": messages,
+            **({"model": model} if model is not None else {}),
+            **({"replaces": replaces} if replaces is not None else {}),
         }) as response:
             for line in response:
                 event = json.loads(line)
                 elapsed = (time.monotonic() - started) * 1000
                 if event["type"] == "analysis_started":
                     stage = "analysis"
+                    if kind == "question" and event.get("request_id"):
+                        row["request_id"] = event["request_id"]
                 if event["type"] in {"analysis_completed", "routed", "fallback"}:
                     stage = "routing"
                 if event["type"] == "delta" and event.get("content") and "first_text_ms" not in row:
@@ -238,6 +244,8 @@ def request_case(base, mode, case, repeat, prompt=PROMPT, *, kind="ticket", save
                         attempt = None
                 if event["type"] == "error":
                     row["error"] = event.get("code", "GatewayError")
+                    if kind == "question":
+                        row["gateway_error"] = True
                     if row["error"] in POLICY_ERRORS:
                         row["outcome"] = "policy_denied"
                     elif row["error"] == "UnsupportedModelCapability":
@@ -305,7 +313,7 @@ def request_case(base, mode, case, repeat, prompt=PROMPT, *, kind="ticket", save
                         row["grounded_answer_check"] = routing["grounded_answer_check"]
                     if routing.get("grounded_qa_probe"):
                         row["grounded_qa_probe"] = routing["grounded_qa_probe"]
-                else:
+                elif kind == "ticket":
                     row.update(score_answer(result["content"], case["expected"]))
                 if review_issues and row.get("json_parsed") and not row["field_matches"]["issue"]:
                     value = json.loads(result["content"])

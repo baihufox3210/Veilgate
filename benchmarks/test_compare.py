@@ -31,6 +31,13 @@ def answer(content, provider="local", **routing):
 
 
 class ComparisonTests(unittest.TestCase):
+    def test_open_question_does_not_get_ticket_summary_instructions(self):
+        messages = [{"role": "user", "content": "Build a reading-list webpage."}]
+        with patch("compare.http", return_value=stream(answer("<html></html>"))) as http:
+            request_case("http://gateway", "auto", {"id": "web", "messages": messages}, 1,
+                         kind="question")
+        self.assertEqual(http.call_args.args[2]["messages"], messages)
+
     def test_scores_format_fields_and_usability_separately(self):
         cases = [
             ("broken JSON", False, 0, False),
