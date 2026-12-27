@@ -58,6 +58,8 @@ veilgate evaluate [--iterations N]
 All settings are environment variables; see `.env.example` for the common ones
 (Docker compose passes `.env` in). Configure provider defaults and measured Auto
 profiles with `ROUTING_CONFIG=routing.yaml` (see `routing.example.yaml`).
+To use local Claude Code and Codex logins as cloud routes, see the
+[CLI provider setup](integrations/README.md).
 Auto uses the local default when no measured profile qualifies. With
 "Learn from answers" on the Models page (`measured_auto.learn` in a routing file)
 the profiles are measured from the chats themselves: ratings, answers that were

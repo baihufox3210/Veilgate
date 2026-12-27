@@ -1,0 +1,49 @@
+# Localhost addresses. Start Gemma and cli_provider.py on the Veilgate host.
+providers:
+  - name: gemma
+    locality: local
+    base_url: http://127.0.0.1:18797/v1
+    models:
+      - id: gemma-4-E4B-it
+        capabilities: []
+  - name: cli
+    # The adapter listens on loopback, but the CLIs send these prompts to providers.
+    locality: cloud
+    base_url: http://127.0.0.1:18799/v1
+    api_key_env: VEILGATE_CLI_PROXY_KEY
+    models:
+      - id: claude-haiku-5-5
+        capabilities: []
+        input_cost_per_million: 0.10
+        output_cost_per_million: 0.50
+      - id: claude-sonnet-5-5
+        capabilities: []
+        input_cost_per_million: 3.00
+        output_cost_per_million: 15.00
+      - id: gpt-6.2-sol
+        capabilities: []
+        input_cost_per_million: 2.00
+        output_cost_per_million: 10.00
+      - id: gpt-6-luna
+        capabilities: []
+        input_cost_per_million: 0.10
+        output_cost_per_million: 0.50
+
+defaults:
+  local: {provider: gemma, model: gemma-4-E4B-it}
+  cloud:
+    - {provider: cli, model: claude-haiku-5-5}
+    - {provider: cli, model: gpt-6.2-sol}
+    - {provider: cli, model: claude-sonnet-5-5}
+    # GPT-6 Luna is available by explicit model ID. Add it here to include it in Auto.
+
+analysis: {provider: gemma, model: gemma-4-E4B-it}
+
+measured_auto:
+  learn: true
+  min_samples: 5
+  min_quality: 0.7
+  max_first_text_p95_ms: 90000
+
+privacy:
+  never_cloud: [taiwan_id, taiwan_resident_certificate, credit_card, private_key, password]
